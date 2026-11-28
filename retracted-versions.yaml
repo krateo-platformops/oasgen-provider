@@ -303,29 +303,113 @@ retracted:
       UNSIGNED. The vendor's own OpenAPI document does list `secret` in both PATCH configs.
       WHY IT IS SILENT: the PATCH succeeds, the CR reaches Ready, and the secret is gone. No error, no
       condition, no event. A consumer cannot discover the exposure without running the census.
-      THE REMEDY IS A PREDICTION, NOT A VERIFIED FIX. An explicit `inBody` field mapping on the update
-      verb should restore the field, because the prune deliberately runs BEFORE the mappings.
-      builder.go's own comment at tag 1.0.1 (:205-209) says the mappings "are an author's explicit
-      instruction and must still write unconditionally, so they run AFTER the prune: a schema check must
-      not override a deliberate inBody." Two semantics, CODE-DERIVED at tag 1.0.1 and not runtime-verified:
-      an absent source skips (builder.go:416-419, `pathparsing.GetTyped` returns a `found` flag and the
-      branch is `if err != nil || !found { continue }`, so no null, no empty string, no error, and an
-      optional field stays expressible); and a nested destination merges (`pathparsing.SetNestedField`,
-      the map case at nested.go ~:142-150, takes the existing child and replaces it only when
-      `containerMatches` fails, i.e. when absent or type-mismatched, so sibling keys survive).
-      nested.go is byte-identical from 0.76.0 through 1.0.1 (same sha, load-bearing lines at the same
-      numbers), so that behaviour is unchanged across the range.
-      THE MAPPING HAS NOT BEEN DEMONSTRATED ON A CLUSTER. A consumer fleet has designed the arm, a
-      delivery-signature check of 1.0.1 against 1.0.1-plus-the-mapping with 1.0.0 as the control, and it
-      has not run. Per this file's own rule, `use:` names a known-good fallback and not a verified
-      upgrade target: 1.0.0 does not contain the change, and the mapping is a remedy this entry is
-      predicting, which is the half of an entry that has been wrong twice before (see 0.85.0).
+      BLAST RADIUS. A second consumer fleet has also run the census, so the exposure is measured on two
+      independent fleets. Provenance is stated per figure, because a sum over a field is not the same
+      kind of fact as the field.
+        fleet 1   32 kinds, 5 with no update verb; 27 kinds inspected, 0 skipped (they stated 27 of 27
+                  operations too, so the operation count is 27 because they stated it, not because it
+                  follows from the kind count)
+                  25 reported 0 prunable paths
+                  2 affected -- both real, with a measured consequence (the arms below)
+        fleet 2   21 operations inspected (per-group subtotals 8, 13, 0, 0)
+                  20 operations reading zero, across 16 kinds
+                   1 affected: one kind's PUT, 3 paths -- the INTENDED prune (issue 960's own case)
+                   6 kinds with no update operation at all (inspected: 0)
+      Where fleet 2's figures come from. The census wrote one output file per kind, 23 files; per file,
+      `inspected` equals the length of `operations` equals the count of operations with
+      `inspected: true`, and `skipped` is 0 everywhere. The 21 and the per-group subtotals are SUMS the
+      fleet computed over the `inspected` field. The 20 operations reading zero, the 16 kinds, the one
+      affected operation with its 3 paths, and the 6 kinds with no update operation are read directly
+      from the JSON fields. Fleet 1's figures are quoted as it stated them. The only figures computed
+      in this repository are the 48 and the 2-of-48 below, each a plain sum or ratio of the stated ones.
+      The total. 48 update operations across two independent fleets (fleet 1's 27 plus fleet 2's 21,
+      both operation counts), and 2 unintended drops, both in fleet 1. Fleet 2's single affected
+      operation is the intended prune and not a drop anyone needs to act on.
+      What the measurement supports: the exposure is REAL and RARE. Real, because the two drops strip a
+      credential with no symptom. Rare, because 2 of 48 operations were unintended drops.
+      Three properties of the second fleet's measurement. (1) Its single non-zero row is the intended
+      prune, so it doubles as the census's own positive control: a census reporting all zeros is
+      indistinguishable from one that inspected nothing, and theirs showed it could detect something on
+      the known case in the same invocation. That is why a zero from it is trustworthy. (2) It
+      reported "no update operation at all" (6 kinds) separately from "0 prunable paths" (16 kinds).
+      Nothing compared is not a pass, and merging the categories would have inflated the clean count.
+      (3) Three of its kinds declare a `requestTransform` on the update verb, so the census is an upper
+      bound there, and all three read 0, so the bound is exact: an upper bound of zero is an answer and
+      not a bound, and the upper-bound caveat does not always weaken a result.
+      HOW THIS BLOCK WAS CORRECTED, kept because this file has been burned before (see the paragraph on
+      `use:` below). A derived number, the complement of a stated total, was presented as a
+      measurement, and it survived into this entry twice before either side checked the arithmetic
+      against the underlying rows. The figure it displaced turned out not to exist in the source at
+      all: the complement was wrong and the total it was computed from had been written without a
+      field behind it, so two layers of arithmetic sat on nothing. The fix was to read the output
+      files' own fields and to say which figures are fields and which are sums over them.
+      THE REMEDY IS DEMONSTRATED ON A CLUSTER. An explicit `inBody` field mapping on the update verb
+      restores the field, because the prune deliberately runs BEFORE the mappings. builder.go's own
+      comment at tag 1.0.1 (:205-209) says the mappings "are an author's explicit instruction and must
+      still write unconditionally, so they run AFTER the prune: a schema check must not override a
+      deliberate inBody."
+      MEASURED, attributed and not absorbed. A consumer fleet's third run, 20:59-21:11Z, four arms. Each
+      ping read a distinct delivery id; the signature was checked exactly against the configured secret
+      S; `content_type` was json throughout, deliberately, because a form-encoded ping signs the form
+      body and could only have read "present, unverified". `specSecret` says whether the CR declared the
+      field.
+        arm  oasgen  chart  specSecret  ping1    ping2 (after an events edit)  vendor GET config.secret after
+        A    1.0.0   main   yes         S        S                             ********
+        B    1.0.1   main   yes         S        ABSENT                        <absent>
+        C    1.0.1   fix    yes         S        S                             ********
+        D    1.0.1   fix    no          ABSENT   ABSENT                        <absent>
+      A is the control: on 1.0.0 the signature survives the edit and the vendor still holds the secret.
+      B reproduces the defect on 1.0.1 with the current chart: signed before the edit, unsigned after,
+      and the vendor's own GET shows the secret gone. C demonstrates the remedy: 1.0.1 plus an explicit
+      `inBody` mapping for the field on the update verb is signed before and after, and the secret is
+      still present at the vendor. D is the optional-field case: the same fix chart with no secret
+      declared in the CR is unsigned throughout and absent at the vendor, which is CORRECT, because a
+      webhook with no secret has unsigned deliveries by definition. B and D both read unsigned but are
+      different: B declared the field and lost it; D never declared it. Without the `specSecret` column
+      the two arms share a reading. In every arm the PATCH reached the vendor within 10-20 s, the CR read
+      Synced=True/ReconcileSuccess, and the controller logged zero error or fail lines for it.
+      The two code-derived semantics are the MECHANISM, now corroborated at runtime. An absent source
+      skips (builder.go:416-419, `pathparsing.GetTyped` returns a `found` flag and the branch is
+      `if err != nil || !found { continue }`, so no null, no empty string, no error, and an optional
+      field stays expressible): arm D is the runtime evidence for it. A nested destination merges
+      (`pathparsing.SetNestedField`, the map case at nested.go ~:142-150, takes the existing child and
+      replaces it only when `containerMatches` fails, i.e. when absent or type-mismatched, so sibling
+      keys survive): arm C is the runtime evidence for it. nested.go is byte-identical from 0.76.0
+      through 1.0.1 (same sha, load-bearing lines at the same numbers), so that behaviour is unchanged
+      across the range.
+      CAVEATS ON THE MEASUREMENT. (1) D's Ready assertion did not read True at the snapshot: it read
+      False/Updating. A, B and C show the same transient at the same moment, the 1.0.0 control
+      included, so the mapping does not cause it. In an earlier run D's after-edit snapshot read
+      Ready=True/Available. Cite it as: Synced True, no error; Ready transient at the snapshot, True in
+      an earlier run. It is NOT a clean Ready assertion. (2) Two earlier runs are not counted. One had a
+      race in the before/after delivery-list diff that let a second ping re-read the first ping's
+      delivery; the other stopped early on a tooling bug in the harness. Both were fixed: pings are now
+      matched by `delivered_at` and already-used ids are excluded. (3) The org-level counterpart kind is
+      NOT MEASURED. It carries the same mapping and the same code path, but the test was limited to
+      repo-level writes; it is unmeasured, not implied by sameness.
+      THE REMEDY IS NOW A RELEASED CHART. The affected consumer chart's 0.16.2 carries `inBody:
+      config.secret` on both webhook update verbs. It is published and present in the operators index,
+      byte-identical in both, which the consumer verified. A reader who owns that chart therefore has a
+      version to move to (upgrade it to >= 0.16.2) and not an instruction to write and test a chart
+      change. The installer side intends to encode the pairing, an oasgen pin above 1.0.0 requiring
+      that consumer chart at >= 0.16.2; that is an intention and NOT something already enforced, and it
+      is not verified here.
+      `use:` STAYS "1.0.0" although the remedy is demonstrated: the remedy requires a change in each
+      affected consumer's chart, so an unmodified consumer on 1.0.1 is still exposed, and a demonstrated
+      remedy does not make the version safe to pin blind. Per this file's own rule, `use:` names a
+      known-good fallback and not a verified upgrade target: 1.0.0 does not contain the change.
       Note (2026-11-28): the exposed pattern is "a write-only field removed from an update schema to
       suppress drift comparison". Any kind using it is affected, the symptom is silent, and the census is
       the only detector. To run it, from go/rest-dynamic-controller:
       `go run ./cmd/prune-census --oas <asset> --input <crd>`. It reads OpenAPI 3.x documents only, and
       without `--input` it falls back to a proxy that undercounts, so pass the generated CRD. The
       census landed on main after the 1.0.1 tag, so run it from main.
+      Procedure (recommended): generate the input CRDs from the CANDIDATE, do not capture them from a
+      cluster. The second fleet rendered theirs offline from each chart's RestDefinitions plus its OAS at
+      a known oasgen commit, which gives `crd-spec-schema` input on every kind and removes the question
+      of which version generated the CRDs instead of answering it. Their own cluster turned out to be
+      running a different oasgen version than they had assumed, so a captured CRD would have had
+      unknown provenance.
   - version: "0.91.0"
     charts:
       - oasgen-provider
