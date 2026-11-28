@@ -303,6 +303,26 @@ retracted:
       UNSIGNED. The vendor's own OpenAPI document does list `secret` in both PATCH configs.
       WHY IT IS SILENT: the PATCH succeeds, the CR reaches Ready, and the secret is gone. No error, no
       condition, no event. A consumer cannot discover the exposure without running the census.
+      BLAST RADIUS, TWO DENOMINATORS. A second consumer fleet has now run the census, so the exposure is
+      measured on two independent fleets and no longer rests on one:
+        fleet 1   27 update operations inspected, 0 skipped
+                  25 reported 0 prunable paths
+                  2 affected -- both real, with a measured consequence (the arms below)
+        fleet 2   29 update operations inspected
+                  28 reported 0 prunable paths
+                  1 affected -- and it is the INTENDED prune (the issue 960 case itself)
+      What the two support together: the exposure is RARE and REAL. Rare, because 57 operations across
+      two independent fleets produced exactly two unintended drops. Real, because those two strip a
+      credential with no symptom. Three properties of the second fleet's measurement, each a property
+      of the measurement and not decoration. (1) Its single non-zero row is the intended prune, so it
+      doubles as the census's own positive control: a census reporting all zeros is indistinguishable
+      from one that inspected nothing, and theirs showed it could detect something on the known case in
+      the same invocation. That is why its 28 zeros are trustworthy. (2) It reported "no update verb at
+      all" separately from "0 prunable paths", six kinds in the first category and eighteen in the
+      second. Nothing compared is not a pass, and merging them would have inflated the clean count.
+      (3) Three of its kinds declare a `requestTransform` on the update verb, so the census is an upper
+      bound there, and all three read 0, so the bound is exact: an upper bound of zero is an answer and
+      not a bound, and the upper-bound caveat does not always weaken a result.
       THE REMEDY IS DEMONSTRATED ON A CLUSTER. An explicit `inBody` field mapping on the update verb
       restores the field, because the prune deliberately runs BEFORE the mappings. builder.go's own
       comment at tag 1.0.1 (:205-209) says the mappings "are an author's explicit instruction and must
@@ -364,6 +384,12 @@ retracted:
       `go run ./cmd/prune-census --oas <asset> --input <crd>`. It reads OpenAPI 3.x documents only, and
       without `--input` it falls back to a proxy that undercounts, so pass the generated CRD. The
       census landed on main after the 1.0.1 tag, so run it from main.
+      Procedure (recommended): generate the input CRDs from the CANDIDATE, do not capture them from a
+      cluster. The second fleet rendered theirs offline from each chart's RestDefinitions plus its OAS at
+      a known oasgen commit, which gives `crd-spec-schema` input on every kind and removes the question
+      of which version generated the CRDs instead of answering it. Their own cluster turned out to be
+      running a different oasgen version than they had assumed, so a captured CRD would have had
+      unknown provenance.
   - version: "0.91.0"
     charts:
       - oasgen-provider
