@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -85,7 +86,7 @@ func TestLegacyCollisionHealsForTheRestDefinitionThatLostTheSharedRole(t *testin
 	// 3. The repair: Update's sync provisions event's own Role naming event's own Secret.
 	sa := types.NamespacedName{Namespace: ns, Name: "forms-eventfeedback.example.io-v1alpha1"}
 	provisioned, err := SyncAuthSecretRBAC(ctx, kube, eventName,
-		map[string][]string{ns: {"event-feedback-form-credentials"}}, []string{ns}, sa)
+		map[string][]string{ns: {"event-feedback-form-credentials"}}, []string{ns}, sa, logging.NewNopLogger())
 	require.NoError(t, err)
 	require.Equal(t, []string{ns}, provisioned)
 

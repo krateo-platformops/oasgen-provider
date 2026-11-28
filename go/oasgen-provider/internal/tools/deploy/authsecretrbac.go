@@ -11,6 +11,7 @@ import (
 	hasher "github.com/krateo-platformops/oasgen-provider/internal/tools/hash"
 	kubecli "github.com/krateo-platformops/oasgen-provider/internal/tools/kube"
 	"github.com/krateo-platformops/plumbing/kubeutil/rbacgen"
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,6 +40,16 @@ var authSecretVerbs = []string{"get", "list", "watch"}
 // Deriving the paths from oas2jsonschema means the two can no longer disagree: see AuthSecretRefPaths for
 // why a derivation rather than another fixture.
 var authSecretRefPaths = oas2jsonschema.AuthSecretRefPaths()
+
+// AuthSecretRefPathStrings returns the paths the auth-secret grant is derived from, each joined with dots,
+// so a log line can name them without the caller reaching into unexported state.
+func AuthSecretRefPathStrings() []string {
+	out := make([]string, 0, len(authSecretRefPaths))
+	for _, p := range authSecretRefPaths {
+		out = append(out, strings.Join(p, "."))
+	}
+	return out
+}
 
 // AuthSecretRoleName is deterministic per target resource and INCLUDES THE API GROUP, matching the naming
 // convention the shipped RDC RBAC templates use -- `{{ .resource }}-{{ .apiGroup }}-{{ .apiVersion }}` in
@@ -207,18 +218,33 @@ func AuthSecretRefsDigest(refs map[string][]string) (string, error) {
 // shared: #510 added a second caller that provisions the secretRef Role through it. Hardcoding the auth
 // noun sent an operator debugging a secretRef grant to the auth path -- a consumer found that by reading
 // the code before running it. The role name is also what a test can assert against.
-func SyncAuthSecretRBAC(ctx context.Context, kube client.Client, roleName string, bySecretNamespace map[string][]string, previouslyProvisioned []string, sa types.NamespacedName) ([]string, error) {
+//
+// OBSERVABILITY (issue 951). The sync used to log nothing, so whether a generated kind had been granted
+// its credential access could only be found by correlating the manager's stream with server-side
+// creationTimestamps. It now logs once per namespace, and the two outcomes are told apart by BOTH level and
+// text: a pass that WROTE something (a Role or RoleBinding was created, or updated with new content) logs at
+// Info, because it is a state change an operator is chasing; a pass that found everything already in place
+// logs at Debug, because it recurs on every reconcile and would otherwise bury the changes. The distinction
+// is read from kubecli.Apply's ApplyOp, which is the apiserver's own answer, not a comparison made here.
+//
+// logCtx is the caller's key/value context (the generated kind, the derived paths) and is appended to every
+// line; this function does not know them. A pruned namespace is logged at Info too: a revocation is the half
+// an operator is more likely to be chasing.
+func SyncAuthSecretRBAC(ctx context.Context, kube client.Client, roleName string, bySecretNamespace map[string][]string, previouslyProvisioned []string, sa types.NamespacedName, log logging.Logger, logCtx ...any) ([]string, error) {
 	nowProvisioned := make([]string, 0, len(bySecretNamespace))
 	for ns, secretNames := range bySecretNamespace {
 		role := rbacgen.BuildRoleForSecret(ns, roleName, secretNames, authSecretVerbs)
-		if _, err := kubecli.Apply(ctx, kube, role, kubecli.ApplyOptions{}); err != nil {
+		roleRes, err := kubecli.Apply(ctx, kube, role, kubecli.ApplyOptions{})
+		if err != nil {
 			return nil, fmt.Errorf("applying Role %q in namespace %s: %w", roleName, ns, err)
 		}
 		binding := rbacgen.BuildRoleBindingForRole(ns, roleName, roleName, sa)
-		if _, err := kubecli.Apply(ctx, kube, binding, kubecli.ApplyOptions{}); err != nil {
+		bindingRes, err := kubecli.Apply(ctx, kube, binding, kubecli.ApplyOptions{})
+		if err != nil {
 			return nil, fmt.Errorf("applying RoleBinding %q in namespace %s: %w", roleName, ns, err)
 		}
 		nowProvisioned = append(nowProvisioned, ns)
+		logAuthSecretSync(log, roleName, ns, secretNames, roleRes.Op, bindingRes.Op, logCtx)
 	}
 	sort.Strings(nowProvisioned)
 
@@ -233,8 +259,24 @@ func SyncAuthSecretRBAC(ctx context.Context, kube client.Client, roleName string
 		if err := DeleteAuthSecretRBAC(ctx, kube, roleName, ns); err != nil {
 			return nil, fmt.Errorf("removing stale RBAC %q in namespace %s: %w", roleName, ns, err)
 		}
+		log.Info("Credential-Secret RBAC removed: the namespace no longer holds a referenced Secret",
+			append([]any{"role", roleName, "namespace", ns}, logCtx...)...)
 	}
 	return nowProvisioned, nil
+}
+
+// logAuthSecretSync emits the one line per namespace described on SyncAuthSecretRBAC. Both messages carry
+// the same fields so a grep on the role finds either; only the level and the text differ.
+func logAuthSecretSync(log logging.Logger, roleName, ns string, secretNames []string, roleOp, bindingOp kubecli.ApplyOp, logCtx []any) {
+	kv := append([]any{
+		"role", roleName, "namespace", ns, "secrets", len(secretNames),
+		"roleOp", string(roleOp), "roleBindingOp", string(bindingOp),
+	}, logCtx...)
+	if roleOp == kubecli.ApplyUnchanged && bindingOp == kubecli.ApplyUnchanged {
+		log.Debug("Credential-Secret RBAC already present: Role and RoleBinding unchanged, nothing written", kv...)
+		return
+	}
+	log.Info("Credential-Secret RBAC provisioned: Role and RoleBinding written", kv...)
 }
 
 // DeleteAuthSecretRBAC tears down the Role+RoleBinding pair named roleName in namespace ns.
