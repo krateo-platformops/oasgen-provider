@@ -15,6 +15,19 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+// existenceNoMatchFormat is the message for a findby no-match (see the case that uses it). It is a constant
+// so a test can measure it: the runtime prefixes it with its own 461-character text and the API server
+// refuses an Event note over 1024 characters without retrying, so a longer message here is LOST, not
+// truncated (issue 967). Keep the two load-bearing statements -- that no match is not proof of absence, and
+// that the 404 was synthesised here and not received from the vendor (that one arrives through %w).
+// The full list of reasons a match can fail is in the comments at the use site, not here, to stay under
+// the limit.
+const existenceNoMatchFormat = "existence check: %s listed successfully but no item matched the " +
+	"resource's identifiers, which is not proof of absence -- the matching can fail for reasons " +
+	"unrelated to existence (e.g. identifiers missing from the list response, or a findby query that " +
+	"cannot be evaluated), so proceeding as though the resource is absent may CREATE A DUPLICATE of " +
+	"one that already exists: %w"
+
 // Exists implements unstructured-runtime's ExistenceChecker, which incomplete-create recovery prefers over
 // Observe.
 //
@@ -211,12 +224,7 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 		//
 		// It stays an ERROR rather than becoming (false, nil) for the reason the message gives: absence
 		// would license a re-create.
-		return false, fmt.Errorf("existence check: %s listed successfully but no item matched the "+
-			"resource's identifiers, which is not proof of absence -- the matching can fail for reasons "+
-			"unrelated to existence (identifiers absent from the list response, an envelope resolving to "+
-			"the wrong collection, a findby query that cannot be evaluated against the items returned), so "+
-			"proceeding as though the resource is absent may CREATE A DUPLICATE of one that already "+
-			"exists: %w", action, callErr)
+		return false, fmt.Errorf(existenceNoMatchFormat, action, callErr)
 	case restclient.IsNotFoundError(callErr):
 		// A definite negative: the API answered, and answered that it is not there. This is the ONLY path
 		// that may return false.
