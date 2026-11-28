@@ -63,6 +63,8 @@ func noopUpdateClient(t *testing.T) client.Client {
 		}).Build()
 }
 
+// Each assertion was seen to fail on its own: making the already-present branch log at Info trips the level
+// check, and giving it the created branch's text while leaving it at Debug trips the NotEqual on the messages.
 func TestSyncAuthSecretRBAC_LogDistinguishesCreatedFromAlreadyPresent(t *testing.T) {
 	kube := noopUpdateClient(t)
 	sa := types.NamespacedName{Namespace: "rdc-system", Name: "rdc"}
