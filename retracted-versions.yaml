@@ -347,6 +347,13 @@ retracted:
       matched by `delivered_at` and already-used ids are excluded. (3) The org-level counterpart kind is
       NOT MEASURED. It carries the same mapping and the same code path, but the test was limited to
       repo-level writes; it is unmeasured, not implied by sameness.
+      THE REMEDY IS NOW A RELEASED CHART. The affected consumer chart's 0.16.2 carries `inBody:
+      config.secret` on both webhook update verbs. It is published and present in the operators index,
+      byte-identical in both, which the consumer verified. A reader who owns that chart therefore has a
+      version to move to (upgrade it to >= 0.16.2) and not an instruction to write and test a chart
+      change. The installer side intends to encode the pairing, an oasgen pin above 1.0.0 requiring
+      that consumer chart at >= 0.16.2; that is an intention and NOT something already enforced, and it
+      is not verified here.
       `use:` STAYS "1.0.0" although the remedy is demonstrated: the remedy requires a change in each
       affected consumer's chart, so an unmodified consumer on 1.0.1 is still exposed, and a demonstrated
       remedy does not make the version safe to pin blind. Per this file's own rule, `use:` names a
