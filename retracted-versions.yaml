@@ -303,38 +303,46 @@ retracted:
       UNSIGNED. The vendor's own OpenAPI document does list `secret` in both PATCH configs.
       WHY IT IS SILENT: the PATCH succeeds, the CR reaches Ready, and the secret is gone. No error, no
       condition, no event. A consumer cannot discover the exposure without running the census.
-      BLAST RADIUS. A second consumer fleet has also run the census. Only figures a fleet stated, and
-      still stands behind, are quoted:
+      BLAST RADIUS. A second consumer fleet has also run the census, so the exposure is measured on two
+      independent fleets. Provenance is stated per figure, because a sum over a field is not the same
+      kind of fact as the field.
         fleet 1   32 kinds, 5 with no update verb; 27 kinds inspected, 0 skipped (they stated 27 of 27
                   operations too, so the operation count is 27 because they stated it, not because it
                   follows from the kind count)
                   25 reported 0 prunable paths
                   2 affected -- both real, with a measured consequence (the arms below)
-        fleet 2   1 affected operation, breakdown being reconciled
-      Fleet 2's other figures are WITHDRAWN AT SOURCE and are deliberately not carried: its inspected
-      total and its zero count were a census agent's numbers relayed without checking them against the
-      agent's own rows, and they are being recounted from the census output. No figure for fleet 2
-      other than the one affected operation is stated here, and none is derived, and no combined figure
-      across the two fleets is given.
-      What the measurement supports: the exposure is REAL and probably RARE, and the two halves rest on
-      different evidence. Real, on fleet 1's measured instance: two kinds strip a credential with no
-      symptom. Rare, because fleet 2 found no unintended drop, its one affected operation being the
-      intended prune (the issue 960 case itself); that rests on the absence of a second unintended
-      drop and not on any total, since only fleet 1's denominator is verified.
-      Two properties of the second fleet's measurement hold without any count. (1) Its single non-zero
-      row is the intended prune, so it doubles as the census's own positive control: a census reporting
-      all zeros is indistinguishable from one that inspected nothing, and theirs showed it could detect
-      something on the known case in the same invocation. That is why a zero from it is trustworthy.
-      (2) It reported "no update verb at all" separately from "0 prunable paths". Nothing compared is
-      not a pass, and merging the categories would have inflated the clean count. And a third, about
-      the census itself: (3) three of its kinds declare a `requestTransform` on the update verb, so the
-      census is an upper bound there, and all three read 0, so the bound is exact: an upper bound of
-      zero is an answer and not a bound, and the upper-bound caveat does not always weaken a result.
+        fleet 2   21 operations inspected (per-group subtotals 8, 13, 0, 0)
+                  20 operations reading zero, across 16 kinds
+                   1 affected: one kind's PUT, 3 paths -- the INTENDED prune (issue 960's own case)
+                   6 kinds with no update operation at all (inspected: 0)
+      Where fleet 2's figures come from. The census wrote one output file per kind, 23 files; per file,
+      `inspected` equals the length of `operations` equals the count of operations with
+      `inspected: true`, and `skipped` is 0 everywhere. The 21 and the per-group subtotals are SUMS the
+      fleet computed over the `inspected` field. The 20 operations reading zero, the 16 kinds, the one
+      affected operation with its 3 paths, and the 6 kinds with no update operation are read directly
+      from the JSON fields. Fleet 1's figures are quoted as it stated them. The only figures computed
+      in this repository are the 48 and the 2-of-48 below, each a plain sum or ratio of the stated ones.
+      The total. 48 update operations across two independent fleets (fleet 1's 27 plus fleet 2's 21,
+      both operation counts), and 2 unintended drops, both in fleet 1. Fleet 2's single affected
+      operation is the intended prune and not a drop anyone needs to act on.
+      What the measurement supports: the exposure is REAL and RARE. Real, because the two drops strip a
+      credential with no symptom. Rare, because 2 of 48 operations were unintended drops.
+      Three properties of the second fleet's measurement. (1) Its single non-zero row is the intended
+      prune, so it doubles as the census's own positive control: a census reporting all zeros is
+      indistinguishable from one that inspected nothing, and theirs showed it could detect something on
+      the known case in the same invocation. That is why a zero from it is trustworthy. (2) It
+      reported "no update operation at all" (6 kinds) separately from "0 prunable paths" (16 kinds).
+      Nothing compared is not a pass, and merging the categories would have inflated the clean count.
+      (3) Three of its kinds declare a `requestTransform` on the update verb, so the census is an upper
+      bound there, and all three read 0, so the bound is exact: an upper bound of zero is an answer and
+      not a bound, and the upper-bound caveat does not always weaken a result.
       HOW THIS BLOCK WAS CORRECTED, kept because this file has been burned before (see the paragraph on
       `use:` below). A derived number, the complement of a stated total, was presented as a
       measurement, and it survived into this entry twice before either side checked the arithmetic
-      against the underlying rows. The fix was to quote only what a fleet stated and still stands
-      behind, and to say plainly when a figure was withdrawn.
+      against the underlying rows. The figure it displaced turned out not to exist in the source at
+      all: the complement was wrong and the total it was computed from had been written without a
+      field behind it, so two layers of arithmetic sat on nothing. The fix was to read the output
+      files' own fields and to say which figures are fields and which are sums over them.
       THE REMEDY IS DEMONSTRATED ON A CLUSTER. An explicit `inBody` field mapping on the update verb
       restores the field, because the prune deliberately runs BEFORE the mappings. builder.go's own
       comment at tag 1.0.1 (:205-209) says the mappings "are an author's explicit instruction and must
