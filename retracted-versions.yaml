@@ -303,35 +303,38 @@ retracted:
       UNSIGNED. The vendor's own OpenAPI document does list `secret` in both PATCH configs.
       WHY IT IS SILENT: the PATCH succeeds, the CR reaches Ready, and the secret is gone. No error, no
       condition, no event. A consumer cannot discover the exposure without running the census.
-      BLAST RADIUS, TWO DENOMINATORS. A second consumer fleet has now run the census, so the exposure is
-      measured on two independent fleets and no longer rests on one. Only figures the fleets stated are
-      quoted:
-        fleet 1   27 kinds with an update verb inspected, 0 skipped (as stated above)
+      BLAST RADIUS. A second consumer fleet has also run the census. Only figures a fleet stated, and
+      still stands behind, are quoted:
+        fleet 1   32 kinds, 5 with no update verb; 27 kinds inspected, 0 skipped (they stated 27 of 27
+                  operations too, so the operation count is 27 because they stated it, not because it
+                  follows from the kind count)
                   25 reported 0 prunable paths
                   2 affected -- both real, with a measured consequence (the arms below)
-        fleet 2   29 update operations inspected
-                  1 affected -- and it is the INTENDED prune (the issue 960 case itself)
-      THE SECOND FLEET'S ZERO COUNT IS NOT STATED AND IS NOT COMPUTED HERE. Its enumeration lists 16
-      kinds across 20 operations as reporting zero, plus the one affected operation, which does not
-      obviously sum to the 29 inspected. The relationship between its kind counts and its operation
-      counts is therefore unreconciled here, and the figure to rely on is the one it stated: 29
-      inspected, 1 affected. Fleet 1's denominator is in kinds and fleet 2's is in operations, so no
-      total across the two is given.
-      What the two support together: the exposure is RARE and REAL. Rare, because across two independent
-      fleets the census found exactly two unintended drops (both in fleet 1; fleet 2's single affected
-      operation is the intended prune). Real, because those two strip a credential with no symptom.
-      Three properties of the second fleet's measurement, each a property of the measurement and not
-      decoration. (1) Its single non-zero row is the intended prune, so it doubles as the census's own
-      positive control: a census reporting all zeros is indistinguishable from one that inspected
-      nothing, and theirs showed it could detect something on the known case in the same invocation.
-      That is why a zero from it is trustworthy. (2) It reported "no update verb at all" separately
-      from "0 prunable paths", six kinds in the first category and eighteen in the second. Those two
-      figures are KINDS while its headline of 29 is OPERATIONS, so they are not commensurable with it,
-      and the eighteen has not been checked here against its enumeration. Nothing compared is not a
-      pass, and merging the categories would have inflated the clean count. (3) Three of its kinds
-      declare a `requestTransform` on the update verb, so the census is an upper bound there, and all
-      three read 0, so the bound is exact: an upper bound of zero is an answer and not a bound, and the
-      upper-bound caveat does not always weaken a result.
+        fleet 2   1 affected operation, breakdown being reconciled
+      Fleet 2's other figures are WITHDRAWN AT SOURCE and are deliberately not carried: its inspected
+      total and its zero count were a census agent's numbers relayed without checking them against the
+      agent's own rows, and they are being recounted from the census output. No figure for fleet 2
+      other than the one affected operation is stated here, and none is derived, and no combined figure
+      across the two fleets is given.
+      What the measurement supports: the exposure is REAL and probably RARE, and the two halves rest on
+      different evidence. Real, on fleet 1's measured instance: two kinds strip a credential with no
+      symptom. Rare, because fleet 2 found no unintended drop, its one affected operation being the
+      intended prune (the issue 960 case itself); that rests on the absence of a second unintended
+      drop and not on any total, since only fleet 1's denominator is verified.
+      Two properties of the second fleet's measurement hold without any count. (1) Its single non-zero
+      row is the intended prune, so it doubles as the census's own positive control: a census reporting
+      all zeros is indistinguishable from one that inspected nothing, and theirs showed it could detect
+      something on the known case in the same invocation. That is why a zero from it is trustworthy.
+      (2) It reported "no update verb at all" separately from "0 prunable paths". Nothing compared is
+      not a pass, and merging the categories would have inflated the clean count. And a third, about
+      the census itself: (3) three of its kinds declare a `requestTransform` on the update verb, so the
+      census is an upper bound there, and all three read 0, so the bound is exact: an upper bound of
+      zero is an answer and not a bound, and the upper-bound caveat does not always weaken a result.
+      HOW THIS BLOCK WAS CORRECTED, kept because this file has been burned before (see the paragraph on
+      `use:` below). A derived number, the complement of a stated total, was presented as a
+      measurement, and it survived into this entry twice before either side checked the arithmetic
+      against the underlying rows. The fix was to quote only what a fleet stated and still stands
+      behind, and to say plainly when a figure was withdrawn.
       THE REMEDY IS DEMONSTRATED ON A CLUSTER. An explicit `inBody` field mapping on the update verb
       restores the field, because the prune deliberately runs BEFORE the mappings. builder.go's own
       comment at tag 1.0.1 (:205-209) says the mappings "are an author's explicit instruction and must
