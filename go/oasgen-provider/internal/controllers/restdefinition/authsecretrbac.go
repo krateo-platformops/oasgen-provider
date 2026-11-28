@@ -29,7 +29,8 @@ func (e *external) syncAuthSecretRBAC(ctx context.Context, cr *definitionv1alpha
 	}
 
 	roleName := deploy.AuthSecretRoleName(gvr)
-	provisioned, err := deploy.SyncAuthSecretRBAC(ctx, e.kube, roleName, refs, cr.Status.AuthSecretRBACNamespaces, selfSA)
+	provisioned, err := deploy.SyncAuthSecretRBAC(ctx, e.kube, roleName, refs, cr.Status.AuthSecretRBACNamespaces, selfSA, e.log,
+		"kind", secretRefGeneratedGVK(cr, gvr).Kind, "gvr", gvr.String(), "paths", deploy.AuthSecretRefPathStrings())
 	if err != nil {
 		return fmt.Errorf("syncing auth secret RBAC: %w", err)
 	}

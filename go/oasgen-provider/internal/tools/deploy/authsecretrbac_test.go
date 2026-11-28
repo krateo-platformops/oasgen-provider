@@ -13,6 +13,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"strings"
+
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"testing"
 )
 
@@ -124,7 +126,7 @@ func TestSyncAuthSecretRBAC_ProvisionsPerNamespace(t *testing.T) {
 		"ns2": {"gh-token"},
 	}
 
-	provisioned, err := SyncAuthSecretRBAC(context.Background(), kube, "widgets-v1alpha1-authsecrets", bySecretNamespace, nil, sa)
+	provisioned, err := SyncAuthSecretRBAC(context.Background(), kube, "widgets-v1alpha1-authsecrets", bySecretNamespace, nil, sa, logging.NewNopLogger())
 	if err != nil {
 		t.Fatalf("SyncAuthSecretRBAC: %v", err)
 	}
@@ -154,14 +156,14 @@ func TestSyncAuthSecretRBAC_RemovesStaleNamespaces(t *testing.T) {
 
 	// First sync provisions ns1 and ns2.
 	provisioned, err := SyncAuthSecretRBAC(context.Background(), kube, roleName,
-		map[string][]string{"ns1": {"a"}, "ns2": {"b"}}, nil, sa)
+		map[string][]string{"ns1": {"a"}, "ns2": {"b"}}, nil, sa, logging.NewNopLogger())
 	if err != nil {
 		t.Fatalf("first sync: %v", err)
 	}
 
 	// Second sync only needs ns1 now: ns2's RBAC must be torn down.
 	provisioned, err = SyncAuthSecretRBAC(context.Background(), kube, roleName,
-		map[string][]string{"ns1": {"a"}}, provisioned, sa)
+		map[string][]string{"ns1": {"a"}}, provisioned, sa, logging.NewNopLogger())
 	if err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
@@ -184,7 +186,7 @@ func TestDeleteAllAuthSecretRBAC(t *testing.T) {
 	roleName := "widgets-v1alpha1-authsecrets"
 
 	if _, err := SyncAuthSecretRBAC(context.Background(), kube, roleName,
-		map[string][]string{"ns1": {"a"}, "ns2": {"b"}}, nil, sa); err != nil {
+		map[string][]string{"ns1": {"a"}, "ns2": {"b"}}, nil, sa, logging.NewNopLogger()); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
 
@@ -277,7 +279,7 @@ func TestDeleteLegacyAuthSecretRBACRemovesTheOldNameAndSparesTheNew(t *testing.T
 	// this release writes it.
 	for _, name := range []string{legacy, current} {
 		if _, err := SyncAuthSecretRBAC(context.Background(), kube, name,
-			map[string][]string{"ns1": {"creds"}}, nil, sa); err != nil {
+			map[string][]string{"ns1": {"creds"}}, nil, sa, logging.NewNopLogger()); err != nil {
 			t.Fatalf("seeding %s: %v", name, err)
 		}
 	}
@@ -349,7 +351,7 @@ func TestDeleteAllAuthSecretRBAC_CollectsAndContinuesPastAFailure(t *testing.T) 
 		}).Build()
 
 	if _, err := SyncAuthSecretRBAC(context.Background(), kube, roleName,
-		map[string][]string{"ns1": {"a"}, "ns2": {"b"}, "ns3": {"c"}}, nil, sa); err != nil {
+		map[string][]string{"ns1": {"a"}, "ns2": {"b"}, "ns3": {"c"}}, nil, sa, logging.NewNopLogger()); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
 
