@@ -148,6 +148,13 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 		return nil, lerr
 	}
 
+	// Refused here, not at admission, for the same reason: it reads verbsDescription, and a findby that
+	// cannot support an authoritative absence would otherwise be admitted and later release a finalizer
+	// over a live resource (issue 987). Without the block this returns nil before reading anything else.
+	if aerr := generator.ValidateAbsenceIsAuthoritative(); aerr != nil {
+		return nil, &FieldError{Field: "spec.resource.absenceIsAuthoritative", Err: aerr}
+	}
+
 	_, genSpan := oteltelemetry.Tracer().Start(ctx, "restdefinition.generate_crd")
 	defer genSpan.End()
 	defer func() { oteltelemetry.RecordError(genSpan, err) }()

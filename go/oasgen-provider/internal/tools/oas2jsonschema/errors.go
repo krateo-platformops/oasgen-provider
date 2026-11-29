@@ -102,6 +102,12 @@ const (
 	// exactly one way: a findby that does not match. A findby that CAN match therefore makes the
 	// kind's only effect unreachable -- permanently, with nothing failing anywhere.
 	CodeCreateUnreachableForActionOnlyKind GenerationCode = "CreateUnreachableForActionOnlyKind"
+
+	// CodeAbsenceIsAuthoritativeRefused indicates that a resource opts into absenceIsAuthoritative
+	// (issue 987) while its findby cannot support the claim: no findby verb at all, no pagination
+	// (absent means one page, issue 818), or an identifiersMatchPolicy that is OR or unset. Fatal: acting
+	// on a false absence releases a finalizer over a live external resource.
+	CodeAbsenceIsAuthoritativeRefused GenerationCode = "AbsenceIsAuthoritativeRefused"
 )
 
 // SchemaGenerationError defines a structured error for schema generation warnings.

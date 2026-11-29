@@ -19,6 +19,7 @@ func everyFieldSet() definitionv1alpha1.VerbsDescription {
 		Path:                   "/widgets",
 		ItemsPath:              "items",
 		IdentifiersMatchPolicy: "AND",
+		Pagination:             &definitionv1alpha1.Pagination{Type: "pageNumber"},
 		FieldMapping: []definitionv1alpha1.FieldMappingItem{
 			{InBody: "name", InCustomResource: "spec.name"},
 		},
@@ -113,6 +114,8 @@ func everyResourceFieldSet() *definitionv1alpha1.RestDefinition {
 					StatusSchema: map[string]definitionv1alpha1.StatusFieldType{"found": "boolean"},
 				},
 				CreateApiRef: &definitionv1alpha1.ApiRef{Namespace: "krateo-system", Name: "observe-widget"},
+				// Presence is what the shim carries (issue 987); the duration is the runtime's.
+				AbsenceIsAuthoritative: &definitionv1alpha1.AbsenceIsAuthoritative{MatchFieldsAreImmutable: true},
 			},
 		},
 	}
