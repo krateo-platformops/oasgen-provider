@@ -280,7 +280,7 @@ func crdgenWarnings(subject string, warnings []string) []error {
 	}
 	out := make([]error, 0, len(warnings))
 	for _, w := range warnings {
-		out = append(out, fmt.Errorf("%s: %s", subject, w))
+		out = append(out, oas2jsonschema.WithCode(oas2jsonschema.CodeCRDGenWarning, fmt.Errorf("%s: %s", subject, w)))
 	}
 	return out
 }

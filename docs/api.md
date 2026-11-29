@@ -557,7 +557,7 @@ is fetched. The reply (HTTP 200 whenever the request itself is well-formed):
 {
   "crds": [ <CustomResourceDefinition> ],
   "configurationCrds": [ <CustomResourceDefinition> ],
-  "errors": [ { "restDefinition": "gh-system/gh-repo", "field": "spec.resource.verbsDescription[0].async.poll.path", "message": "...", "severity": "error" } ],
+  "errors": [ { "restDefinition": "gh-system/gh-repo", "field": "spec.resource.verbsDescription[0].async.poll.path", "message": "...", "severity": "error", "code": "GenerationFailed" } ],
   "skippedSecuritySchemes": [ { "restDefinition": "gh-system/gh-repo", "scheme": "oauth (type: oauth2, in: )" } ]
 }
 ```
@@ -571,6 +571,9 @@ is fetched. The reply (HTTP 200 whenever the request itself is well-formed):
   it contributes no CRDs. `severity: "warning"` is what the controller logs and applies
   anyway: `ValidateSchemas` and generator findings, and a document whose only security
   schemes are unsupported.
+- `code` is a stable machine-readable class for the finding (`NoStatusSchema`,
+  `AbsenceIsAuthoritativeRefused`, `OASDocumentMissing`, ...). Filter and assert on it, not on
+  `message`, which is prose and may be reworded. Every item carries one.
 - `restDefinition` is `<namespace>/<name>`, or `restDefinitions[<i>]` when unnamed.
 - RestDefinition admission (the CRD's OpenAPI and CEL rules) is not evaluated.
 
