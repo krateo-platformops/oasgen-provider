@@ -572,7 +572,9 @@ is fetched. The reply (HTTP 200 whenever the request itself is well-formed):
   anyway: `ValidateSchemas` and generator findings, and a document whose only security
   schemes are unsupported.
 - `code` is a stable machine-readable class for the finding (`NoStatusSchema`,
-  `AbsenceIsAuthoritativeRefused`, `OASDocumentMissing`, ...). Filter and assert on it, not on
+  `AbsenceIsAuthoritativeRefused`, `OASDocumentMissing`, ...). A create/get comparison where the
+  whole response body of one side has no properties is `ResponseHasNoProperties`; the same
+  mismatch at a nested path stays `PropertyMismatch`. Filter and assert on it, not on
   `message`, which is prose and may be reworded. Every item carries one.
 - `restDefinition` is `<namespace>/<name>`, or `restDefinitions[<i>]` when unnamed.
 - RestDefinition admission (the CRD's OpenAPI and CEL rules) is not evaluated.
