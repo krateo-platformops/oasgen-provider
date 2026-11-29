@@ -777,6 +777,19 @@ func TestController(t *testing.T) {
 				t.Error("Resource should be available initially")
 			}
 
+			// Issue 466: the up-to-date pass must have stamped status.observedGeneration with the
+			// generation, read back from the apiserver (Observe's own copy is not `u`).
+			stamped, err := k.Get(ctx, resourceName, metav1.GetOptions{})
+			if err != nil {
+				t.Error("Error re-reading resource for the observedGeneration check", "error", err)
+				return ctx
+			}
+			gotOG, foundOG, _ := unstructured.NestedInt64(stamped.Object, "status", "observedGeneration")
+			if !foundOG || gotOG != stamped.GetGeneration() {
+				t.Errorf("status.observedGeneration = %d (found=%v), want metadata.generation %d",
+					gotOG, foundOG, stamped.GetGeneration())
+			}
+
 			return ctx
 		}).
 		Assess("Update", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
