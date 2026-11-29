@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/text"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/apiaction"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
@@ -38,7 +39,8 @@ func TestAPartialFieldIsReportedAsReplayedNotDropped(t *testing.T) {
 		"nothing was reported, so this test asserts nothing")
 
 	all := evs.all()
-	require.Len(t, all, 1, "want exactly one event")
+	require.Len(t, all, 1, "want exactly one event, and it must be the replay one")
+	require.Equal(t, "UnmodelledKeysReplayed", string(all[0].Reason))
 	msg := all[0].Message
 	lower := strings.ToLower(msg)
 
@@ -63,11 +65,11 @@ func TestAPartialFieldIsReportedAsReplayedNotDropped(t *testing.T) {
 	}
 }
 
-// TestAMixOfPartialAndWholeFieldsGetsBothSentences pins the case a single message cannot serve.
+// TestAMixOfPartialAndWholeFieldsGetsTwoEvents pins the case a single message cannot serve.
 //
-// A verb can declare one field partial and put another in the same body. One sentence would have to be
-// wrong about one of them, and the wrong one is not predictable from the declaration alone.
-func TestAMixOfPartialAndWholeFieldsGetsBothSentences(t *testing.T) {
+// A verb can declare one field partial and put another in the same body. Each hazard now has its own
+// Event, reason, prose and remedy, and each key must sit in the Event that describes it.
+func TestAMixOfPartialAndWholeFieldsGetsTwoEvents(t *testing.T) {
 	mg := driftMG(1, nil)
 	h, evs := latchedHandler(t, mg)
 
@@ -78,29 +80,111 @@ func TestAMixOfPartialAndWholeFieldsGetsBothSentences(t *testing.T) {
 	partial := text.StringSet{"config": {}}
 
 	require.True(t, h.reportUnmodelledKeys(context.Background(), mg, found, partial, logging.NewNopLogger()))
+	byReason := eventsByReason(t, evs.all(), 2)
+	whole, replay := byReason["UnmodelledKeysPresent"], byReason["UnmodelledKeysReplayed"]
+	require.NotEmpty(t, whole, "no whole-sent Event")
+	require.NotEmpty(t, replay, "no replay Event")
+
+	require.Contains(t, strings.ToLower(whole), "sends each of these fields whole")
+	require.Contains(t, whole, "settings: manualQueueOnly")
+	require.NotContains(t, whole, "clientSecret", "a partial key leaked into the whole-sent Event")
+	require.NotContains(t, whole, "REPLAYED")
+	require.True(t, strings.HasSuffix(whole, unmodelledWholeRemedy))
+	require.NotContains(t, whole, unmodelledReplayRemedy, "the replay remedy is on the whole-sent message")
+
+	require.Contains(t, replay, "REPLAYED")
+	require.Contains(t, replay, "config: clientSecret")
+	require.NotContains(t, replay, "manualQueueOnly", "a whole-sent key leaked into the replay Event")
+	require.NotContains(t, strings.ToLower(replay), "sends each of these fields whole")
+	require.True(t, strings.HasSuffix(replay, unmodelledReplayRemedy))
+	require.NotContains(t, replay, "confirm the CR is meant to own the whole field",
+		"the whole-sent remedy is on the replay message")
+	require.NotContains(t, replay, "model the missing keys", "the whole-sent remedy is on the replay message")
+
+	// The two reasons must differ, or a consumer reading the REASON column cannot tell them apart.
+	require.NotEqual(t, reasonUnmodelledKeys, reasonUnmodelledKeysReplayed)
+}
+
+func eventsByReason(t *testing.T, evs []event.Event, want int) map[string]string {
+	t.Helper()
+	require.Len(t, evs, want)
+	out := map[string]string{}
+	for _, ev := range evs {
+		_, dup := out[string(ev.Reason)]
+		require.False(t, dup, "two Events with reason %s", ev.Reason)
+		out[string(ev.Reason)] = ev.Message
+	}
+	return out
+}
+
+// TestEachBranchAloneFiresOnlyItsOwnEvent: with only one class present the other Event is absent.
+func TestEachBranchAloneFiresOnlyItsOwnEvent(t *testing.T) {
+	partial := text.StringSet{"config": {}}
+	for name, c := range map[string]struct {
+		found  map[string][]string
+		reason string
+	}{
+		"whole only":  {map[string][]string{"settings": {"a"}}, "UnmodelledKeysPresent"},
+		"replay only": {map[string][]string{"config": {"a"}}, "UnmodelledKeysReplayed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mg := driftMG(1, nil)
+			h, evs := latchedHandler(t, mg)
+			require.True(t, h.reportUnmodelledKeys(context.Background(), mg, c.found, partial, logging.NewNopLogger()))
+			got := eventsByReason(t, evs.all(), 1)
+			require.Contains(t, got, c.reason)
+		})
+	}
+}
+
+// TestTheEdgeTriggerIsPerBranch: an unchanged signature emits nothing, and a change in ONE branch
+// re-announces only that branch.
+func TestTheEdgeTriggerIsPerBranch(t *testing.T) {
+	mg := driftMG(1, nil)
+	h, evs := latchedHandler(t, mg)
+	ctx, nop := context.Background(), logging.NewNopLogger()
+	partial := text.StringSet{"config": {}}
+	found := map[string][]string{"config": {"s"}, "settings": {"a"}}
+
+	require.True(t, h.reportUnmodelledKeys(ctx, mg, found, partial, nop))
+	require.Len(t, evs.all(), 2)
+	require.False(t, h.reportUnmodelledKeys(ctx, mg, found, partial, nop), "an unchanged pass must be silent")
+	require.Len(t, evs.all(), 2, "an unchanged pass emitted an Event")
+
+	// Only the whole-sent branch grows a key.
+	found = map[string][]string{"config": {"s"}, "settings": {"a", "b"}}
+	require.True(t, h.reportUnmodelledKeys(ctx, mg, found, partial, nop))
 	all := evs.all()
-	require.Len(t, all, 1)
-	msg := all[0].Message
-	lower := strings.ToLower(msg)
+	require.Len(t, all, 3, "exactly one more Event")
+	require.Equal(t, "UnmodelledKeysPresent", string(all[2].Reason))
 
-	require.Contains(t, lower, "sends each of these fields whole",
-		"the non-partial field lost its own sentence, so settings is now described by the partial rule")
-	require.Contains(t, msg, "REPLAYED",
-		"the partial field lost its sentence")
+	// Only the partial branch grows a key.
+	found = map[string][]string{"config": {"s", "t"}, "settings": {"a", "b"}}
+	require.True(t, h.reportUnmodelledKeys(ctx, mg, found, partial, nop))
+	all = evs.all()
+	require.Len(t, all, 4)
+	require.Equal(t, "UnmodelledKeysReplayed", string(all[3].Reason))
+}
 
-	// AND EACH KEY MUST SIT UNDER THE RIGHT CLAIM. Both sentences being present is not enough: a message
-	// that named settings under "REPLAYED" would pass every assertion above and still be wrong.
-	whole := strings.Index(lower, "sends each of these fields whole")
-	replay := strings.Index(msg, "REPLAYED")
-	settings := strings.Index(msg, "settings: manualQueueOnly")
-	config := strings.Index(msg, "config: clientSecret")
-	require.True(t, whole >= 0 && replay >= 0 && settings >= 0 && config >= 0, "setup: all four anchors must be present")
-	require.True(t, settings > whole && settings < replay,
-		"settings is not under the whole-field sentence: a non-partial field described as replayed tells "+
-			"an operator their keys are safe when an update may drop them")
-	require.True(t, config > replay,
-		"config is not under the replay sentence: a partial field described as sent-whole repeats the "+
-			"defect this change fixes")
+// TestEachMessageHasHeadroomDerivedFromItsRenderedText: the room each list gets is what the budget leaves
+// after the message's OWN rendered fixed text, so neither message pays for the other's prose.
+func TestEachMessageHasHeadroomDerivedFromItsRenderedText(t *testing.T) {
+	for name, c := range map[string]struct {
+		fixed string
+		msg   string
+	}{
+		"whole":  {renderUnmodelledWhole(""), unmodelledWholeMessage([]unmodelledPart{{"extra", manyKeys(500)}})},
+		"replay": {renderUnmodelledReplay(""), unmodelledReplayMessage([]unmodelledPart{{"config", manyKeys(500)}})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			headroom := eventMessageBudget - len(c.fixed)
+			t.Logf("%s: fixed text %d bytes, headroom %d bytes", name, len(c.fixed), headroom)
+			require.GreaterOrEqual(t, headroom, 300, "the fixed prose leaves too little room for the list")
+			// The list actually uses the room it was derived to have (within the cap's suffix).
+			require.Greater(t, len(c.msg), len(c.fixed)+headroom-60, "the list did not fill the derived room")
+			require.LessOrEqual(t, len(c.msg), eventMessageBudget)
+		})
+	}
 }
 
 // TestThePartialSetIsReadFromTheUpdateVerb closes the gap the message tests cannot reach.

@@ -76,6 +76,11 @@ const (
 	// a filter is cheaper to update than a false belief about data loss is to undo.
 	reasonUnmodelledKeys event.Reason = "UnmodelledKeysPresent"
 
+	// reasonUnmodelledKeysReplayed is the partial-field half of the same finding, split out so each Event
+	// carries one hazard and one remedy: the unexpressed keys of a partialFields field are REPLAYED from
+	// the vendor's current value, so a value the vendor masks on read is written back as the value.
+	reasonUnmodelledKeysReplayed event.Reason = "UnmodelledKeysReplayed"
+
 	// reasonCreateUnreachable is the opposite inference to reasonAbsenceLatched. There, findby did NOT
 	// match and a create was pending, so absence was inferred and nothing was issued. Here findby DID
 	// match on a resource whose create is its only write verb, so the runtime -- which queues a Create

@@ -201,8 +201,6 @@ func TestPruneNoteIsDeliveredWithoutTruncationEndToEnd(t *testing.T) {
 	assert.True(t, strings.HasSuffix(got[0].Message, pruneRemedy))
 }
 
-const unmodelledRemedy = "confirm the CR is meant to own the whole field"
-
 func manyKeys(n int) []string {
 	out := make([]string, n)
 	for i := range out {
@@ -211,22 +209,24 @@ func manyKeys(n int) []string {
 	return out
 }
 
-func TestUnmodelledKeysNoteStaysWithinTheBudgetWithBothBranchesPopulated(t *testing.T) {
+func TestUnmodelledKeysNotesStayWithinTheBudget(t *testing.T) {
 	whole := []unmodelledPart{{"extra", manyKeys(150)}, {"labels", manyKeys(80)}, {"tags", manyKeys(5)}}
 	replay := []unmodelledPart{{"config", manyKeys(150)}, {"secrets", manyKeys(60)}}
 	cases := map[string]struct{ w, r []unmodelledPart }{
-		"both":                     {whole, replay},
-		"whole only":               {whole, nil},
-		"replay only":              {nil, replay},
+		"populated":                {whole, replay},
 		"one field with 2000 keys": {[]unmodelledPart{{"extra", manyKeys(2000)}}, []unmodelledPart{{"config", manyKeys(2000)}}},
 		"many fields":              {manyParts(60), manyParts(60)},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			msg := unmodelledKeysMessage(c.w, c.r)
-			assert.LessOrEqual(t, len(msg), eventMessageBudget, "the note exceeds the budget it derives")
-			assert.True(t, strings.HasSuffix(msg, unmodelledRemedy), "the remedy must be the last words")
-			assert.Contains(t, msg, "more, see the controller log", "a capped list must say so")
+			w := unmodelledWholeMessage(c.w)
+			r := unmodelledReplayMessage(c.r)
+			assert.LessOrEqual(t, len(w), eventMessageBudget, "the whole-sent note exceeds the budget it derives")
+			assert.LessOrEqual(t, len(r), eventMessageBudget, "the replay note exceeds the budget it derives")
+			assert.True(t, strings.HasSuffix(w, unmodelledWholeRemedy), "the whole-sent remedy must be the last words")
+			assert.True(t, strings.HasSuffix(r, unmodelledReplayRemedy), "the replay remedy must be the last words")
+			assert.Contains(t, w, "more, see the controller log", "a capped list must say so")
+			assert.Contains(t, r, "more, see the controller log", "a capped list must say so")
 		})
 	}
 }
@@ -240,9 +240,13 @@ func manyParts(n int) []unmodelledPart {
 }
 
 func TestUnmodelledKeysNoteIsNotCappedWhenItFits(t *testing.T) {
-	msg := unmodelledKeysMessage([]unmodelledPart{{"config", []string{"a", "b"}}}, nil)
-	assert.NotContains(t, msg, "more, see the controller log")
-	assert.Contains(t, msg, "spec.config: a, b")
+	for _, msg := range []string{
+		unmodelledWholeMessage([]unmodelledPart{{"config", []string{"a", "b"}}}),
+		unmodelledReplayMessage([]unmodelledPart{{"config", []string{"a", "b"}}}),
+	} {
+		assert.NotContains(t, msg, "more, see the controller log")
+		assert.Contains(t, msg, "spec.config: a, b")
+	}
 }
 
 func TestUnmodelledKeysNoteIsDeliveredWithoutTruncationEndToEnd(t *testing.T) {
@@ -252,28 +256,29 @@ func TestUnmodelledKeysNoteIsDeliveredWithoutTruncationEndToEnd(t *testing.T) {
 	partial := text.StringSet{"config": {}, "secrets": {}}
 	require.True(t, h.reportUnmodelledKeys(context.Background(), mg, found, partial, wl))
 	got := evs.all()
-	require.Len(t, got, 1)
-	assert.LessOrEqual(t, len(got[0].Message), eventNoteLimit)
-	assert.NotContains(t, got[0].Message, "[truncated")
-	assert.True(t, strings.HasSuffix(got[0].Message, unmodelledRemedy))
+	require.Len(t, got, 2, "one Event per hazard class")
+	for _, ev := range got {
+		assert.LessOrEqual(t, len(ev.Message), eventNoteLimit)
+		assert.NotContains(t, ev.Message, "[truncated")
+	}
+	byReason := map[string]string{}
+	for _, ev := range got {
+		byReason[string(ev.Reason)] = ev.Message
+	}
+	assert.True(t, strings.HasSuffix(byReason["UnmodelledKeysPresent"], unmodelledWholeRemedy))
+	assert.True(t, strings.HasSuffix(byReason["UnmodelledKeysReplayed"], unmodelledReplayRemedy))
 	assert.Empty(t, wl.all(), "the clamp must not have had to act")
 }
 
 // minListHeadroom is the least room the fixed prose of a list-bearing message may leave for its lists. It
 // is a FLOOR on a measured quantity, not the budget: the budget is derived. Issue 1002's scaffolding went
 // from comfortable to 922 of 1024 through ordinary prose edits with nothing reporting it; this fails the
-// build on the edit that crosses the floor. Raising the prose past it means cutting prose or knowingly
-// lowering the number, in review.
+// build on the edit that crosses the floor.
 //
-// THE BOTH-BRANCHES FLOOR IS A RATCHET AT THE CURRENT VALUE, NOT A TARGET. That message measures 918 fixed
-// bytes, leaving 82 of the 1000-byte budget, so with both a whole and a partial field the lists get about
-// 40 bytes each and the rest is "(+N more, see the controller log)". It is correct and whole, but thin.
-// Trimming its prose is a wording decision this test deliberately does not make; it only stops the next
-// edit making it worse.
-const (
-	minListHeadroom       = 200
-	minBothBranchHeadroom = 80
-)
+// The unmodelled-keys message used to be ONE message for two hazards, 918 fixed bytes with both branches
+// firing and about 40 bytes per list. It is now two, each with its own prose, so the same floor applies to
+// both and there is no longer a both-branches exception.
+const minListHeadroom = 200
 
 func TestFixedTextLeavesRoomForTheLists(t *testing.T) {
 	cases := []struct {
@@ -283,9 +288,8 @@ func TestFixedTextLeavesRoomForTheLists(t *testing.T) {
 	}{
 		{"prune, leaves only", renderPruneMessage(false, "", 9999, ""), minListHeadroom},
 		{"prune, emptied object", renderPruneMessage(true, "", 9999, ""), minListHeadroom},
-		{"unmodelled, whole only", renderUnmodelledKeys(true, false, "", ""), minListHeadroom},
-		{"unmodelled, replay only", renderUnmodelledKeys(false, true, "", ""), minListHeadroom},
-		{"unmodelled, both branches", renderUnmodelledKeys(true, true, "", ""), minBothBranchHeadroom},
+		{"unmodelled, whole-sent", renderUnmodelledWhole(""), minListHeadroom},
+		{"unmodelled, replayed", renderUnmodelledReplay(""), minListHeadroom},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
