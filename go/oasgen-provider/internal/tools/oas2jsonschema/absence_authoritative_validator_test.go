@@ -71,6 +71,25 @@ func TestValidateAbsenceIsAuthoritative(t *testing.T) {
 			wantInMsg: []string{"declares no pagination"},
 		},
 
+		{
+			name: "opted in on an observeApiRef kind whose findby would pass: refused naming observeApiRef only",
+			rc: &ResourceConfig{Verbs: []Verb{findBy("AND", true)}, AbsenceIsAuthoritative: true,
+				ObserveDelegated: true},
+			wantInMsg:    []string{"observeApiRef is set", "DELEGATED", "never runs"},
+			wantNotInMsg: []string{"no pagination", "identifiersMatchPolicy", "no findby verb"},
+		},
+		{
+			name: "observeApiRef and a failing findby: both are named",
+			rc: &ResourceConfig{Verbs: []Verb{findBy("OR", true)}, AbsenceIsAuthoritative: true,
+				ObserveDelegated: true},
+			wantInMsg: []string{"observeApiRef is set", "identifiersMatchPolicy is OR"},
+		},
+		{
+			name: "no block on an observeApiRef kind is still accepted: compatibility",
+			rc: &ResourceConfig{Verbs: []Verb{findBy("OR", false)}, AbsenceIsAuthoritative: false,
+				ObserveDelegated: true},
+		},
+
 		// COMPATIBILITY: no block, every shape the refusals reject, no error.
 		{name: "no block, no pagination, OR", rc: rc(false, findBy("OR", false))},
 		{name: "no block, no pagination, unset", rc: rc(false, findBy("", false))},

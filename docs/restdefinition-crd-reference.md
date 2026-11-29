@@ -223,6 +223,8 @@ statement.
 WHAT GENERATION REFUSES, because it can check these (at generation rather than admission, since
 the check traverses verbsDescription and, written as CEL, would be costed against an unbounded
 list -- the same bargain dependentLookups makes, #169):
+  - the kind sets observeApiRef. The observe is DELEGATED, so a declared findby is never executed
+    and the block would be a silent no-op, for the same reason as the next entry.
   - the kind has NO findby verb. There is no findby no-match to be authoritative about, so the
     block would be a silent no-op, and a declaration that does nothing reads as a safeguard.
   - the findby declares NO pagination. Absent pagination means ONE PAGE, so a resource that exists
@@ -3093,6 +3095,8 @@ statement.
 WHAT GENERATION REFUSES, because it can check these (at generation rather than admission, since
 the check traverses verbsDescription and, written as CEL, would be costed against an unbounded
 list -- the same bargain dependentLookups makes, #169):
+  - the kind sets observeApiRef. The observe is DELEGATED, so a declared findby is never executed
+    and the block would be a silent no-op, for the same reason as the next entry.
   - the kind has NO findby verb. There is no findby no-match to be authoritative about, so the
     block would be a silent no-op, and a declaration that does nothing reads as a safeguard.
   - the findby declares NO pagination. Absent pagination means ONE PAGE, so a resource that exists

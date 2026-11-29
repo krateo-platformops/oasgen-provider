@@ -13,8 +13,10 @@ import (
 // statically checkable conditions are a refusal rather than a warning: a warning would be read once, and
 // the failure it describes happens later, in production, with nothing failing anywhere.
 //
-// Three refusals, each reported by name and all reported together so an author fixes the definition once:
+// Four refusals, each reported by name and all reported together so an author fixes the definition once:
 //
+//   - observeApiRef IS SET. The observe is delegated and the findby is declared but never executed, so the
+//     block would be the same silent no-op as having no findby.
 //   - NO FINDBY VERB. There is no findby no-match to be authoritative about, so the block would be a
 //     silent no-op that reads as a safeguard. Refused rather than ignored.
 //   - NO PAGINATION on the findby. Absent pagination means ONE PAGE (issue 818): a resource that exists
@@ -41,34 +43,41 @@ func (g *OASSchemaGenerator) ValidateAbsenceIsAuthoritative() error {
 		}
 	}
 	const path = "spec.resource.absenceIsAuthoritative"
-	if findByIndex < 0 {
-		return SchemaGenerationError{
-			Path: path,
-			Code: CodeAbsenceIsAuthoritativeRefused,
-			Message: "absenceIsAuthoritative is set but the resource declares no findby verb: there is no " +
-				"findby no-match for the declaration to be authoritative about, so it would do nothing. " +
-				"Remove it, or declare a findby",
-		}
+	var problems []string
+	if g.resourceConfig.ObserveDelegated {
+		// observeApiRef DELEGATES the observe: rest-dynamic-controller returns before the get/findby path
+		// (exists.go), so a findby declared under it is never executed and has no no-match to be
+		// authoritative about. Same class as no findby at all: a declaration that does nothing and reads as
+		// a safeguard.
+		problems = append(problems, "observeApiRef is set, so the observe is DELEGATED and the findby never "+
+			"runs: there is no findby no-match for the declaration to be authoritative about, so it would "+
+			"do nothing. Remove absenceIsAuthoritative, or drop observeApiRef")
 	}
 
-	findBy := g.resourceConfig.Verbs[findByIndex]
-	var problems []string
-	if !findBy.HasPagination {
-		problems = append(problems, fmt.Sprintf(
-			"verbsDescription[%d] (findby) declares no pagination, and absent pagination means a SINGLE PAGE: "+
-				"a resource that exists beyond the vendor's default page would be reported absent and its "+
-				"finalizer released. Declare pagination, or narrow the findby to a query that returns 0 or 1 items "+
-				"and drop absenceIsAuthoritative", findByIndex))
-	}
-	if findBy.IdentifiersMatchPolicy != "AND" {
-		got := findBy.IdentifiersMatchPolicy
-		if got == "" {
-			got = "unset, which defaults to OR"
+	var got string
+	if findByIndex < 0 {
+		problems = append(problems, "the resource declares no findby verb: there is no findby no-match for "+
+			"the declaration to be authoritative about, so it would do nothing. Remove it, or declare a findby")
+	} else {
+		findBy := g.resourceConfig.Verbs[findByIndex]
+		got = findBy.IdentifiersMatchPolicy
+		if !findBy.HasPagination {
+			problems = append(problems, fmt.Sprintf(
+				"verbsDescription[%d] (findby) declares no pagination, and absent pagination means a SINGLE PAGE: "+
+					"a resource that exists beyond the vendor's default page would be reported absent and its "+
+					"finalizer released. Declare pagination, or narrow the findby to a query that returns 0 or 1 items "+
+					"and drop absenceIsAuthoritative", findByIndex))
 		}
-		problems = append(problems, fmt.Sprintf(
-			"verbsDescription[%d] (findby) identifiersMatchPolicy is %s: under OR a match needs only ONE "+
-				"identifier, so it is not proof of identity and cannot support an authoritative absence. "+
-				"Set identifiersMatchPolicy: AND", findByIndex, got))
+		if findBy.IdentifiersMatchPolicy != "AND" {
+			shown := findBy.IdentifiersMatchPolicy
+			if shown == "" {
+				shown = "unset, which defaults to OR"
+			}
+			problems = append(problems, fmt.Sprintf(
+				"verbsDescription[%d] (findby) identifiersMatchPolicy is %s: under OR a match needs only ONE "+
+					"identifier, so it is not proof of identity and cannot support an authoritative absence. "+
+					"Set identifiersMatchPolicy: AND", findByIndex, shown))
+		}
 	}
 	if len(problems) == 0 {
 		return nil
@@ -78,7 +87,7 @@ func (g *OASSchemaGenerator) ValidateAbsenceIsAuthoritative() error {
 		Path:     path,
 		Code:     CodeAbsenceIsAuthoritativeRefused,
 		Message:  "absenceIsAuthoritative refused: " + strings.Join(problems, "; "),
-		Got:      findBy.IdentifiersMatchPolicy,
+		Got:      got,
 		Expected: "findby with pagination and identifiersMatchPolicy AND",
 	}
 }

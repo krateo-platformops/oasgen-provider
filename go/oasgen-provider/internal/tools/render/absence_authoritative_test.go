@@ -84,6 +84,25 @@ func TestCRDsRefuseAbsenceIsAuthoritativeThroughTheControllerPath(t *testing.T) 
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "identifiersMatchPolicy is OR")
 	})
+	observeRef := func(cr *definitionv1alpha1.RestDefinition) {
+		cr.Spec.Resource.ObserveApiRef = &definitionv1alpha1.ApiRef{Name: "observe", Namespace: "krateo-system"}
+	}
+	t.Run("observeApiRef without the block still renders: compatibility", func(t *testing.T) {
+		require.NoError(t, absenceRender(t, func(cr *definitionv1alpha1.RestDefinition) {
+			withFindBy("OR", false)(cr)
+			observeRef(cr)
+		}))
+	})
+	t.Run("block on an observeApiRef kind is refused, naming observeApiRef", func(t *testing.T) {
+		err := absenceRender(t, func(cr *definitionv1alpha1.RestDefinition) {
+			withFindBy("AND", true)(cr)
+			observeRef(cr)
+			optIn(cr)
+		})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "observeApiRef is set")
+		require.NotContains(t, err.Error(), "no pagination")
+	})
 	t.Run("block with no findby verb is refused", func(t *testing.T) {
 		err := absenceRender(t, optIn)
 		require.Error(t, err)
