@@ -9,8 +9,10 @@ import (
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/apiaction"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/builder"
+	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/pathparsing"
 	ucontroller "github.com/krateo-platformops/unstructured-runtime/pkg/controller"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -50,6 +52,9 @@ const existenceNoMatchFormat = "existence check: %s listed successfully but no i
 //	false, within  2 minutes    -> requeue after 15s, marker KEPT          (safe)
 //	false, past    2 minutes    -> RemoveAnnotations(pending) -> dispatch -> CREATE RUNS AGAIN
 //	error                       -> Creating + ReconcileError, marker UNTOUCHED
+//
+// The one declared exception: a kind carrying absenceIsAuthoritative answers `false` for a successful findby
+// no-match (issue 987), because its author asserted that a no-match is proof; see existenceAnswer.
 //
 // The grace period narrows the window; it does not close it. An external API unreadable for longer than two
 // minutes, answered with a cheerful `false`, recreates the resource -- for a baremetal provider, a duplicate
@@ -176,6 +181,12 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 	log.Debug("Existence check: reading external state", "action", action, "path", callInfo.Path)
 	_, callErr := apiCall(ctx, &http.Client{}, callInfo.Path, reqConfiguration)
 
+	return existenceAnswer(log, &clientInfo.Resource, action, callErr)
+}
+
+// existenceAnswer turns the outcome of the one existence read into the answer. It is a function of its
+// inputs, with no client or cluster behind it, so every branch can be tested directly.
+func existenceAnswer(log logging.Logger, res *getter.Resource, action apiaction.APIAction, callErr error) (bool, error) {
 	switch {
 	case callErr == nil:
 		// A definite affirmative.
@@ -234,8 +245,27 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 		// backoff beats a silent permanent one -- the identical trade already accepted for the seven, and
 		// cheaper than the earlier number claimed.
 		//
-		// It stays an ERROR rather than becoming (false, nil) for the reason the message gives: absence
-		// would license a re-create.
+		// IT STAYS AN ERROR BY DEFAULT, for the reason the message gives: absence would license a
+		// re-create. THE ONE EXCEPTION is a kind whose RestDefinition carries absenceIsAuthoritative
+		// (issue 987): there the author has asserted that the findby is exhaustive (the generator refuses
+		// the block without pagination), matches by ALL identifiers, and matches on fields that cannot
+		// change after create. Only then is a successful no-match a real answer, and it is returned as
+		// (false, nil) -- an ANSWER, not an escalation. The runtime owns the clock: while
+		// krateo.io/external-create-pending is set it waits out the block's `after` (plumbed into
+		// WithExternalCreateRecoveryGracePeriod) from the marker's own timestamp, re-observing, and only
+		// then treats the resource as absent. Nothing here reads time.
+		//
+		// THE EXCEPTION IS NARROW ON PURPOSE. It applies only to THIS case: a synthesised no-match from a
+		// listing that succeeded. A 5xx, a transport failure, a 401/403 and an async operation in flight
+		// are not a no-match and still return the errors below, at any marker age -- the block does not
+		// touch them. The cost of the author being wrong is a released finalizer over a live external
+		// resource, which is why the default stays the error and the block is opt-in. (Escalating this to
+		// ExistenceUnanswerable was tried and rejected: the runtime classifies a successful no-match as
+		// transient and says it must not be marked unanswerable.)
+		if res != nil && res.AbsenceIsAuthoritative != nil {
+			log.Debug("Existence check: findby matched nothing and the kind declares absenceIsAuthoritative, so this is an absent answer", "action", action)
+			return false, nil
+		}
 		return false, fmt.Errorf(existenceNoMatchFormat, action, callErr)
 	case restclient.IsNotFoundError(callErr):
 		// A definite negative: the API answered, and answered that it is not there. This is the ONLY path

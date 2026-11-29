@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/auth"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/jqmodule"
@@ -527,6 +528,30 @@ type Resource struct {
 	CreateApiRef *ApiRef `json:"createApiRef,omitempty"`
 	DeleteApiRef *ApiRef `json:"deleteApiRef,omitempty"`
 	UpdateApiRef *ApiRef `json:"updateApiRef,omitempty"`
+	// AbsenceIsAuthoritative, when set, is the author's assertion that a SUCCESSFUL findby which matches
+	// nothing is proof the external resource does not exist (issue 987). Mirrors the oasgen CRD field, which
+	// refuses it at generation unless the findby paginates and matches by ALL identifiers. Absent by
+	// default, and absent keeps Exists returning an error for a findby no-match.
+	AbsenceIsAuthoritative *AbsenceIsAuthoritative `json:"absenceIsAuthoritative,omitempty"`
+}
+
+// AbsenceIsAuthoritative mirrors the oasgen block of the same name. MatchFieldsAreImmutable is carried so
+// the type round-trips the CRD; it is the author's assertion and nothing here can check it.
+type AbsenceIsAuthoritative struct {
+	// After is how old a create must be before the runtime believes a findby no-match. A metav1.Duration so
+	// it reads the same string form ("30m") the CRD carries.
+	After                   *metav1.Duration `json:"after,omitempty"`
+	MatchFieldsAreImmutable bool             `json:"matchFieldsAreImmutable,omitempty"`
+}
+
+// GracePeriod is the value for the runtime's ExternalCreateRecoveryGracePeriod: the declared After, or ZERO
+// when there is no block or no After. Zero is not a number chosen here -- the runtime reads zero as "use
+// your own default" (2m) -- so an unset After must never become a guessed duration.
+func (a *AbsenceIsAuthoritative) GracePeriod() time.Duration {
+	if a == nil || a.After == nil {
+		return 0
+	}
+	return a.After.Duration
 }
 
 // ApiRef references a Snowplow RESTAction resolved via snowplow's /call endpoint.
@@ -1023,4 +1048,70 @@ func GetSecret(ctx context.Context, client dynamic.Interface, secretKeySelector 
 	// input, whereas not trimming turns a near-universal authoring accident into
 	// an opaque and permanent reconcile failure.
 	return strings.TrimSpace(string(bkey)), nil
+}
+
+// absenceDeclarer is the optional capability RecoveryGracePeriod needs. It is NOT on Getter so that the many
+// Getter fakes keep compiling; a Getter without it simply declares no window.
+type absenceDeclarer interface {
+	absenceIsAuthoritativeFor(ctx context.Context, gvr schema.GroupVersionResource) (*AbsenceIsAuthoritative, error)
+}
+
+// RecoveryGracePeriod reads the RestDefinition for the one kind this process serves and returns the
+// window to hand to the runtime's builder at CONSTRUCTION time.
+//
+// The window is a controller-construction option while its source lives in the RestDefinition, so it is
+// read ONCE, at startup, for the single GroupVersionResource this process serves (one process, one kind).
+// No definition for the kind, or none carrying the block, is zero (the runtime default) rather than an
+// error: that is every existing kind, and the handler reports a missing definition on its own at reconcile.
+// A failure to LIST definitions is an error and not a silent zero, because zero here would apply the 2m
+// default to a kind that may have declared a longer window, and too SHORT is the dangerous direction.
+func RecoveryGracePeriod(ctx context.Context, g Getter, gvr schema.GroupVersionResource) (time.Duration, error) {
+	d, ok := g.(absenceDeclarer)
+	if !ok {
+		return 0, nil
+	}
+	block, err := d.absenceIsAuthoritativeFor(ctx, gvr)
+	if err != nil {
+		return 0, err
+	}
+	return block.GracePeriod(), nil
+}
+
+// absenceIsAuthoritativeFor finds the RestDefinition whose kind resolves to gvr and returns its block, or
+// nil. It matches on group and on the pluralised kind, since the process knows its resource, not its kind.
+func (g *dynamicGetter) absenceIsAuthoritativeFor(ctx context.Context, gvr schema.GroupVersionResource) (*AbsenceIsAuthoritative, error) {
+	all, err := g.dynamicClient.Resource(schema.GroupVersionResource{
+		Group: "ogen.krateo.io", Version: "v1alpha1", Resource: "restdefinitions",
+	}).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("listing RestDefinitions to read absenceIsAuthoritative for %v: %w", gvr, err)
+	}
+	for _, item := range all.Items {
+		group, _, _ := unstructured.NestedString(item.Object, "spec", "resourceGroup")
+		kind, _, _ := unstructured.NestedString(item.Object, "spec", "resource", "kind")
+		if group != gvr.Group || kind == "" {
+			continue
+		}
+		got, err := g.pluralizer.GVKtoGVR(schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: kind})
+		if err != nil || got.Resource != gvr.Resource {
+			continue
+		}
+		raw, found, err := unstructured.NestedMap(item.Object, "spec", "resource", "absenceIsAuthoritative")
+		if err != nil {
+			return nil, fmt.Errorf("reading spec.resource.absenceIsAuthoritative of %q: %w", item.GetName(), err)
+		}
+		if !found {
+			return nil, nil
+		}
+		b, err := json.Marshal(raw)
+		if err != nil {
+			return nil, err
+		}
+		var block AbsenceIsAuthoritative
+		if err := json.Unmarshal(b, &block); err != nil {
+			return nil, fmt.Errorf("decoding spec.resource.absenceIsAuthoritative of %q: %w", item.GetName(), err)
+		}
+		return &block, nil
+	}
+	return nil, nil
 }
