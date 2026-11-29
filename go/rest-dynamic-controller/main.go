@@ -137,6 +137,14 @@ func main() {
 	resyncInterval := flag.Duration("resync-interval",
 		env.Duration("REST_CONTROLLER_RESYNC_INTERVAL", time.Minute*3),
 		"resync interval")
+	// ZERO WHEN UNSET, never a copied number (unstructured-runtime v1.37.0, its issue 140): zero is the
+	// runtime's own default for Options.CreateOutcomeUnresolvedAfter (15m, documented there as unmeasured),
+	// and it REFUSES a negative value or one above 24h at Build. Copying 15m here would drift from the
+	// runtime's the first time either changed -- the same rule as the create-recovery grace period below.
+	createOutcomeUnresolvedAfter := flag.Duration("create-outcome-unresolved-after",
+		env.Duration("REST_CONTROLLER_CREATE_OUTCOME_UNRESOLVED_AFTER", 0),
+		"how long an unanswered create outcome (krateo.io/external-create-pending) may last before Ready escalates "+
+			"to CreateOutcomeUnresolved; 0 = the runtime's own default (15m), negative or above 24h is refused at startup")
 	requestTimeout := flag.Duration("request-timeout",
 		env.Duration("REST_CONTROLLER_REQUEST_TIMEOUT", restclient.DefaultRequestTimeout),
 		"timeout for an external API request whose call site sets none -- every create, update, delete, "+
@@ -310,6 +318,7 @@ func main() {
 		WithValues("debug", *debug).
 		WithValues("prettyJSONDebug", *prettyJSONDebug).
 		WithValues("resyncInterval", *resyncInterval).
+		WithValues("createOutcomeUnresolvedAfter", *createOutcomeUnresolvedAfter).
 		WithValues("group", *resourceGroup).
 		WithValues("version", *resourceVersion).
 		WithValues("resource", *resourceName).
@@ -524,6 +533,8 @@ func main() {
 		builder.WithGlobalRateLimiter(workqueue.NewExponentialTimedFailureRateLimiter[any](*minErrorRetryInterval, *maxErrorRetryInterval)),
 		builder.WithMaxRetries(*maxErrorRetry),
 		builder.WithTelemetryMetrics(telemetryMetrics),
+		// Always passed, so the call site does not depend on the data: zero reaches Build as the runtime's default.
+		builder.WithCreateOutcomeUnresolvedAfter(*createOutcomeUnresolvedAfter),
 	}
 
 	// OWNERSHIP: hold a Lease while reconciling, so one Kind x version has one writer (issue 771).
