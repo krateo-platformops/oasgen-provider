@@ -104,6 +104,8 @@ func toDomainVerbs(verbs []definitionv1alpha1.VerbsDescription) []oas2jsonschema
 			// client for findby alone -- but converting it for every verb keeps this a faithful copy
 			// rather than a filter whose rule has to be kept in step with the consumer's (#444).
 			IdentifiersMatchPolicy: v.IdentifiersMatchPolicy,
+			// Presence only; see oas2jsonschema.Verb.HasPagination.
+			HasPagination: v.Pagination != nil,
 			// Copied for EVERY verb, not just create: the extractor merges them per verb, and a filter
 			// here would be a second rule to keep in step with the consumer's -- the same reasoning the
 			// comment above gives for IdentifiersMatchPolicy.
@@ -157,6 +159,8 @@ func toDomainResourceConfig(cr *definitionv1alpha1.RestDefinition, verbs []oas2j
 		// about the same field: whether observation is delegated, and what the delegate returns.
 		ObserveStatusSchema: observeStatusSchema(cr.Spec.Resource.ObserveApiRef),
 		CreateDelegated:     cr.Spec.Resource.CreateApiRef != nil,
+		// Presence only: the checks it gates live in ValidateAbsenceIsAuthoritative (issue 987).
+		AbsenceIsAuthoritative: cr.Spec.Resource.AbsenceIsAuthoritative != nil,
 	}, nil
 }
 

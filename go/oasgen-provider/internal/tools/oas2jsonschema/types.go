@@ -79,6 +79,10 @@ type ResourceConfig struct {
 	// Plumbed in render/helper.go beside ObserveDelegated. Before this field the generator could see four
 	// of the five things that make a create reachable and silently assumed the fifth.
 	CreateDelegated bool
+	// AbsenceIsAuthoritative is true when the resource sets the absenceIsAuthoritative block (issue 987).
+	// Generation reads only its PRESENCE, to decide whether the findby must be refused for not being able
+	// to support it; the duration and the immutability assertion are the runtime's.
+	AbsenceIsAuthoritative bool
 }
 
 type ConfigurationField struct {
@@ -109,6 +113,10 @@ type Verb struct {
 	// means "adopt the first item matching ANY identifier" (#444). Read only off the findby verb, which
 	// is also the only verb rest-dynamic-controller copies it from.
 	IdentifiersMatchPolicy string
+	// HasPagination reports whether the verb declares pagination. Only presence is carried: generation
+	// does not paginate, but absenceIsAuthoritative must refuse a findby that reads a SINGLE page,
+	// because absent pagination means exactly that (issue 818, issue 987).
+	HasPagination bool
 	// SuccessCodes are the status codes this verb's author declared as success, BEYOND the generator's
 	// default set. Without them a create that answers 202 has no response schema the generator can find:
 	// the default is {200, 201} and nothing could widen it, so an asynchronous create -- an ordinary

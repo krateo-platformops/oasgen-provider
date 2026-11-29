@@ -198,6 +198,53 @@ CRD-install time -- taking the whole CRD down rather than just the validation (#
         </td>
         <td>true</td>
       </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceabsenceisauthoritative">absenceIsAuthoritative</a></b></td>
+        <td>object</td>
+        <td>
+          AbsenceIsAuthoritative is an OPT-IN assertion that a SUCCESSFUL findby which matches nothing is
+proof the external resource does not exist (issue 987). Absent by default, and absent changes
+nothing for any existing definition.
+
+WHY IT EXISTS. After a create, the controller cannot tell "the vendor has not listed it yet" from
+"the create never happened", so a findby no-match is read as UNDETERMINED and the resource waits.
+That is the safe reading, and it costs one resync of a wrong condition. A kind that sets this block
+tells the runtime the no-match is a real answer once the create is old enough (see after), so the
+controller may stop waiting. The cost of the declaration being wrong is a released finalizer over
+an external resource that still exists.
+
+WHY AN ASSERTION AND NOT A DERIVATION. pagination plus identifiersMatchPolicy: AND looks sufficient
+and is not. AND means ALL identifiers must match; it does not establish that the match is UNIQUE,
+nor that the match fields are IMMUTABLE after create. A mutable match field stops matching an object
+that exists, which is exactly the false absence this must never produce. Deriving it would also
+change behaviour for definitions that already set both fields for reasons their authors never
+considered. So the author states what the schema cannot know, and the block's presence is that
+statement.
+
+WHAT GENERATION REFUSES, because it can check these (at generation rather than admission, since
+the check traverses verbsDescription and, written as CEL, would be costed against an unbounded
+list -- the same bargain dependentLookups makes, #169):
+  - the kind sets observeApiRef. The observe is DELEGATED, so a declared findby is never executed
+    and the block would be a silent no-op, for the same reason as the next entry.
+  - the kind has NO findby verb. There is no findby no-match to be authoritative about, so the
+    block would be a silent no-op, and a declaration that does nothing reads as a safeguard.
+  - the findby declares NO pagination. Absent pagination means ONE PAGE, so a resource that exists
+    beyond the vendor's default page is reported NOT FOUND (issue 818). Answering "absent" there
+    releases a finalizer over a live resource -- strictly worse than the latch this replaces.
+  - the findby's identifiersMatchPolicy is OR or unset. OR means "at least one identifier matches",
+    so a match is not proof of identity and cannot support an authoritative absence either.
+
+WHAT GENERATION CANNOT CHECK, and therefore cannot vouch for: that the match fields are immutable
+(hence matchFieldsAreImmutable, which must be written out rather than implied) and the vendor's real
+listing lag (hence after).
+
+ONLY A SUCCESSFUL NO-MATCH COUNTS. A 5xx, a transport failure or an operation still in flight
+stays undetermined whatever this block says.
+
+Like any edit to spec.resource this changes status.resourceHash, so editing it regenerates the CRD
+once even though the generated schema does not depend on it.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>additionalStatusFields</b></td>
         <td>[]string</td>
         <td>
@@ -3015,6 +3062,102 @@ If empty, the whole module body is executed as the program. Only meaningful toge
         <td>
           Ref references a self-contained .jq module asset, using the SAME URI scheme as spec.oasPath:
   configmap://<namespace>/<name>/<key>   |   http(s)://<url><br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.absenceIsAuthoritative
+<sup><sup>[↩ Parent](#restdefinitionspecresource)</sup></sup>
+
+
+
+AbsenceIsAuthoritative is an OPT-IN assertion that a SUCCESSFUL findby which matches nothing is
+proof the external resource does not exist (issue 987). Absent by default, and absent changes
+nothing for any existing definition.
+
+WHY IT EXISTS. After a create, the controller cannot tell "the vendor has not listed it yet" from
+"the create never happened", so a findby no-match is read as UNDETERMINED and the resource waits.
+That is the safe reading, and it costs one resync of a wrong condition. A kind that sets this block
+tells the runtime the no-match is a real answer once the create is old enough (see after), so the
+controller may stop waiting. The cost of the declaration being wrong is a released finalizer over
+an external resource that still exists.
+
+WHY AN ASSERTION AND NOT A DERIVATION. pagination plus identifiersMatchPolicy: AND looks sufficient
+and is not. AND means ALL identifiers must match; it does not establish that the match is UNIQUE,
+nor that the match fields are IMMUTABLE after create. A mutable match field stops matching an object
+that exists, which is exactly the false absence this must never produce. Deriving it would also
+change behaviour for definitions that already set both fields for reasons their authors never
+considered. So the author states what the schema cannot know, and the block's presence is that
+statement.
+
+WHAT GENERATION REFUSES, because it can check these (at generation rather than admission, since
+the check traverses verbsDescription and, written as CEL, would be costed against an unbounded
+list -- the same bargain dependentLookups makes, #169):
+  - the kind sets observeApiRef. The observe is DELEGATED, so a declared findby is never executed
+    and the block would be a silent no-op, for the same reason as the next entry.
+  - the kind has NO findby verb. There is no findby no-match to be authoritative about, so the
+    block would be a silent no-op, and a declaration that does nothing reads as a safeguard.
+  - the findby declares NO pagination. Absent pagination means ONE PAGE, so a resource that exists
+    beyond the vendor's default page is reported NOT FOUND (issue 818). Answering "absent" there
+    releases a finalizer over a live resource -- strictly worse than the latch this replaces.
+  - the findby's identifiersMatchPolicy is OR or unset. OR means "at least one identifier matches",
+    so a match is not proof of identity and cannot support an authoritative absence either.
+
+WHAT GENERATION CANNOT CHECK, and therefore cannot vouch for: that the match fields are immutable
+(hence matchFieldsAreImmutable, which must be written out rather than implied) and the vendor's real
+listing lag (hence after).
+
+ONLY A SUCCESSFUL NO-MATCH COUNTS. A 5xx, a transport failure or an operation still in flight
+stays undetermined whatever this block says.
+
+Like any edit to spec.resource this changes status.resourceHash, so editing it regenerates the CRD
+once even though the generated schema does not depend on it.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>matchFieldsAreImmutable</b></td>
+        <td>boolean</td>
+        <td>
+          MatchFieldsAreImmutable is the author's assertion that every field findby matches on (the
+identifiers) cannot change after create. It is REQUIRED and can only be true: the block exists to
+make that assertion, and a block that says false is a contradiction rather than a configuration.
+
+It cannot be checked. A mutable match field stops matching an object that exists, which reads as
+absent. If any identifier can be edited at the vendor, do not set this block.<br/>
+          <br/>
+            <i>Enum</i>: true<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>after</b></td>
+        <td>string</td>
+        <td>
+          After is how old a create must be before a findby no-match is believed. It covers the vendor's
+listing lag: a listing that has not yet caught up with a create it acknowledged.
+
+A Go duration string such as "90s", "2m" or "30m", typed as metav1.Duration so a consumer reads it
+with the type the rest of Kubernetes uses. (Every other time-like field in this API is an integer
+count of seconds -- poll.intervalSeconds, poll.timeoutSeconds -- with the unit carried in the field
+name; this one is a declaration an author reads next to a vendor's documentation, where "30m" is
+harder to get wrong than 1800.)
+
+OPTIONAL. When omitted the runtime's own default applies, which is 2m.
+
+NEITHER NUMBER HAS A MEASUREMENT BEHIND IT. The runtime's 2m default is documented as unmeasured,
+and so is the 30m used in this field's examples. A number's presence in a default or an example is
+not evidence that it is long enough for any particular vendor. Too SHORT is the dangerous
+direction: a listing that lags past it reads as absent, and the controller acts on that. Measure
+the vendor's lag, then choose.<br/>
         </td>
         <td>false</td>
       </tr></tbody>
