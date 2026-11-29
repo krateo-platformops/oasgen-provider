@@ -512,6 +512,10 @@ type Resource struct {
 	// field against the observed response; "identifiersAndStatus" compares ONLY identifiers +
 	// additionalStatusFields. Mirrors the oasgen CRD field.
 	CompareScope string `json:"compareScope,omitempty"`
+	// MaxListingLag is how long a created object may stay invisible to this kind's findby before the
+	// existence check is declared unanswerable. A Go duration string; empty means the default. Mirrors the
+	// oasgen CRD field, which documents what the quantity is (listing-visibility lag, not failure timing).
+	MaxListingLag string `json:"maxListingLag,omitempty"`
 	// ConfigurationFields: the list of fields to use as configuration fields
 	ConfigurationFields []ConfigurationField `json:"configurationFields,omitempty"`
 	// VerbsDescription: the list of verbs to use on this resource

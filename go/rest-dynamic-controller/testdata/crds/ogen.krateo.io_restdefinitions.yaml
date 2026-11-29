@@ -822,6 +822,33 @@ spec:
                     - message: Kind is immutable, you cannot change that once the
                         CRD has been generated
                       rule: self == oldSelf
+                  maxListingLag:
+                    description: |-
+                      MaxListingLag bounds how long this vendor may take to make an object it has just created appear in
+                      a listing -- its eventual-consistency lag. It applies only to a resource addressed through a findby
+                      verb whose create outcome is unknown (the create was dispatched, its response was never recorded)
+                      and whose findby listing succeeds but matches nothing.
+
+                      WHAT IT DECIDES. A no-match is not proof of absence, so until this much time has passed since the
+                      create was dispatched the resource keeps waiting for the listing to catch up. Past it, the
+                      existence check is declared UNANSWERABLE: a delete then completes (the finalizer is released and
+                      the external object is KEPT, not deleted), and the reported message names the two ways out instead
+                      of promising a self-clear. Nothing is re-created either way.
+
+                      WHAT THE QUANTITY IS, AND WHAT IT IS NOT. It is listing-visibility lag: the longest a created object
+                      may stay invisible to your findby. It is NOT failure timing and not a request timeout (that is a
+                      different setting). Do not size it from how fast connections drop or how long a failed create takes
+                      to be reported: those measure creates that never happened, where nothing was ever created and no
+                      lag was in play.
+
+                      THE TWO WAYS TO GET IT WRONG ARE NOT SYMMETRIC (the principle of #666: gate on DATA LOSS):
+                        - too short: a delete arriving inside the real lag releases the finalizer on a resource whose
+                          vendor object MAY EXIST but is not yet listable, and that object is orphaned.
+                        - too long: the delete stays blocked for that long, which is an annoyance.
+                      So when in doubt, set it longer. Unset means 30 minutes. A Go duration such as "90s", "30m" or "2h";
+                      a value that does not parse is refused at admission rather than silently ignored.
+                    pattern: ^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$
+                    type: string
                   observeApiRef:
                     description: |-
                       ObserveApiRef, when set, delegates the OBSERVE of this resource to a Snowplow RESTAction instead of the

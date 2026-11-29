@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	customcondition "github.com/krateo-platformops/rest-dynamic-controller/internal/controllers/condition"
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
@@ -224,7 +225,10 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 		//
 		// It stays an ERROR rather than becoming (false, nil) for the reason the message gives: absence
 		// would license a re-create.
-		return false, fmt.Errorf(existenceNoMatchFormat, action, callErr)
+		//
+		// BUT NOT FOREVER: past the kind's maxListingLag since the create was dispatched, the SAME error is
+		// declared unanswerable (issue 901), which is what lets a delete complete. See escalateNoMatchAfterLag.
+		return false, escalateNoMatchAfterLag(mg, clientInfo.Resource, fmt.Errorf(existenceNoMatchFormat, action, callErr), time.Now())
 	case restclient.IsNotFoundError(callErr):
 		// A definite negative: the API answered, and answered that it is not there. This is the ONLY path
 		// that may return false.
