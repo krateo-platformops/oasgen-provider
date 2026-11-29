@@ -276,7 +276,7 @@ func TestTheEventNoteStaysUnderTheAPIServerLimitAndKeepsTheEmptiedSentence(t *te
 
 	// 1024 is the longest Event note the API server accepts; it refuses a longer one WITHOUT retry (issue 967).
 	assert.LessOrEqual(t, len(msg), 1024, "an over-long note is lost silently")
-	assert.LessOrEqual(t, len(msg), pruneEventBudget+len(" (+9999 more, see the controller log). "),
+	assert.LessOrEqual(t, len(msg), eventMessageBudget,
 		"the note must stay inside the budget it claims")
 	assert.Contains(t, msg, "webhook sent as {}", "the emptied sentence is the one that must survive truncation")
 	assert.Contains(t, msg, "more, see the controller log", "a truncated list must say so")

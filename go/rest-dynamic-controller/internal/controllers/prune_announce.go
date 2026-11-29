@@ -37,11 +37,6 @@ const (
 	// different sentence, because a reason is the channel most often read alone, and this is the case that
 	// can destroy vendor state a merely-absent key would not (see pruneEventMessage).
 	reasonUpdateEmptiedObject event.Reason = "UpdateBodyObjectEmptied"
-
-	// pruneEventBudget is the longest note this announcement will put on an Event. The API server refuses
-	// a note over 1024 characters WITHOUT retry, so the event is lost silently (issue 967). 700 leaves
-	// room for anything the recorder adds. The full, untruncated list is always in the log line.
-	pruneEventBudget = 700
 )
 
 // pruneFingerprint identifies a removed set for the purpose of "is this the same one again".
@@ -81,38 +76,41 @@ func pruneFingerprint(r restclient.PruneReport) string {
 // pruned leaf may be exactly what the author meant; an emptied object is a request shape they almost
 // certainly never considered.
 //
-// The emptied sentence is never truncated away; the leaf list is cut to fit pruneEventBudget and says how
-// many it left out.
+// The emptied sentence is never truncated away, and neither is the remedy at the end. BOTH lists are capped
+// to fit eventMessageBudget, each saying how many it left out, so the message stays whole and ends with what
+// to do about it. The budget is DERIVED from the rendered fixed text (renderPruneMessage with empty lists),
+// not a constant someone must keep right: the old 700 capped only Removed, left Emptied unbounded, and had
+// an escape that appended a path past the cap (issue 1001). The clamp in event_clamp.go would have cut this
+// message's remedy, which is why the budget exists as well as the clamp.
 func pruneEventMessage(r restclient.PruneReport) (event.Reason, string) {
 	reason := reasonUpdatePruned
-	var head string
-	if len(r.Emptied) > 0 {
+	hasEmptied := len(r.Emptied) > 0
+	if hasEmptied {
 		reason = reasonUpdateEmptiedObject
+	}
+	room := eventMessageBudget - len(renderPruneMessage(hasEmptied, "", len(r.Removed), ""))
+	removedNeed := len(strings.Join(r.Removed, ", "))
+	var emptiedText string
+	if hasEmptied {
+		emptiedText = capList(r.Emptied, ", ", splitRoom(room, len(strings.Join(r.Emptied, ", ")), removedNeed))
+		room -= len(emptiedText)
+	}
+	removedText := capList(r.Removed, ", ", room)
+	return reason, renderPruneMessage(hasEmptied, emptiedText, len(r.Removed), removedText)
+}
+
+// renderPruneMessage is the one place the sentence is assembled. pruneEventMessage renders it once with
+// empty lists to MEASURE the fixed text, so editing the prose changes the room left for the lists with no
+// constant to update.
+func renderPruneMessage(hasEmptied bool, emptiedText string, nRemoved int, removedText string) string {
+	var head string
+	if hasEmptied {
 		head = fmt.Sprintf("OBJECT SENT EMPTY: %s sent as {} because every key the CR carried under it was "+
 			"removed. An empty object is not the same request as an absent key, and a vendor that replaces "+
-			"an object wholesale will clear it. ", strings.Join(r.Emptied, ", "))
+			"an object wholesale will clear it. ", emptiedText)
 	}
 	const tail = "Not sent because the update schema does not list them; add them to it if they must be sent."
-	lead := fmt.Sprintf("%sThe update request omits %d field(s): ", head, len(r.Removed))
-
-	// Fit as many leaves as the budget allows, always leaving room for the count of the rest.
-	const more = " (+%d more, see the controller log). "
-	var shown []string
-	used := len(lead) + len(tail) + len(fmt.Sprintf(more, 9999))
-	for _, p := range r.Removed {
-		if used+len(p)+2 > pruneEventBudget && len(shown) > 0 {
-			break
-		}
-		shown = append(shown, p)
-		used += len(p) + 2
-	}
-	msg := lead + strings.Join(shown, ", ")
-	if rest := len(r.Removed) - len(shown); rest > 0 {
-		msg += fmt.Sprintf(more, rest)
-	} else {
-		msg += ". "
-	}
-	return reason, msg + tail
+	return fmt.Sprintf("%sThe update request omits %d field(s): %s. %s", head, nRemoved, removedText, tail)
 }
 
 // announcePrune says what the update prune removed, once per change in the removed set, and reports whether

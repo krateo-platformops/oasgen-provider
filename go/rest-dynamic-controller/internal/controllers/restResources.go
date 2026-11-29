@@ -144,7 +144,9 @@ type handler struct {
 // reconciled dynamic CR. A nil recorder is ignored (the no-op default is kept).
 func (h *handler) SetEventRecorder(rec event.Recorder) {
 	if rec != nil {
-		h.eventRecorder = rec
+		// THE ONLY PLACE THE HANDLER'S RECORDER IS ASSIGNED, so wrapping here covers every
+		// h.eventRecorder.Event call by construction (issues 967, 1001, 1002; see event_clamp.go).
+		h.eventRecorder = newClampingRecorder(rec, h.logger)
 	}
 }
 
