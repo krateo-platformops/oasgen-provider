@@ -75,6 +75,33 @@
 # AND IT IS NOT A PUSH. 0.77.0 was superseded within hours, two consumers already refuse it on their own
 # measurements, and exists.go is byte-identical from 0.78.0 onward -- so nobody holds 0.77.0 for a reason
 # the list is taking away.
+#
+# WHY 0.62.0 THROUGH 0.82.0 ARE NOT LISTED ONE BY ONE, recorded because 22 released tags sit under one
+# note and a reader deserves the reason it is a note and not 22 entries. This is the 0.67.0/0.68.0
+# standard again: a CODE-AND-TAG READING, not an incident. NO OCCURRENCE IS KNOWN, and nobody has
+# measured one.
+#
+# THE HAZARD (issue 994). `delete_identifier_recovery.go` first shipped in 0.62.0. On a delete whose path
+# parameters are unresolved and whose create-tracking annotations say the create succeeded, it
+# re-derives the identifier through findby and the controller then DELETES by what it found. Until
+# 0.83.0 a findby list matching two or more items was not refused, so the delete could land on an object
+# the CR does not own. The ambiguous-match refusal (`matched > 1` in findItemInList) shipped in 0.83.0;
+# that commit's own description of what it replaced is "a coin flip between the right object and
+# someone else's".
+#
+# THE WINDOW is 0.62.0 through 0.82.0, 22 released tags. THE INSTALLABLE FLOOR IS 0.83.1, NOT 0.83.0:
+# the fix is in the code at 0.83.0, but 0.83.0 was tagged and never published (its own entry below says
+# so), so the first version that carries the refusal AND can be pulled is 0.83.1. Two boundaries, and
+# only one of them is actionable.
+#
+# THE DEFAULT `OR` IS NOT REQUIRED FOR REACHABILITY. `AND` alone suffices wherever a vendor permits two
+# objects with identical values on every declared identifier, because AND then matches both. A consumer
+# who set `identifiersMatchPolicy: AND` to be safe is therefore not outside the window on that ground.
+#
+# WHY THIS IS A NOTE AND NOT 22 ENTRIES: the rule above retracts what is ACTIVELY HARMFUL, and the window
+# holds versions a consumer legitimately runs today on kinds that cannot produce two matches. If anyone
+# measures a wrong delete inside the window, the versions concerned belong here as entries on the same
+# day, exactly as the 0.67.0/0.68.0 note says of its own.
 
 # Remove an entry only when the version becomes safe again, which for a code defect means never.
 #
