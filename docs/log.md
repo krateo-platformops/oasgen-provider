@@ -76,9 +76,12 @@ establishes neither uniqueness nor immutability. A mutable match field stops mat
 and that is exactly the false absence this must never produce. **The cost of a wrong declaration is a
 released finalizer over an external resource that still exists.**
 
-**Two consumer charts have reported zero eligible kinds so far.** One has 3 kinds **measured** ineligible
-and 12 unmeasured. The other has 3 kinds **inferred** ineligible **from vendor documentation**, which is not
-a measurement. So the feature may reach few kinds in practice, and the binding constraint is immutability,
+**Two consumer charts have reported zero eligible kinds so far**, and their evidence differs in kind, so
+it is stated separately rather than summed. One has **3 kinds measured** ineligible and **12 unmeasured**.
+The other has **1 kind measured** ineligible -- a findby that misses an existing PullRequest both after a
+base change and after a close, with the controls run AFTER the zeros and the base change reversed to
+confirm the cause -- and **2 kinds inferred** from vendor documentation and asset comments, **not
+measured**. So the feature may reach few kinds in practice, and the binding constraint is immutability,
 which no generator can check. Generation can refuse a missing findby, missing pagination, a wrong policy
 and a delegated observe; it cannot tell whether a field is mutable.
 
