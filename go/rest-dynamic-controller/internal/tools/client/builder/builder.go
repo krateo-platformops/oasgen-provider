@@ -208,7 +208,8 @@ func BuildCallConfig(ctx context.Context, callInfo *CallInfo, mg *unstructured.U
 	// still write unconditionally, so they run AFTER the prune: a schema check must not override a
 	// deliberate inBody. Update only; nil shape means no prune.
 	if callInfo.BodyShape != nil {
-		pruned := callInfo.BodyShape.Prune(mapBody)
+		pruned, report := callInfo.BodyShape.PruneWithReport(mapBody)
+		reqConfiguration.Pruned = report // announced by the Update handler (issue 972); never read by the request
 		clear(mapBody)
 		for k, v := range pruned {
 			mapBody[k] = v

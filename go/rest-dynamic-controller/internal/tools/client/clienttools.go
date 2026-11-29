@@ -166,6 +166,12 @@ type RequestConfiguration struct {
 	// acts on not-found by CREATING (#117).
 	BuildErr error
 
+	// Pruned records what the update-body prune removed while this configuration was assembled (issue 972).
+	// Carried here for the same reason as BuildErr: BuildCallConfig has nine callers and a second return
+	// value is nine edits. It is information for the caller that announces it; nothing on the request path
+	// consults it, so it cannot change what is sent. Zero when nothing was pruned.
+	Pruned PruneReport
+
 	Parameters map[string]string // Path parameters
 	Query      map[string]string
 	Headers    map[string]string

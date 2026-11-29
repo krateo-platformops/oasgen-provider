@@ -2152,6 +2152,9 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		log.Error(terr, "Applying requestTransform")
 		return terr
 	}
+	// Say what the update prune removed (issue 972). Visibility only: it reads a report and cannot reach
+	// the body, and a failure to record it never fails the update.
+	h.announcePrune(ctx, mg, reqConfiguration, log)
 	// A PARTIAL FIELD IS MERGED, NOT REPLAYED (issue 400).
 	//
 	// This is the only place the merge can happen: the body is assembled and transformed, so it is the

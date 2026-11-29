@@ -2,6 +2,7 @@ package restclient
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
@@ -183,21 +184,80 @@ func mergeBodyShape(dst, src *BodyShape) {
 // Top-level keys the shape does not list are kept as they are: RequestedBody already decided those, and
 // this prune only owns what is NESTED under a top-level key.
 func (s *BodyShape) Prune(body map[string]interface{}) map[string]interface{} {
-	if s == nil || s.Open || body == nil {
-		return body
+	out, _ := s.PruneWithReport(body)
+	return out
+}
+
+// PruneReport says what a prune removed, in terms stable enough to fingerprint (issue 972).
+//
+// Paths are dotted, with every array index NORMALISED to `[]` (`items[].name`, never `items[3].name`) and
+// sorted and de-duplicated, so two runs that removed the same logical set report byte-identical lists
+// regardless of map iteration order or how many elements an array has. Issue 970 is the reason: a signature
+// built from something that progresses (a reported path, an index) resets itself and an edge-triggered
+// announcement then fires forever. Values are never recorded.
+type PruneReport struct {
+	// Removed is every key the prune dropped, by path. A dropped key whose value was an object is listed
+	// once at its own path, not once per descendant.
+	Removed []string
+	// Emptied is every parent that carried at least one key in the body and had ALL of them removed. The
+	// prune does not elide such a parent: it is sent as `{}`, which is a different request from an absent
+	// key and which a vendor that replaces an object wholesale reads as "clear it".
+	Emptied []string
+}
+
+// IsEmpty reports whether the prune removed nothing.
+func (r PruneReport) IsEmpty() bool { return len(r.Removed) == 0 && len(r.Emptied) == 0 }
+
+// pruneCollector gathers the report while pruneValue walks. It is the only place paths are recorded, so the
+// report cannot disagree with what the walk actually did.
+type pruneCollector struct {
+	removed map[string]struct{}
+	emptied map[string]struct{}
+}
+
+func (c *pruneCollector) report() PruneReport {
+	return PruneReport{Removed: sortedKeys(c.removed), Emptied: sortedKeys(c.emptied)}
+}
+
+func sortedKeys(m map[string]struct{}) []string {
+	if len(m) == 0 {
+		return nil
 	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func joinPath(parent, key string) string {
+	if parent == "" {
+		return key
+	}
+	return parent + "." + key
+}
+
+// PruneWithReport is Prune, and also says what it removed (issue 972). It is the SAME walk, not a second
+// one: the report is collected where each key is omitted, so it cannot drift from what was pruned. The
+// returned body is identical to Prune's.
+func (s *BodyShape) PruneWithReport(body map[string]interface{}) (map[string]interface{}, PruneReport) {
+	if s == nil || s.Open || body == nil {
+		return body, PruneReport{}
+	}
+	c := &pruneCollector{removed: map[string]struct{}{}, emptied: map[string]struct{}{}}
 	out := make(map[string]interface{}, len(body))
 	for k, v := range body {
 		if child, ok := s.Properties[k]; ok {
-			out[k] = child.pruneValue(v)
+			out[k] = child.pruneValue(v, k, c)
 			continue
 		}
 		out[k] = v
 	}
-	return out
+	return out, c.report()
 }
 
-func (s *BodyShape) pruneValue(v interface{}) interface{} {
+func (s *BodyShape) pruneValue(v interface{}, path string, c *pruneCollector) interface{} {
 	if s == nil || s.Open {
 		return v
 	}
@@ -206,13 +266,18 @@ func (s *BodyShape) pruneValue(v interface{}) interface{} {
 		out := make(map[string]interface{}, len(val))
 		for k, item := range val {
 			if child, ok := s.Properties[k]; ok {
-				out[k] = child.pruneValue(item)
+				out[k] = child.pruneValue(item, joinPath(path, k), c)
 				continue
 			}
 			if _, req := s.Required[k]; req {
 				out[k] = item
+				continue
 			}
-			// else: absent from this schema and not required -- pruned.
+			// absent from this schema and not required -- pruned.
+			c.removed[joinPath(path, k)] = struct{}{}
+		}
+		if len(val) > 0 && len(out) == 0 {
+			c.emptied[path] = struct{}{}
 		}
 		return out
 	case []interface{}:
@@ -221,7 +286,7 @@ func (s *BodyShape) pruneValue(v interface{}) interface{} {
 		}
 		out := make([]interface{}, len(val))
 		for i, item := range val {
-			out[i] = s.Items.pruneValue(item)
+			out[i] = s.Items.pruneValue(item, path+"[]", c)
 		}
 		return out
 	default:
