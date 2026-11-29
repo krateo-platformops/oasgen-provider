@@ -8,6 +8,19 @@
 // result. Every allOf merge, oneOf/anyOf union, free-form and required rule is therefore the one the
 // controller applies, and the answer follows those rules if they change.
 //
+// WHICH operation is "the update" is not guessed when a RestDefinition is given (--restdefinition): the
+// kind's own `update` verb names the method and path, exactly as the controller resolves it. The controller
+// sends a body for POST, PUT and PATCH and prunes it whatever the method (issue 960), so a kind whose update
+// verb is a POST is pruned in production and must be inspected here (issue 981). Without a RestDefinition
+// the census can only ASSUME PUT/PATCH, says so in its output, and cannot see a POST update.
+//
+// Every kind lands in exactly one disposition (inspected, skipped-no-update-verb, skipped-no-request-body,
+// skipped-no-baseline) and the summary states the denominator: a bare "0" is never printed.
+//
+// Running it against a release that predates this tool (cmd/prune-census first shipped in 1.1.0; it does
+// not exist at tag 1.0.1): copy THIS main.go into that release's tree and build it there, so the Prune it
+// calls is that release's own.
+//
 // Only OpenAPI 3.x documents are accepted: that is what the controller's own loader builds.
 package main
 
@@ -21,15 +34,21 @@ import (
 	"strings"
 
 	"github.com/pb33f/libopenapi"
+	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 	"sigs.k8s.io/yaml"
 
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
+	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 )
 
 // Operation is one update operation's result.
 type Operation struct {
-	Method string `json:"method"`
-	Path   string `json:"path"`
+	// Kind is the RestDefinition resource kind; empty when no RestDefinition was given.
+	Kind   string `json:"kind,omitempty"`
+	Method string `json:"method,omitempty"`
+	Path   string `json:"path,omitempty"`
+	// Disposition is the one bucket this kind landed in. Never empty.
+	Disposition string `json:"disposition"`
 	// Create is the "METHOD path" whose schema was the baseline; empty when none was found.
 	Create string `json:"create,omitempty"`
 	// Inspected is false when there was nothing to compare, with Skipped saying why. An uninspected
@@ -40,7 +59,20 @@ type Operation struct {
 	Pruned []string `json:"pruned"`
 	// PrunedSegments is the same list unambiguously, for keys that themselves contain a dot.
 	PrunedSegments [][]string `json:"prunedSegments"`
+	// Emptied is the prune's own PruneReport.Emptied: parents whose every key was pruned, so they are sent
+	// as `{}`, a different request from an absent key.
+	Emptied []string `json:"emptied"`
 }
+
+// Dispositions: every kind lands in exactly one.
+const (
+	DispInspected          = "inspected"
+	DispNoUpdateVerb       = "skipped-no-update-verb"
+	DispNoRequestBody      = "skipped-no-request-body"
+	DispNoBaseline         = "skipped-no-baseline"
+	MethodSourceDefinition = "restdefinition"
+	MethodSourceAssumed    = "assumed-put-patch"
+)
 
 // Input shape labels. Every run states which one produced its numbers.
 const (
@@ -56,15 +88,40 @@ type Report struct {
 	// InputSource is the CRD file for InputCRD, empty for the proxy.
 	InputSource string      `json:"inputSource,omitempty"`
 	Operations  []Operation `json:"operations"`
-	// Inspected is the denominator: operations that had both schemas to compare.
+	// MethodSource says where the update method came from: MethodSourceDefinition is authoritative,
+	// MethodSourceAssumed is a PUT/PATCH guess that CANNOT see a POST update.
+	MethodSource string `json:"methodSource"`
+	// Total is the denominator: every kind (or, without a RestDefinition, every operation considered).
+	// Inspected + the Skipped* counts == Total, always.
+	Total int `json:"total"`
+	// Inspected is how many had both schemas to compare.
 	Inspected int `json:"inspected"`
 	// WithPrunable is how many of those lose at least one path.
-	WithPrunable int `json:"withPrunable"`
-	Skipped      int `json:"skipped"`
-	TotalPaths   int `json:"totalPaths"`
+	WithPrunable         int `json:"withPrunable"`
+	SkippedNoUpdateVerb  int `json:"skippedNoUpdateVerb"`
+	SkippedNoRequestBody int `json:"skippedNoRequestBody"`
+	SkippedNoBaseline    int `json:"skippedNoBaseline"`
+	Skipped              int `json:"skipped"`
+	TotalPaths           int `json:"totalPaths"`
+	TotalEmptied         int `json:"totalEmptied"`
 }
 
-var updateMethods = []string{"put", "patch"}
+// assumedUpdateMethods is used ONLY when no RestDefinition is given, and is labelled as an assumption.
+var assumedUpdateMethods = []string{"put", "patch"}
+
+// bodyMethods are the methods the controller assembles a request body for (builder.go APICallBuilder).
+var bodyMethods = map[string]bool{"post": true, "put": true, "patch": true}
+
+// verbOperation resolves a kind's verb the way APICallBuilder does: the first verb whose action equals
+// the given one, case-insensitively. ok is false when the kind declares none.
+func verbOperation(r getter.Resource, action string) (method, path string, ok bool) {
+	for _, v := range r.VerbsDescription {
+		if strings.EqualFold(v.Action, action) {
+			return strings.ToLower(v.Method), v.Path, true
+		}
+	}
+	return "", "", false
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -74,7 +131,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("prune-census", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	oas := fs.String("oas", "", "path to an OpenAPI 3.x document (required)")
-	method := fs.String("method", "", "restrict to one update method (put or patch)")
+	method := fs.String("method", "", "restrict to one update method (without --restdefinition: put or patch)")
+	rdFile := fs.String("restdefinition", "", "path to a RestDefinition (YAML or JSON); each spec.resources[] kind's update verb names the method and path inspected. Without it the update verb is ASSUMED put/patch and a POST update is not seen")
+	kind := fs.String("kind", "", "restrict to one RestDefinition resource kind")
 	path := fs.String("path", "", "restrict to one path")
 	input := fs.String("input", "", "path to the generated CRD (YAML or JSON); its spec schema is the input shape (primary mode)")
 	crdVersion := fs.String("crd-version", "", "CRD version to read (default: the storage version)")
@@ -98,7 +157,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	rep, err := Census(raw, crd, *crdVersion, *method, *path)
+	var rep *Report
+	if *rdFile != "" {
+		rd, rerr := os.ReadFile(*rdFile)
+		if rerr != nil {
+			fmt.Fprintf(stderr, "prune-census: %v\n", rerr)
+			return 1
+		}
+		rep, err = CensusDefinition(raw, crd, rd, *crdVersion, *method, *path, *kind)
+	} else {
+		rep, err = Census(raw, crd, *crdVersion, *method, *path)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "prune-census: %v\n", err)
 		return 1
@@ -119,34 +188,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// Census runs the census over an OpenAPI 3.x document. method and path, when non-empty, restrict it.
-// crd, when non-nil, is a generated CRD whose spec schema is the input shape; otherwise the create body
-// schema is used as a labelled PROXY.
+// Census runs the census over an OpenAPI 3.x document with NO RestDefinition: the update verb is assumed
+// to be PUT or PATCH and the report says so. method and path, when non-empty, restrict it. crd, when
+// non-nil, is a generated CRD whose spec schema is the input shape; otherwise the create body schema is
+// used as a labelled PROXY.
 func Census(raw, crd []byte, crdVersion, method, path string) (*Report, error) {
-	var inputShape *restclient.BodyShape
-	if crd != nil {
-		var err error
-		if inputShape, err = shapeFromCRD(crd, crdVersion); err != nil {
-			return nil, err
-		}
-	}
-	doc, err := libopenapi.NewDocument(raw)
+	rep, cli, inputShape, model, err := setup(raw, crd, crdVersion)
 	if err != nil {
-		return nil, fmt.Errorf("parsing document: %w", err)
+		return nil, err
 	}
-	model, errs := doc.BuildV3Model()
-	if model == nil {
-		return nil, fmt.Errorf("document is not a buildable OpenAPI 3.x document: %v", errs)
-	}
-	cli := &restclient.UnstructuredClient{DocScheme: model}
-
+	rep.MethodSource = MethodSourceAssumed
 	method = strings.ToLower(method)
 	if method != "" && method != "put" && method != "patch" {
-		return nil, fmt.Errorf("--method %q is not an update verb (put or patch)", method)
-	}
-	rep := &Report{Operations: []Operation{}, InputShape: InputProxy}
-	if inputShape != nil {
-		rep.InputShape = InputCRD
+		return nil, fmt.Errorf("--method %q is not an assumed update verb (put or patch); to inspect a POST update pass --restdefinition", method)
 	}
 	if model.Model.Paths == nil || model.Model.Paths.PathItems == nil {
 		return rep, nil
@@ -161,28 +215,106 @@ func Census(raw, crd []byte, crdVersion, method, path string) (*Report, error) {
 	for _, p := range paths {
 		item, _ := model.Model.Paths.PathItems.Get(p)
 		ops := item.GetOperations()
-		for _, m := range updateMethods {
+		for _, m := range assumedUpdateMethods {
 			if method != "" && m != method {
 				continue
 			}
 			if _, ok := ops.Get(m); !ok {
 				continue
 			}
-			rep.Operations = append(rep.Operations, inspect(cli, inputShape, m, p))
+			rep.Operations = append(rep.Operations, inspect(cli, inputShape, "", m, p, "", ""))
 		}
 	}
-	for _, o := range rep.Operations {
-		if !o.Inspected {
-			rep.Skipped++
+	tally(rep)
+	return rep, nil
+}
+
+// CensusDefinition runs the census with the update method and path taken from each RestDefinition
+// resource's own `update` verb. Every resource lands in exactly one disposition; none is dropped.
+// method, path and kind, when non-empty, restrict which kinds are reported (a restricted-out kind is not
+// part of the denominator, and the restriction is the caller's own).
+func CensusDefinition(raw, crd, rd []byte, crdVersion, method, path, kind string) (*Report, error) {
+	rep, cli, inputShape, _, err := setup(raw, crd, crdVersion)
+	if err != nil {
+		return nil, err
+	}
+	rep.MethodSource = MethodSourceDefinition
+	var def struct {
+		Spec struct {
+			Resources []getter.Resource `json:"resources"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(rd, &def); err != nil {
+		return nil, fmt.Errorf("parsing RestDefinition: %w", err)
+	}
+	if len(def.Spec.Resources) == 0 {
+		return nil, fmt.Errorf("RestDefinition declares no spec.resources")
+	}
+	method = strings.ToLower(method)
+	for _, r := range def.Spec.Resources {
+		if kind != "" && r.Kind != kind {
 			continue
 		}
-		rep.Inspected++
-		if len(o.Pruned) > 0 {
-			rep.WithPrunable++
-			rep.TotalPaths += len(o.Pruned)
+		m, p, ok := verbOperation(r, "update")
+		if !ok {
+			rep.Operations = append(rep.Operations, Operation{Kind: r.Kind, Disposition: DispNoUpdateVerb,
+				Skipped: "kind declares no update verb", Pruned: []string{}, PrunedSegments: [][]string{}, Emptied: []string{}})
+			continue
+		}
+		if (method != "" && m != method) || (path != "" && p != path) {
+			continue
+		}
+		cm, cp, _ := verbOperation(r, "create")
+		rep.Operations = append(rep.Operations, inspect(cli, inputShape, r.Kind, m, p, cm, cp))
+	}
+	tally(rep)
+	return rep, nil
+}
+
+func setup(raw, crd []byte, crdVersion string) (*Report, *restclient.UnstructuredClient, *restclient.BodyShape, *libopenapi.DocumentModel[v3.Document], error) {
+	var inputShape *restclient.BodyShape
+	if crd != nil {
+		var err error
+		if inputShape, err = shapeFromCRD(crd, crdVersion); err != nil {
+			return nil, nil, nil, nil, err
 		}
 	}
-	return rep, nil
+	doc, err := libopenapi.NewDocument(raw)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("parsing document: %w", err)
+	}
+	model, errs := doc.BuildV3Model()
+	if model == nil {
+		return nil, nil, nil, nil, fmt.Errorf("document is not a buildable OpenAPI 3.x document: %v", errs)
+	}
+	rep := &Report{Operations: []Operation{}, InputShape: InputProxy}
+	if inputShape != nil {
+		rep.InputShape = InputCRD
+	}
+	return rep, &restclient.UnstructuredClient{DocScheme: model}, inputShape, model, nil
+}
+
+// tally derives every count from the dispositions, so the denominator cannot disagree with them.
+func tally(rep *Report) {
+	for _, o := range rep.Operations {
+		rep.Total++
+		switch o.Disposition {
+		case DispInspected:
+			rep.Inspected++
+			if len(o.Pruned) > 0 || len(o.Emptied) > 0 {
+				rep.WithPrunable++
+			}
+			rep.TotalPaths += len(o.Pruned)
+			rep.TotalEmptied += len(o.Emptied)
+		case DispNoUpdateVerb:
+			rep.SkippedNoUpdateVerb++
+		case DispNoRequestBody:
+			rep.SkippedNoRequestBody++
+		default:
+			rep.SkippedNoBaseline++
+		}
+	}
+	rep.Skipped = rep.SkippedNoUpdateVerb + rep.SkippedNoRequestBody + rep.SkippedNoBaseline
 }
 
 // shapeFromCRD builds the input shape from a generated CRD's spec schema. It does not interpret the
@@ -266,15 +398,25 @@ func createCandidates(path string) []string {
 	return out
 }
 
-func inspect(cli *restclient.UnstructuredClient, inputShape *restclient.BodyShape, method, path string) Operation {
-	op := Operation{Method: strings.ToUpper(method), Path: path, Pruned: []string{}, PrunedSegments: [][]string{}}
+// inspect compares one update operation with its create baseline. createMethod/createPath, when set (a
+// RestDefinition's own create verb), are the baseline; otherwise POST on the path or its collection path.
+func inspect(cli *restclient.UnstructuredClient, inputShape *restclient.BodyShape, kind, method, path, createMethod, createPath string) Operation {
+	op := Operation{Kind: kind, Method: strings.ToUpper(method), Path: path, Pruned: []string{}, PrunedSegments: [][]string{}, Emptied: []string{}}
 
+	// The controller builds a body only for these methods; a GET or DELETE update verb sends none.
+	if !bodyMethods[method] {
+		op.Disposition = DispNoRequestBody
+		op.Skipped = "update verb method " + op.Method + " carries no request body"
+		return op
+	}
 	updShape, err := cli.BodyShape(method, path)
 	if err != nil {
+		op.Disposition = DispNoBaseline
 		op.Skipped = "update schema: " + err.Error()
 		return op
 	}
 	if updShape == nil {
+		op.Disposition = DispNoRequestBody
 		op.Skipped = "update operation declares no request body"
 		return op
 	}
@@ -282,29 +424,49 @@ func inspect(cli *restclient.UnstructuredClient, inputShape *restclient.BodyShap
 	if inputShape != nil {
 		op.Create = "CRD spec schema"
 	}
-	for _, cp := range createCandidates(path) {
+	cands := []string{}
+	if createMethod != "" && createPath != "" {
+		// An update that IS the create operation has no distinct baseline: comparing it with itself would
+		// report a believable zero.
+		if createMethod != method || createPath != path {
+			cands = append(cands, createMethod+" "+createPath)
+		}
+	} else {
+		for _, cp := range createCandidates(path) {
+			if method == "post" && cp == path {
+				continue // the same operation again
+			}
+			cands = append(cands, "post "+cp)
+		}
+	}
+	for _, c := range cands {
 		if inputShape != nil {
 			break
 		}
-		s, err := cli.BodyShape("post", cp)
+		mp := strings.SplitN(c, " ", 2)
+		s, err := cli.BodyShape(mp[0], mp[1])
 		if err != nil || s == nil {
 			continue
 		}
-		createShape, op.Create = s, "POST "+cp
+		createShape, op.Create = s, strings.ToUpper(mp[0])+" "+mp[1]
 		break
 	}
 	if createShape == nil {
-		op.Skipped = "no POST operation with a request body for this path or its collection path"
+		op.Disposition = DispNoBaseline
+		op.Skipped = "no distinct create operation with a request body for this path or its collection path"
 		return op
 	}
 
-	// The body holds every path the CREATE shape lists; the real Prune of the UPDATE shape then decides.
+	// The body holds every path the CREATE shape lists; the real prune of the UPDATE shape then decides,
+	// and its own report supplies the emptied parents.
 	body, _ := fillFromShape(createShape).(map[string]interface{})
 	if body == nil {
 		body = map[string]interface{}{}
 	}
-	out := updShape.Prune(body)
+	out, report := updShape.PruneWithReport(body)
+	op.Disposition = DispInspected
 	op.Inspected = true
+	op.Emptied = append(op.Emptied, report.Emptied...)
 	op.PrunedSegments = missing(body, out, nil)
 	sort.Slice(op.PrunedSegments, func(i, j int) bool {
 		return strings.Join(op.PrunedSegments[i], "\x00") < strings.Join(op.PrunedSegments[j], "\x00")
@@ -365,8 +527,8 @@ func missing(in, out interface{}, prefix []string) [][]string {
 	return res
 }
 
-// WriteText prints the stable text form: one header per operation, one path per line beneath it, then
-// the denominator. The summary line is printed even when every count is zero.
+// WriteText prints the stable text form: one header per kind, one path per line beneath it, then the
+// denominator. The summary line is printed even when every count is zero, and states what was NOT inspected.
 func WriteText(w io.Writer, r *Report) {
 	switch r.InputShape {
 	case InputCRD:
@@ -374,16 +536,26 @@ func WriteText(w io.Writer, r *Report) {
 	default:
 		fmt.Fprintln(w, "input shape: create body schema (PROXY -- narrower than a real CR spec, so this UNDERCOUNTS)")
 	}
+	if r.MethodSource == MethodSourceAssumed {
+		fmt.Fprintln(w, "update method: ASSUMED put/patch (no --restdefinition); a kind whose update verb is a POST is NOT seen")
+	} else {
+		fmt.Fprintln(w, "update method: taken from each kind's update verb in the RestDefinition")
+	}
 	for _, o := range r.Operations {
-		if !o.Inspected {
-			fmt.Fprintf(w, "operation %s %s skipped: %s\n", o.Method, o.Path, o.Skipped)
+		name := strings.TrimSpace(o.Kind + " " + strings.TrimSpace(o.Method+" "+o.Path))
+		if o.Disposition != DispInspected {
+			fmt.Fprintf(w, "operation %s %s: %s\n", name, o.Disposition, o.Skipped)
 			continue
 		}
-		fmt.Fprintf(w, "operation %s %s (create: %s) prunable=%d\n", o.Method, o.Path, o.Create, len(o.Pruned))
+		fmt.Fprintf(w, "operation %s (create: %s) prunable=%d emptied=%d\n", name, o.Create, len(o.Pruned), len(o.Emptied))
 		for _, p := range o.Pruned {
 			fmt.Fprintf(w, "  %s\n", p)
 		}
+		for _, p := range o.Emptied {
+			fmt.Fprintf(w, "  emptied (sent as {}): %s\n", p)
+		}
 	}
-	fmt.Fprintf(w, "%d of %d operations had prunable paths (%d paths; %d operations skipped as not inspectable)\n",
-		r.WithPrunable, r.Inspected, r.TotalPaths, r.Skipped)
+	fmt.Fprintf(w, "%d of %d operations had prunable paths (%d paths, %d emptied parents); %d inspected of %d total; skipped: %d no update verb, %d no request body, %d no create baseline\n",
+		r.WithPrunable, r.Inspected, r.TotalPaths, r.TotalEmptied, r.Inspected, r.Total,
+		r.SkippedNoUpdateVerb, r.SkippedNoRequestBody, r.SkippedNoBaseline)
 }
