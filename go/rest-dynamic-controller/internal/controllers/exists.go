@@ -216,11 +216,23 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 		// a transient cause and a permanent one, indistinguishable from a single pass, so one marking must
 		// be wrong for one of them.
 		//
-		// THE COST OF LEAVING IT UNMARKED IS ONE RESYNC. An unmarked refusal still clears itself: the
-		// digest dedupe is released at the top of processItem, so the periodic resync runs the check again.
-		// Ironic's late-listing resource therefore shows CreateOutcomeUnknown for about one interval and
-		// then resolves when the list catches up. A wrong condition for three minutes beats a silent
-		// permanent one -- the identical trade already accepted for the seven.
+		// THE COST OF LEAVING IT UNMARKED IS ONE ERROR-RETRY BACKOFF, NOT ONE RESYNC. The earlier wording
+		// named the wrong clock; traced and corrected under issue 988. This return is a PLAIN error, so it is
+		// neither a deferral nor a *requeueAfter, and the worker's third branch takes it: worker.go:529-532
+		// re-adds with AddOpts{RateLimited: true}, "Always rate limit retries to avoid overwhelming the
+		// controller". That limiter is this controller's own -- WithGlobalRateLimiter(
+		// NewExponentialTimedFailureRateLimiter(min, max)) at main.go:524, MIN 1s and MAX 90s. So the first
+		// re-check is about a SECOND away and the ceiling is 90s; the 3-minute resync is not what clears it.
+		//
+		// THREE CLOCKS EXIST HERE, and a comment naming one has to say which: the resync (3m default), this
+		// error limiter (1s to 90s), and RecheckWhenWaiting (15s, added 0.99.0) which attaches to recheck
+		// paths and NOT to an error return like this one. The first version of this comment conflated the
+		// first with the second, which made the trade below look dearer than it is.
+		//
+		// Ironic's late-listing resource therefore shows CreateOutcomeUnknown for a few seconds rather than
+		// an interval, and resolves when the list catches up. A wrong condition that clears on a 1s-to-90s
+		// backoff beats a silent permanent one -- the identical trade already accepted for the seven, and
+		// cheaper than the earlier number claimed.
 		//
 		// It stays an ERROR rather than becoming (false, nil) for the reason the message gives: absence
 		// would license a re-create.
