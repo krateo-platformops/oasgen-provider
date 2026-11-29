@@ -114,7 +114,10 @@ Two fixes to the command described in the 1.1.0 section.
 The render output carried `restDefinition`, `field`, `message` and `severity`, so a consumer could not
 filter or assert on a finding's class, and asserting on the message gives a test that breaks on a copy edit.
 Each finding now has an additive `code`. Generator findings take the code their error already carried, which
-until now did not reach the consumer: 14 declared codes arrived as none. Findings the render service itself
+until now did not reach the consumer. At 1.1.0 that was **14 `GenerationCode` values**, and the
+same was true of the **6 `ValidationCode`** and **3 `ParserErrorCode`** values beside them -- 23 declared
+identifiers, none of which a consumer could read. (Counted in `errors.go` at the 1.1.0 tag, which is the
+state this describes; `GenerationCode` is 20 on main, so a count taken today gives a different number.) Findings the render service itself
 produces get declared codes, and warnings that were bare `fmt.Errorf` values gain one through `WithCode`
 without a change to the message. **What warns, and at what severity, is unchanged.** `docs/api.md` names
 `code` and says to filter on it, not on `message`.
