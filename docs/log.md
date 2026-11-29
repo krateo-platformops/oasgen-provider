@@ -132,8 +132,14 @@ it.
 ### The findby no-match message fits the Event it is carried in (#975, issue 967)
 
 The runtime emits "`<errCreateIncomplete>`: `<our error>`" as an Event note. Measured, that is 461 + 2 +
-581 = 1044 characters, 20 over the 1024 the API server accepts; an oversized Event is refused without
-retry and lost.
+581 = 1044, 20 over the limit; an oversized Event is refused without retry and lost.
+
+**The limit is 1024 BYTES, not characters** -- `NoteLengthLimit` in the apiserver's
+`pkg/apis/core/validation/events.go`. The figures here coincide only because the text is pure ASCII. The
+interpolated values are not: a kind name, a field path and vendor-supplied identifiers all travel in this
+message, and a multi-byte identifier consumes more budget than its character count suggests. The loss is
+also specific to the `events.k8s.io/v1` path the runtime's recorder writes; legacy `core/v1` accepted
+70000. Unit and path both corrected by core-provider.
 
 Our half is shortened to 516 (a budget of 561) by cutting the illustrative enumeration of why a match can
 fail down to two examples; the full list stays in the code comment. Both load-bearing statements are
@@ -141,8 +147,18 @@ kept: a findby non-match is not proof of absence, and the 404 was synthesised by
 received from the vendor. The format moves to a named constant so a test can measure it; the tests pin the
 length against the 461/1024 arithmetic and the two statements by substring.
 
+**MEASURED ON A CLUSTER, not computed.** github-provider-kog ran their fake-vendor arm against 1.1.0
+(09:41-10:23Z, 0 unresponsive markers) and read the Events off the stuck CR: three
+`CannotInitializeManagedResource` notes at **979 bytes each, UTF-8, all under 1024**, opening "cannot
+determine creation result". That is 461 + 2 + 516 exactly. The control is what makes it a measurement
+rather than an agreeing calculation: **"Server rejected event" appears 0 times in the 1.1.0 controller
+log and on every attempt at 1.0.0.** The marked path's string, "a create is pending:", appears 0 times,
+confirming the unmarked emission site.
+
 This **mitigates one path only.** Truncation at the runtime's event-emission point is the durable remedy
-and is filed upstream.
+and is filed upstream -- now merged there as unstructured-runtime#138, which clamps inside `recordEvent`
+before either recorder sees it, so all 61 call sites are covered by construction. That is the right
+place: the interpolated values above are unbounded, so no care at a call site can bound them.
 
 ### The auth-secret RBAC sync is logged, and a write reads differently from a no-op (#976, issue 951)
 
