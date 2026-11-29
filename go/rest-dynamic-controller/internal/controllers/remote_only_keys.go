@@ -190,17 +190,102 @@ func (h *handler) reportUnmodelledKeys(ctx context.Context, mg *unstructured.Uns
 		fields = append(fields, f)
 	}
 	sort.Strings(fields)
+	var whole, replay []unmodelledPart
 	var wholeParts, replayParts []string
 	for _, f := range fields {
 		part := fmt.Sprintf("spec.%s: %s", f, strings.Join(found[f], ", "))
 		if partial.Contains(f) {
+			replay = append(replay, unmodelledPart{f, found[f]})
 			replayParts = append(replayParts, part)
 		} else {
+			whole = append(whole, unmodelledPart{f, found[f]})
 			wholeParts = append(wholeParts, part)
 		}
 	}
+	// The log line carries the UNCAPPED detail; the Event carries what fits (see unmodelledKeysMessage).
 	detail := strings.Join(append(append([]string{}, wholeParts...), replayParts...), "; ")
 
+	h.eventRecorder.Event(mg, event.Warning(reasonUnmodelledKeys, "Observe", fmt.Errorf("%s", unmodelledKeysMessage(whole, replay))))
+	log.Info("The vendor holds keys the CR does not express, and an update sends those fields whole",
+		"kind", mg.GetKind(), "name", mg.GetName(), "fields", detail)
+
+	if perr := h.patchAnnotations(ctx, mg, map[string]interface{}{
+		annotationUnmodelledKeysReported: sig,
+	}); perr != nil {
+		// A failed record must not fail the reconcile. The warning has already been emitted; losing the
+		// bookkeeping costs a repeat next pass, which is strictly better than wedging the resource it is
+		// warning about.
+		log.Debug("Could not record the unmodelled-keys report", "error", perr)
+	}
+	return true
+}
+
+// unmodelledPart is one spec field and the vendor-only keys found under it.
+type unmodelledPart struct {
+	field string
+	keys  []string
+}
+
+// unmodelledKeysMessage builds the Event note. The list-bearing parts are capped to fit eventMessageBudget,
+// each saying how many it left out, so the message stays whole and ENDS WITH ITS REMEDY.
+//
+// This function had no budget at all (issue 1002): its fixed prose alone was 922 of 1024 bytes, reached
+// through ordinary edits with nothing reporting it, leaving about a hundred for the key lists. A clamp on
+// the recorder (event_clamp.go) would now keep the Event from being refused, but it cuts the TAIL, which
+// here is "check the endpoint's own semantics, then either model the missing keys in the CR or confirm
+// the CR is meant to own the whole field". The budget keeps that sentence; the clamp is only the net.
+//
+// THE ROOM IS DERIVED, NOT DECLARED: renderUnmodelledKeys is rendered once with empty lists to measure the
+// fixed text, and the lists get what is left. Editing the prose changes the room with no constant to
+// update, and TestUnmodelledKeysFixedTextLeavesRoomForTheLists fails when it shrinks below a floor.
+func unmodelledKeysMessage(whole, replay []unmodelledPart) string {
+	hasW, hasR := len(whole) > 0, len(replay) > 0
+	room := eventMessageBudget - len(renderUnmodelledKeys(hasW, hasR, "", ""))
+	wholeNeed, replayNeed := partsLen(whole), partsLen(replay)
+	var wholeText, replayText string
+	if hasW && hasR {
+		wholeText = capParts(whole, splitRoom(room, wholeNeed, replayNeed))
+		replayText = capParts(replay, room-len(wholeText))
+	} else if hasW {
+		wholeText = capParts(whole, room)
+	} else if hasR {
+		replayText = capParts(replay, room)
+	}
+	return renderUnmodelledKeys(hasW, hasR, wholeText, replayText)
+}
+
+func renderUnmodelledPart(p unmodelledPart, keyRoom int) string {
+	return fmt.Sprintf("spec.%s: %s", p.field, capList(p.keys, ", ", keyRoom))
+}
+
+func partsLen(parts []unmodelledPart) int {
+	n := 0
+	for _, p := range parts {
+		n += len(renderUnmodelledPart(p, 1<<30)) + 2
+	}
+	return n
+}
+
+// capParts renders parts joined by "; " within room. Each part's own key list is capped first, to its
+// share of the room, because one field with hundreds of keys (an `extra` map) is the realistic case and
+// capping only whole parts would show none of them.
+func capParts(parts []unmodelledPart, room int) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	keyRoom := room/len(parts) - len("spec.: ") - 16
+	if keyRoom < 24 {
+		keyRoom = 24
+	}
+	rendered := make([]string, len(parts))
+	for i, p := range parts {
+		rendered[i] = renderUnmodelledPart(p, keyRoom)
+	}
+	return capList(rendered, "; ", room)
+}
+
+// renderUnmodelledKeys is the one place the sentence is assembled; see unmodelledKeysMessage.
+func renderUnmodelledKeys(hasWhole, hasReplay bool, wholeText, replayText string) string {
 	// WHAT WE SEND IS OBSERVABLE; WHAT THE VENDOR DOES WITH IT IS NOT (issue 757). The old wording said an
 	// update "would DELETE" these keys. Measured on Azure DevOps across SEVEN kinds and sixteen key rows:
 	// ten KEPT, five RESET, and one where a reset would have been invisible because the vendor assigns the
@@ -216,35 +301,23 @@ func (h *handler) reportUnmodelledKeys(ctx context.Context, mg *unstructured.Uns
 	// SUPPRESS real warnings.
 	var msg strings.Builder
 	msg.WriteString("the vendor holds keys this CR does not express. ")
-	if len(wholeParts) > 0 {
+	if hasWhole {
 		fmt.Fprintf(&msg, "An update sends each of these fields WHOLE -- %s. Whether the vendor then drops "+
 			"the keys it was not sent is that endpoint's behaviour and is not observable from here: "+
 			"measured on one vendor, every server-filled value was preserved and most author-set settings "+
-			"were reset. ", strings.Join(wholeParts, "; "))
+			"were reset. ", wholeText)
 	}
-	if len(replayParts) > 0 {
+	if hasReplay {
 		fmt.Fprintf(&msg, "These fields are declared PARTIAL, so their unexpressed keys are REPLAYED from "+
 			"the vendor's current value rather than dropped -- %s. Nothing is lost, but a value the vendor "+
 			"MASKS on read is sent back as the value: a redacted secret would be written over the real one, "+
 			"and the update would succeed. Declare any such key, by a secretRef resolver or literally, and "+
-			"the CR's value wins. ", strings.Join(replayParts, "; "))
+			"the CR's value wins. ", replayText)
 	}
 	msg.WriteString("Nothing is failing; the resource reconciles correctly and the declaration is " +
 		"incomplete. Check the endpoint's own semantics, then either model the missing keys in the CR or " +
 		"confirm the CR is meant to own the whole field")
-	h.eventRecorder.Event(mg, event.Warning(reasonUnmodelledKeys, "Observe", fmt.Errorf("%s", msg.String())))
-	log.Info("The vendor holds keys the CR does not express, and an update sends those fields whole",
-		"kind", mg.GetKind(), "name", mg.GetName(), "fields", detail)
-
-	if perr := h.patchAnnotations(ctx, mg, map[string]interface{}{
-		annotationUnmodelledKeysReported: sig,
-	}); perr != nil {
-		// A failed record must not fail the reconcile. The warning has already been emitted; losing the
-		// bookkeeping costs a repeat next pass, which is strictly better than wedging the resource it is
-		// warning about.
-		log.Debug("Could not record the unmodelled-keys report", "error", perr)
-	}
-	return true
+	return msg.String()
 }
 
 // updateBodyFields resolves which top-level CR fields the UPDATE verb puts in its request body.
