@@ -358,3 +358,22 @@ func TestRender_PreviouslyUncodedWarningCarriesItsCode(t *testing.T) {
 	assert.Contains(t, got[0].Message, `configurationFields entry "noSuchParameter" (in: "query") is omitted`)
 	assert.NotContains(t, got[0].Message, "generation error")
 }
+
+// A document whose only security scheme the Configuration CRD cannot express warns with its own code.
+func TestRender_UnsupportedSecuritySchemeWarningCarriesItsCode(t *testing.T) {
+	doc := strings.Replace(repoDoc(t), "type: http\n      scheme: bearer", "type: openIdConnect\n      openIdConnectUrl: https://example.com/.well-known/openid-configuration", 1)
+	require.NotEqual(t, repoDoc(t), doc, "the substitution must apply or this test proves nothing")
+	resp := decode(t, post(t, New(nil), map[string]any{
+		"restDefinitions": []any{restDefinition("a", "Repo")},
+		"oas":             map[string]string{oasPath: doc},
+	}))
+	var got []Problem
+	for _, p := range resp.Errors {
+		if p.Code == CodeUnsupportedSecuritySchemes {
+			got = append(got, p)
+		}
+	}
+	require.Len(t, got, 1, "findings: %+v", resp.Errors)
+	assert.Equal(t, SeverityWarning, got[0].Severity)
+	assert.Equal(t, "components.securitySchemes", got[0].Field)
+}
