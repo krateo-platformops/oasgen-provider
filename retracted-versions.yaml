@@ -128,6 +128,27 @@
 # EXPECT THIS TO MOVE AGAIN, on the same terms. The rule is unchanged: `use:` names the most-VERIFIED
 # safe version, not the newest, and each repoint is a deliberate act with evidence behind it.
 #
+# WHAT `use:` HAS AND HAS NOT BEEN CHECKED FOR, dated because this verification is the kind that rots.
+# An entry does two jobs. Its diagnosis (what is wrong with the retracted version) is true forever. Its
+# remedy, the `use:` field, is a prediction about an artifact that lives OUTSIDE this file, in a registry,
+# whose state nothing here records -- so it can go stale without any line of the file changing.
+#
+# On 2026-11-29 every distinct `use:` target named across the 11 entries was probed as a published chart:
+# 0.54.1, 0.73.0, 0.78.0, 0.83.1, 0.84.0, 0.91.1 and 1.0.0 (SEVEN targets). All seven PULL; 99.99.99, an
+# impossible version used as the negative control, is absent. The probe was `helm show chart` against the
+# published oasgen-provider chart, one invocation per version. It was DOUBLE-SOURCED: a consumer fleet
+# independently enumerated the registry's tag list (98 tags), all seven appear in it, and the fleet
+# itself pulled three of the seven (0.54.1, 0.73.0, 0.78.0) after pulling the other four earlier. The two
+# sources do not disagree. That matters because the probe's first attempt had a loop bug that ran seven
+# versions as one invocation; an enumeration the probe did not produce is what shows the rewrite fixed
+# the arm and not merely the count.
+#
+# WHAT THAT ESTABLISHES IS FETCHABILITY AND NOTHING MORE. It does NOT say any target is the right remedy
+# for its entry: a version can pull and still be the wrong one to run, and that is a separate claim this
+# check does not touch. THE VERIFICATION EXPIRES: a target can be yanked and nothing in this file would
+# show it. To re-run it, one `helm show chart` per target plus one impossible version as the control --
+# eight invocations, written out longhand per version -- and compare against a registry tag listing.
+#
 # WHY THIS LIST BELONGS TO THIS REPO, in the installer session's words, because they state the
 # mechanism better than the mechanism does:
 #
