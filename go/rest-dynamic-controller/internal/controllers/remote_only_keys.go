@@ -123,7 +123,13 @@ func specFields(mg *unstructured.Unstructured) map[string]interface{} {
 // The FINDING is in the signature too, not just the generation: a vendor that grows a new unmodelled key
 // without anyone touching the CR is a new fact and must be reported, and that is the case where a
 // generation-only key would stay silent forever.
+//
+// It belongs to the WHOLE-SENT branch; the partial/replay branch has its own, below (see
+// reportUnmodelledKeys for why they are separate).
 const annotationUnmodelledKeysReported = "krateo.io/unmodelled-keys-reported"
+
+// annotationUnmodelledKeysReplayedReported is the same edge trigger for the partial/replay branch.
+const annotationUnmodelledKeysReplayedReported = "krateo.io/unmodelled-keys-replayed-reported"
 
 // unmodelledKeysSignature identifies one finding for the purpose of "is this the same one again".
 func unmodelledKeysSignature(mg *unstructured.Unstructured, found map[string][]string) string {
@@ -143,7 +149,7 @@ func unmodelledKeysSignature(mg *unstructured.Unstructured, found map[string][]s
 	return b.String()
 }
 
-// reportUnmodelledKeys emits one Warning naming the fields and the keys an update would remove, and
+// reportUnmodelledKeys emits up to two Warnings (one per hazard class) naming the fields and the keys an update would remove, and
 // records the finding so the next identical pass is silent. It reports whether it emitted.
 //
 // AN EVENT, AND DELIBERATELY NOT A Ready CONDITION. A Ready reason this repo publishes and a consumer does
@@ -177,41 +183,70 @@ func unmodelledKeysSignature(mg *unstructured.Unstructured, found map[string][]s
 // a live credential and nothing on the cluster explains the next authentication failure. Naming the keys
 // is decidable; judging their values is not.
 func (h *handler) reportUnmodelledKeys(ctx context.Context, mg *unstructured.Unstructured, found map[string][]string, partial text.StringSet, log logging.Logger) bool {
-	sig := unmodelledKeysSignature(mg, found)
-	if sig == "" {
+	if mg == nil || len(found) == 0 {
 		return false
 	}
-	if mg.GetAnnotations()[annotationUnmodelledKeysReported] == sig {
-		return false
-	}
-
 	fields := make([]string, 0, len(found))
 	for f := range found {
 		fields = append(fields, f)
 	}
 	sort.Strings(fields)
+	foundWhole := map[string][]string{}
+	foundReplay := map[string][]string{}
 	var whole, replay []unmodelledPart
 	var wholeParts, replayParts []string
 	for _, f := range fields {
 		part := fmt.Sprintf("spec.%s: %s", f, strings.Join(found[f], ", "))
 		if partial.Contains(f) {
+			foundReplay[f] = found[f]
 			replay = append(replay, unmodelledPart{f, found[f]})
 			replayParts = append(replayParts, part)
 		} else {
+			foundWhole[f] = found[f]
 			whole = append(whole, unmodelledPart{f, found[f]})
 			wholeParts = append(wholeParts, part)
 		}
 	}
-	// The log line carries the UNCAPPED detail; the Event carries what fits (see unmodelledKeysMessage).
-	detail := strings.Join(append(append([]string{}, wholeParts...), replayParts...), "; ")
 
-	h.eventRecorder.Event(mg, event.Warning(reasonUnmodelledKeys, "Observe", fmt.Errorf("%s", unmodelledKeysMessage(whole, replay))))
+	// TWO EVENTS, ONE REASON EACH, because the two classes are two different hazards with two different
+	// remedies (prune_announce.go's two reasons are the precedent). One fused message spent 918 of its
+	// 1024 bytes on explanation and left about 40 per list when both branches fired.
+	//
+	// TWO ANNOTATIONS, NOT ONE, each holding the signature of ITS OWN branch's findings (plus the
+	// generation). A shared annotation would re-announce BOTH hazards whenever either changed: a vendor
+	// that grows one new key under a whole-sent field would repeat a replay warning the operator has
+	// already read, and the reverse. The cost is a second annotation to maintain, paid in one
+	// patchAnnotations call. The whole-sent branch KEEPS the original annotation key and its signature
+	// format, so a CR whose findings are all whole-sent and were announced before this split stays quiet
+	// across the upgrade; a CR with partial fields re-announces once, as a replay Event it never had.
+	sigWhole := unmodelledKeysSignature(mg, foundWhole)
+	sigReplay := unmodelledKeysSignature(mg, foundReplay)
+	emitWhole := sigWhole != "" && mg.GetAnnotations()[annotationUnmodelledKeysReported] != sigWhole
+	emitReplay := sigReplay != "" && mg.GetAnnotations()[annotationUnmodelledKeysReplayedReported] != sigReplay
+	if !emitWhole && !emitReplay {
+		return false
+	}
+
+	if emitWhole {
+		h.eventRecorder.Event(mg, event.Warning(reasonUnmodelledKeys, "Observe", fmt.Errorf("%s", unmodelledWholeMessage(whole))))
+	}
+	if emitReplay {
+		h.eventRecorder.Event(mg, event.Warning(reasonUnmodelledKeysReplayed, "Observe", fmt.Errorf("%s", unmodelledReplayMessage(replay))))
+	}
+	// THE LOG LINE IS UNCHANGED IN SHAPE: same message, same kind/name/fields keys, one line per pass that
+	// announces anything, carrying the UNCAPPED detail of every finding (two consumer fleets match on it).
+	detail := strings.Join(append(append([]string{}, wholeParts...), replayParts...), "; ")
 	log.Info("The vendor holds keys the CR does not express, and an update sends those fields whole",
 		"kind", mg.GetKind(), "name", mg.GetName(), "fields", detail)
 
-	if perr := h.patchAnnotations(ctx, mg, map[string]interface{}{
-		annotationUnmodelledKeysReported: sig,
-	}); perr != nil {
+	record := map[string]interface{}{}
+	if emitWhole {
+		record[annotationUnmodelledKeysReported] = sigWhole
+	}
+	if emitReplay {
+		record[annotationUnmodelledKeysReplayedReported] = sigReplay
+	}
+	if perr := h.patchAnnotations(ctx, mg, record); perr != nil {
 		// A failed record must not fail the reconcile. The warning has already been emitted; losing the
 		// bookkeeping costs a repeat next pass, which is strictly better than wedging the resource it is
 		// warning about.
@@ -226,44 +261,26 @@ type unmodelledPart struct {
 	keys  []string
 }
 
-// unmodelledKeysMessage builds the Event note. The list-bearing parts are capped to fit eventMessageBudget,
-// each saying how many it left out, so the message stays whole and ENDS WITH ITS REMEDY.
+// unmodelledWholeMessage and unmodelledReplayMessage build the two Event notes. The list-bearing part is
+// capped to fit eventMessageBudget, saying how many it left out, so each message stays whole and ENDS WITH
+// ITS OWN REMEDY (unmodelledWholeRemedy / unmodelledReplayRemedy).
 //
-// This function had no budget at all (issue 1002): its fixed prose alone was 922 of 1024 bytes, reached
-// through ordinary edits with nothing reporting it, leaving about a hundred for the key lists. A clamp on
-// the recorder (event_clamp.go) would now keep the Event from being refused, but it cuts the TAIL, which
-// here is "check the endpoint's own semantics, then either model the missing keys in the CR or confirm
-// the CR is meant to own the whole field". The budget keeps that sentence; the clamp is only the net.
-//
-// THE ROOM IS DERIVED, NOT DECLARED: renderUnmodelledKeys is rendered once with empty lists to measure the
-// fixed text, and the lists get what is left. Editing the prose changes the room with no constant to
-// update, and TestUnmodelledKeysFixedTextLeavesRoomForTheLists fails when it shrinks below a floor.
-func unmodelledKeysMessage(whole, replay []unmodelledPart) string {
-	hasW, hasR := len(whole) > 0, len(replay) > 0
-	room := eventMessageBudget - len(renderUnmodelledKeys(hasW, hasR, "", ""))
-	wholeNeed, replayNeed := partsLen(whole), partsLen(replay)
-	var wholeText, replayText string
-	if hasW && hasR {
-		wholeText = capParts(whole, splitRoom(room, wholeNeed, replayNeed))
-		replayText = capParts(replay, room-len(wholeText))
-	} else if hasW {
-		wholeText = capParts(whole, room)
-	} else if hasR {
-		replayText = capParts(replay, room)
-	}
-	return renderUnmodelledKeys(hasW, hasR, wholeText, replayText)
+// THE ROOM IS DERIVED, NOT DECLARED: each render function is rendered once with an empty list to measure
+// its fixed text, and the list gets what is left. Editing the prose changes the room with no constant to
+// update, and TestFixedTextLeavesRoomForTheLists fails when it shrinks below a floor. The recorder's clamp
+// (event_clamp.go) cuts the TAIL, which here is the remedy; the budget keeps it and the clamp is the net.
+func unmodelledWholeMessage(whole []unmodelledPart) string {
+	room := eventMessageBudget - len(renderUnmodelledWhole(""))
+	return renderUnmodelledWhole(capParts(whole, room))
+}
+
+func unmodelledReplayMessage(replay []unmodelledPart) string {
+	room := eventMessageBudget - len(renderUnmodelledReplay(""))
+	return renderUnmodelledReplay(capParts(replay, room))
 }
 
 func renderUnmodelledPart(p unmodelledPart, keyRoom int) string {
 	return fmt.Sprintf("spec.%s: %s", p.field, capList(p.keys, ", ", keyRoom))
-}
-
-func partsLen(parts []unmodelledPart) int {
-	n := 0
-	for _, p := range parts {
-		n += len(renderUnmodelledPart(p, 1<<30)) + 2
-	}
-	return n
 }
 
 // capParts renders parts joined by "; " within room. Each part's own key list is capped first, to its
@@ -284,40 +301,41 @@ func capParts(parts []unmodelledPart, room int) string {
 	return capList(rendered, "; ", room)
 }
 
-// renderUnmodelledKeys is the one place the sentence is assembled; see unmodelledKeysMessage.
-func renderUnmodelledKeys(hasWhole, hasReplay bool, wholeText, replayText string) string {
-	// WHAT WE SEND IS OBSERVABLE; WHAT THE VENDOR DOES WITH IT IS NOT (issue 757). The old wording said an
-	// update "would DELETE" these keys. Measured on Azure DevOps across SEVEN kinds and sixteen key rows:
-	// ten KEPT, five RESET, and one where a reset would have been invisible because the vendor assigns the
-	// value. So the assertion was wrong about most of the cases that produced it, and it sent operators to
-	// model keys the vendor was never going to drop.
-	//
-	// THE TWO CLASSES DIVERGE SHARPLY, which is why the wording names them separately: every server-filled
-	// key was kept (16 rows, 0 exceptions), while five of six author-set settings were reset. The risk is
-	// real and it is concentrated.
-	//
-	// The split is reported rather than guessed at: it is a per-endpoint property, and the controller
-	// cannot tell a server-computed echo from an author-set setting without a heuristic whose wrong answers
-	// SUPPRESS real warnings.
-	var msg strings.Builder
-	msg.WriteString("the vendor holds keys this CR does not express. ")
-	if hasWhole {
-		fmt.Fprintf(&msg, "An update sends each of these fields WHOLE -- %s. Whether the vendor then drops "+
-			"the keys it was not sent is that endpoint's behaviour and is not observable from here: "+
-			"measured on one vendor, every server-filled value was preserved and most author-set settings "+
-			"were reset. ", wholeText)
-	}
-	if hasReplay {
-		fmt.Fprintf(&msg, "These fields are declared PARTIAL, so their unexpressed keys are REPLAYED from "+
-			"the vendor's current value rather than dropped -- %s. Nothing is lost, but a value the vendor "+
-			"MASKS on read is sent back as the value: a redacted secret would be written over the real one, "+
-			"and the update would succeed. Declare any such key, by a secretRef resolver or literally, and "+
-			"the CR's value wins. ", replayText)
-	}
-	msg.WriteString("Nothing is failing; the resource reconciles correctly and the declaration is " +
-		"incomplete. Check the endpoint's own semantics, then either model the missing keys in the CR or " +
-		"confirm the CR is meant to own the whole field")
-	return msg.String()
+const (
+	// unmodelledWholeRemedy and unmodelledReplayRemedy are the LAST words of their messages and are not
+	// interchangeable: the first is about a declaration gap whose outcome depends on the endpoint, the
+	// second about a value the vendor may mask. Tests pin each to its own message.
+	unmodelledWholeRemedy  = "confirm the CR is meant to own the whole field"
+	unmodelledReplayRemedy = "Declare any such key, by a secretRef resolver or literally, and the CR's value wins"
+)
+
+// renderUnmodelledWhole is the one place the whole-sent sentence is assembled.
+//
+// WHAT WE SEND IS OBSERVABLE; WHAT THE VENDOR DOES WITH IT IS NOT (issue 757). The old wording said an
+// update "would DELETE" these keys. Measured on Azure DevOps across SEVEN kinds and sixteen key rows: ten
+// KEPT, five RESET, and one where a reset would have been invisible because the vendor assigns the value.
+// Every server-filled key was kept (16 rows, 0 exceptions), while five of six author-set settings were
+// reset: the risk is real and concentrated. It is reported rather than guessed at, because the controller
+// cannot tell a server-computed echo from an author-set setting without a heuristic whose wrong answers
+// SUPPRESS real warnings.
+func renderUnmodelledWhole(wholeText string) string {
+	return fmt.Sprintf("the vendor holds keys this CR does not express. "+
+		"An update sends each of these fields WHOLE -- %s. Whether the vendor then drops "+
+		"the keys it was not sent is that endpoint's behaviour and is not observable from here: "+
+		"measured on one vendor, every server-filled value was preserved and most author-set settings "+
+		"were reset. "+
+		"Nothing is failing; the resource reconciles correctly and the declaration is "+
+		"incomplete. Check the endpoint's own semantics, then either model the missing keys in the CR or "+
+		"%s", wholeText, unmodelledWholeRemedy)
+}
+
+// renderUnmodelledReplay is the one place the replayed sentence is assembled.
+func renderUnmodelledReplay(replayText string) string {
+	return fmt.Sprintf("the vendor holds keys this CR does not express. "+
+		"These fields are declared PARTIAL, so their unexpressed keys are REPLAYED from "+
+		"the vendor's current value rather than dropped -- %s. Nothing is lost, but a value the vendor "+
+		"MASKS on read is sent back as the value: a redacted secret would be written over the real one, "+
+		"and the update would succeed. %s", replayText, unmodelledReplayRemedy)
 }
 
 // updateBodyFields resolves which top-level CR fields the UPDATE verb puts in its request body.
