@@ -26,6 +26,85 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-29 — 1.3.0
+
+**Two behaviour changes, both additive, both from consumer reports.** One splits a render finding code so a
+gate can accept a benign shape; the other makes the controller write a status field that has been declared
+for a long time and never written. `retracted-versions.yaml` has no entry for 1.3.0, and this release does
+not touch the 1.0.1 retraction; its prune is still in this release as it was in 1.1.0, so read that entry
+before pinning anything above 1.0.0.
+
+Two commits since 1.2.0, one per change.
+
+### A property-less whole response gets its own code, `ResponseHasNoProperties` (#1000, issue 984)
+
+1.2.0 gave every render finding a stable `code`. One class was still too coarse: the create-versus-get
+comparison reported "response for action 'create' does not have properties but response for action 'get'
+does" under `PropertyMismatch`, the same code as a genuine nested property mismatch, so a gate could not tell
+a vendor's empty-object convention from a real modelling difference. There is now
+`CodeResponseHasNoProperties` (`"ResponseHasNoProperties"`), declared in `oas2jsonschema/errors.go` beside
+`CodePropertyMismatch`.
+
+- **It applies only at the root**: the whole response body of one action has no properties while the other
+  action's does. A **nested** occurrence of the same branch keeps `PropertyMismatch`, deliberately. At a
+  nested path a wholly property-less object usually means a free-form map on one side and a modelled object
+  on the other, which is a real modelling difference a consumer's gate should keep failing as a new finding.
+  Giving every path the new code would let a nested regression pass as the expected root one. That rationale
+  came from `github-provider-kog`.
+- **The root is decided by recursion depth, not by the path string.** A property literally named `"."` makes
+  `buildPath(".", ".")` return `"."`, so a path-string rule misclassifies it as the root. A mutation that
+  substitutes the path-string rule fails exactly that one test.
+- **The message text is unchanged**, and so are the nil-schema site and both `TypeMismatch` sites. Only the
+  code on the root occurrence moved. `docs/api.md` gained one sentence naming the new code.
+
+**Measured by a consumer.** On `github-provider-kog`'s 1.1.0 render, 3 of their 5 findings are this case, on
+`ActionsVariableOrg`, `ActionsVariableRepo` and `EnvironmentVariable`, all at field `.`. Their two
+`RepoContent` `TypeMismatch` findings at field `content` are nested and unaffected. Their create response is
+not body-less: it is a 201 whose schema is `type: object` with no properties, GitHub's `empty-object`
+convention, which is why `ErrSuccessResponseHasNoBody` (#487, released in 0.91.0) does not fire and this
+path does. **A consumer that filtered or asserted on `PropertyMismatch` for these three will see them under
+the new code**; that is the intended effect, and it is a change of value in a field consumers were told to
+filter on.
+
+### `status.observedGeneration` is now written on a converged observe pass (#1003, issue 466)
+
+`status.observedGeneration` has been injected into every generated CRD since 0.53.0. Counted in the committed
+golden at every tag, it is 0 at 0.50.0, 0.51.0 and 0.52.0 and 1 from 0.53.0 onward, a boundary that
+coincides exactly with the plumbing bump v1.14.2 to v1.27.0. **Nothing ever wrote it.** Measured on a cluster
+by `azuredevops-provider-kog` on 1.1.0: **439 status samples across 23 kinds, 0 carrying the key.** A
+consumer writing the conventional `.status.observedGeneration == .metadata.generation` readiness gate was
+comparing against an absent field: not an error, silently never equal, so the gate never fired.
+
+- **The call.** RDC now calls the runtime's existing `statusprojection.SetObservedGeneration`, which
+  composition-dynamic-controller already uses on the composition path. That component lives **inside the
+  core-provider monorepo**, at `go/composition-dynamic-controller/`; the standalone
+  `krateo-platformops/composition-dynamic-controller` repository of the same name is **archived** and frozen
+  at its August 2026 migration commit, so a citation resolved by component name lands on dead code that reads
+  exactly like live code. It was agreed with core-provider that the call belongs in RDC and not in the
+  runtime: the runtime would otherwise write the field on the cdc's behalf too (a double write) and impose
+  one runtime's definition of "a successful pass" on both. What "observed" means belongs to the handler that
+  knows when it observed.
+- **Two call sites**, because the RESTAction observe path (`observe_restaction.go`) is a complete second
+  `Observe` implementation and not a branch of the main one. Both stamp immediately before the status write
+  that persists a converged, up-to-date, `Ready=Available` verdict. The main path does **not** stamp when
+  `createUnreachableCondition` downgraded Ready: that pass observed the vendor but is reporting a stuck
+  resource, and a stamp beside a non-Available Ready would invite the gate to read it as settled.
+- **Not stamped on the create, update or delete paths**, nor on drift, a latched non-convergence, a refusal
+  or an error. So the value lags until the next converged Observe, and because issue 648 means `handleCreate`
+  enqueues no observe, a freshly created CR can wait a full resync (3 minutes by default) for its first
+  stamp. **Absent is therefore the correct reading** on a CR that never converged, on one whose last
+  converged Observe predates its last generation change, and on one younger than one resync.
+- **The protect-from-clobber set already named it.** `controllerOwnedStatusKeys` held `observedGeneration`,
+  written before any writer existed. It does not block the stamp, and it correctly stops a
+  RESTAction-composed `observedGeneration` from overriding it; a test pins that.
+
+**Coverage is asymmetric, and the two halves are opposite.** The RESTAction path has four offline tests whose
+mutants kill (removing the call fails three; a constant instead of the generation fails three; stamping
+unconditionally fails the drift test; the unmutated control passes four) but **no live exercise anywhere**:
+`observeApiRef` is set by 0 of github's 32 RestDefinitions, 0 of azuredevops's 25, and 0 in this
+repository's examples and testdata. The main Observe path is the inverse: a CI integration assertion plus a
+consumer fleet that runs it, and **no mutation coverage**.
+
 ## 2026-11-29 — 1.2.0
 
 **One opt-in feature, `absenceIsAuthoritative`, and it may reach few kinds in practice.** It is absent by
