@@ -26,9 +26,143 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-29 — 1.1.0
+
+**1.0.1 was released and then retracted; this is the first release after it.** 1.0.1 shipped a recursive
+prune of the update body against the update schema (#963, issue 960), and that prune strips a write-only
+nested field the update schema omits, with nothing saying so. `retracted-versions.yaml` lists 1.0.1 in all
+three charts with `use: 1.0.0`. **1.1.0 does not change that prune.** The announcement below is visibility
+only and the body sent is unchanged, so the prune is still in this release. `retracted-versions.yaml` has
+no entry for 1.1.0. Read the 1.0.1 entry there before pinning anything above 1.0.0.
+
+Five code changes (one defect fix, four additions that make existing behaviour visible or measurable) and
+three commits that touch only `retracted-versions.yaml`.
+
+### Why 1.0.1 is retracted (#971, #974, #977)
+
+The entry has been corrected several times, so it, not this paragraph, is the record. What it says now:
+
+A consumer may have dropped a field from the update schema on purpose, to keep the drift comparison from
+seeing it, while still relying on it being **sent**. That worked because `compareScope: updatable` derives
+what is compared from the update schema while the body was assembled by `processFields` regardless of that
+schema. So the schema governed the comparison and not the body; 1.0.1 made it govern both, and the
+asymmetry was load-bearing and undocumented.
+
+The measured instance: two webhook kinds' PATCH operations prune `config.secret`. Their asset drops
+`secret` from the PATCH schema deliberately, because the vendor's GET masks it as `********` and comparing
+it produces permanent drift. A consumer fleet measured on 2026-11-16 that a PATCH omitting `secret` leaves
+the vendor's webhook deliveries unsigned. It is silent: the PATCH succeeds, the CR reaches Ready, and
+there is no error, no condition and no event.
+
+The blast radius comes from two fleets' census runs, with provenance stated per figure in the entry: 48
+update operations (27 and 21), 2 unintended drops, both in the first fleet. The second fleet's one
+affected operation is the intended prune. The entry's reading is that the exposure is **real and rare**.
+The 48 and the 2-of-48 are the only figures computed in this repository, each a plain sum or ratio of the
+stated ones.
+
+**The remedy is demonstrated on a cluster (#974).** An explicit `inBody` mapping on the update verb
+restores the field, because the prune runs before the mappings. A consumer fleet's four-arm run: on 1.0.0
+the signature survives an edit (A); on 1.0.1 with the current chart it does not, and the vendor's GET
+shows the secret gone (B); on 1.0.1 with the `inBody` mapping it survives (C); and with no secret declared
+the webhook stays unsigned, which is correct (D). Caveats carried in the entry: Ready read as a transient
+False/Updating at the snapshot in all four arms; two earlier runs are not counted; the org-level
+counterpart kind is not measured. The consumer chart's 0.16.2 carries `inBody: config.secret` on both
+webhook update verbs. The installer pairing that would require it is an intention, not something enforced
+or verified here.
+
+`use:` stays `1.0.0` although the remedy is demonstrated, because the remedy requires a change in each
+affected consumer's chart: an unmodified consumer on 1.0.1 is still exposed.
+
+### Two edits to the retraction file that say what they are not (#974, #977)
+
+#974 replaced a prediction about the remedy with the measurement above. The entry's derived figures were
+corrected along the way: an interim figure was withdrawn at source, and the entry ended at the 48 and
+2-of-48 with their provenance (which figures are fields, which are sums over them).
+
+#977 is header prose only, no entry changed. On 2026-11-29 all seven distinct `use:` targets named across
+the file's entries (0.54.1, 0.73.0, 0.78.0, 0.83.1, 0.84.0, 0.91.1, 1.0.0) were probed as published charts:
+all pull, and 99.99.99 is absent as the negative control, cross-checked against an independent registry
+tag enumeration. The header records that this establishes fetchability, not correctness as a remedy, and
+that the verification expires.
+
+### `prune-census`: what the update prune removes, per operation (#969, issue 960)
+
+A command that reports, per PUT/PATCH operation, the nested request-body paths the update prune drops. It
+calls the real `BodyShape` and `(*BodyShape).Prune` rather than reasoning about schemas, so every `allOf`
+merge, `oneOf`/`anyOf` union, free-form and `required` rule is the controller's own. It lives inside the
+module because the package is under `internal/`, so no external module could import it.
+
+The primary input is a generated CRD's spec schema, which is as wide as a real CR spec. The fallback is
+the create body schema, which is narrower and **undercounts**; every run, text and JSON, states which
+input shape produced it. The output prints an explicit "N of M operations had prunable paths" line, so an
+empty result is distinguishable from nothing inspected.
+
+The 1.0.1 retraction entry cites this command as the census the fleets ran. From
+`go/rest-dynamic-controller`: `go run ./cmd/prune-census --oas <asset> --input <crd>`. The entry also
+recommends generating the input CRDs from the candidate rather than capturing them from a cluster.
+
+### The drift condition says how many times, out of how many (#973, issue 964)
+
+A consumer could not tell "3 of 5, climbing" from "3, and this never ends": the ceiling is a compile-time
+constant and the count lived only in an annotation. The condition message for a reported difference now
+reads "drift check N of 5", and says whether this is the first report, the same difference again, or a
+different difference that restarted the count (issue 970 can legitimately drop the count when the field
+path changes).
+
+`Observe` reads the previous signature annotation before recording its own, so nothing new is persisted.
+`Update` replaced the Ready condition with `Updating` and erased the message between polls, so it now
+carries the message `Observe` wrote. **Visibility only:** what is reported as drift, when an update is
+attempted, and the latch at `maxDriftRepeats` (5) are unchanged; the latch decision is named
+`driftLatched` so a test pins it apart from the strings.
+
+A second commit in the PR adds a static call-site check, because `observedDriftMessage` could be correct
+and never called, and build, vet, its own test and string mutations would all still pass. `Update` cannot
+be driven without a cluster (its only driver is the kind integration test), so the check asserts that its
+body calls the helper exactly once and nothing else does. It was verified to fail when the call is removed
+with the helper left intact.
+
+### The update handler announces what the prune removed, once per change (#979, issue 972)
+
+The recursive prune dropped fields silently. It now reports what it removed (paths normalised, sorted),
+and the `Update` handler emits an Event plus a log line, edge-triggered by a stored fingerprint
+annotation. An object whose every key was pruned is named separately, since it is sent as `{}` rather
+than omitted. **Visibility only: the sent body is unchanged.** It announces the removal; it does not stop
+it.
+
+### The findby no-match message fits the Event it is carried in (#975, issue 967)
+
+The runtime emits "`<errCreateIncomplete>`: `<our error>`" as an Event note. Measured, that is 461 + 2 +
+581 = 1044 characters, 20 over the 1024 the API server accepts; an oversized Event is refused without
+retry and lost.
+
+Our half is shortened to 516 (a budget of 561) by cutting the illustrative enumeration of why a match can
+fail down to two examples; the full list stays in the code comment. Both load-bearing statements are
+kept: a findby non-match is not proof of absence, and the 404 was synthesised by this controller and not
+received from the vendor. The format moves to a named constant so a test can measure it; the tests pin the
+length against the 461/1024 arithmetic and the two statements by substring.
+
+This **mitigates one path only.** Truncation at the runtime's event-emission point is the durable remedy
+and is filed upstream.
+
+### The auth-secret RBAC sync is logged, and a write reads differently from a no-op (#976, issue 951)
+
+`SyncAuthSecretRBAC` logged nothing, so a consumer had to correlate the manager stream with server-side
+creationTimestamps to learn whether a generated kind had been granted its credential access. It now logs
+once per namespace, naming the role, the namespace, the number of secrets, the Role and RoleBinding
+outcome, and the caller's context (generated kind, gvr, and for the auth path the derived paths).
+
+A pass that wrote anything logs at Info; a pass that found everything in place logs at Debug with
+different text, so the per-reconcile no-op does not bury the changes. A pruned namespace logs at Info. No
+change to what is written: same objects, same order.
+
+A second commit records that the text assertion fails on its own: giving the already-present branch the
+created branch's message while leaving it at Debug passes the level check and fails only the `NotEqual` on
+the messages, so both halves of the distinguishing test are proven.
+
 ## 2026-11-28 — 1.0.1
 
-One behavioural change, and it is a fix that has not yet been exercised on a live cluster by anyone.
+One behavioural change. It HAS since been exercised on a live cluster, which is how its defect was
+found: see the 1.1.0 section above and the 1.0.1 entry in `retracted-versions.yaml`.
 Two documentation-only commits ride along.
 
 ### The update body is pruned recursively against the update schema (#963, issue 960)
