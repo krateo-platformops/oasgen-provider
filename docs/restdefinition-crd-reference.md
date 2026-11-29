@@ -227,15 +227,19 @@ list -- the same bargain dependentLookups makes, #169):
     and the block would be a silent no-op, for the same reason as the next entry.
   - the kind has NO findby verb. There is no findby no-match to be authoritative about, so the
     block would be a silent no-op, and a declaration that does nothing reads as a safeguard.
-  - the findby declares NO pagination. Absent pagination means ONE PAGE, so a resource that exists
-    beyond the vendor's default page is reported NOT FOUND (issue 818). Answering "absent" there
-    releases a finalizer over a live resource -- strictly worse than the latch this replaces.
+  - the findby declares NO pagination AND the block does not set lookupIsComplete. Absent pagination
+    means ONE PAGE, so a resource that exists beyond the vendor's default page is reported NOT FOUND
+    (issue 818). Answering "absent" there releases a finalizer over a live resource -- strictly
+    worse than the latch this replaces. Either declaring pagination or asserting lookupIsComplete
+    satisfies it; the message names both.
   - the findby's identifiersMatchPolicy is OR or unset. OR means "at least one identifier matches",
-    so a match is not proof of identity and cannot support an authoritative absence either.
+    so a match is not proof of identity and cannot support an authoritative absence either. On the
+    delete path that is not a wrong adoption but a destructive delete of a different live object.
+    (With matchFieldsAreImmutable required, AND cannot miss through a renamed identifier.)
 
 WHAT GENERATION CANNOT CHECK, and therefore cannot vouch for: that the match fields are immutable
-(hence matchFieldsAreImmutable, which must be written out rather than implied) and the vendor's real
-listing lag (hence after).
+(hence matchFieldsAreImmutable, which must be written out rather than implied), that the lookup is
+complete (hence lookupIsComplete) and the vendor's real listing lag (hence after).
 
 ONLY A SUCCESSFUL NO-MATCH COUNTS. A 5xx, a transport failure or an operation still in flight
 stays undetermined whatever this block says.
@@ -3099,15 +3103,19 @@ list -- the same bargain dependentLookups makes, #169):
     and the block would be a silent no-op, for the same reason as the next entry.
   - the kind has NO findby verb. There is no findby no-match to be authoritative about, so the
     block would be a silent no-op, and a declaration that does nothing reads as a safeguard.
-  - the findby declares NO pagination. Absent pagination means ONE PAGE, so a resource that exists
-    beyond the vendor's default page is reported NOT FOUND (issue 818). Answering "absent" there
-    releases a finalizer over a live resource -- strictly worse than the latch this replaces.
+  - the findby declares NO pagination AND the block does not set lookupIsComplete. Absent pagination
+    means ONE PAGE, so a resource that exists beyond the vendor's default page is reported NOT FOUND
+    (issue 818). Answering "absent" there releases a finalizer over a live resource -- strictly
+    worse than the latch this replaces. Either declaring pagination or asserting lookupIsComplete
+    satisfies it; the message names both.
   - the findby's identifiersMatchPolicy is OR or unset. OR means "at least one identifier matches",
-    so a match is not proof of identity and cannot support an authoritative absence either.
+    so a match is not proof of identity and cannot support an authoritative absence either. On the
+    delete path that is not a wrong adoption but a destructive delete of a different live object.
+    (With matchFieldsAreImmutable required, AND cannot miss through a renamed identifier.)
 
 WHAT GENERATION CANNOT CHECK, and therefore cannot vouch for: that the match fields are immutable
-(hence matchFieldsAreImmutable, which must be written out rather than implied) and the vendor's real
-listing lag (hence after).
+(hence matchFieldsAreImmutable, which must be written out rather than implied), that the lookup is
+complete (hence lookupIsComplete) and the vendor's real listing lag (hence after).
 
 ONLY A SUCCESSFUL NO-MATCH COUNTS. A 5xx, a transport failure or an operation still in flight
 stays undetermined whatever this block says.
@@ -3158,6 +3166,31 @@ and so is the 30m used in this field's examples. A number's presence in a defaul
 not evidence that it is long enough for any particular vendor. Too SHORT is the dangerous
 direction: a listing that lags past it reads as absent, and the controller acts on that. Measure
 the vendor's lag, then choose.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>lookupIsComplete</b></td>
+        <td>boolean</td>
+        <td>
+          LookupIsComplete is the author's assertion that THIS LOOKUP WOULD FIND THE OBJECT IF IT EXISTED.
+It is OPTIONAL, because a findby that declares pagination need not set it, and it can only be true,
+for the same reason as matchFieldsAreImmutable: false would assert the opposite of the only thing
+the field exists to assert.
+
+It stands in for pagination where the API has none to declare. An API that returns everything in
+one call IS complete, and absent pagination already means a single page, so it has nothing more to
+say. Generation refuses a findby with neither pagination nor this field.
+
+It asserts MORE than "one call returns everything": it asserts that the findby's comparison
+matches the vendor's own equality semantics. A vendor that compares case-insensitively, queried by
+an exact-match findby, misses an object that exists; so would any other normalisation the vendor
+applies and the findby does not. Case-sensitivity is named as one way to violate this; it is
+UNMEASURED, and is documented here as part of what the author asserts rather than as a known defect.
+
+It cannot be checked. If it is wrong, a live external resource is reported absent and its
+finalizer released.<br/>
+          <br/>
+            <i>Enum</i>: true<br/>
         </td>
         <td>false</td>
       </tr></tbody>

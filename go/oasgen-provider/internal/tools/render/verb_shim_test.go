@@ -115,7 +115,7 @@ func everyResourceFieldSet() *definitionv1alpha1.RestDefinition {
 				},
 				CreateApiRef: &definitionv1alpha1.ApiRef{Namespace: "krateo-system", Name: "observe-widget"},
 				// Presence is what the shim carries (issue 987); the duration is the runtime's.
-				AbsenceIsAuthoritative: &definitionv1alpha1.AbsenceIsAuthoritative{MatchFieldsAreImmutable: true},
+				AbsenceIsAuthoritative: &definitionv1alpha1.AbsenceIsAuthoritative{MatchFieldsAreImmutable: true, LookupIsComplete: true},
 			},
 		},
 	}

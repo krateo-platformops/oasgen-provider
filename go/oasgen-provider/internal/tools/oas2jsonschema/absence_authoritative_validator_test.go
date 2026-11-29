@@ -22,6 +22,10 @@ func TestValidateAbsenceIsAuthoritative(t *testing.T) {
 		return &ResourceConfig{Verbs: verbs, AbsenceIsAuthoritative: optIn}
 	}
 
+	complete := func(verbs ...Verb) *ResourceConfig {
+		return &ResourceConfig{Verbs: verbs, AbsenceIsAuthoritative: true, LookupIsComplete: true}
+	}
+
 	cases := []struct {
 		name string
 		rc   *ResourceConfig
@@ -40,6 +44,38 @@ func TestValidateAbsenceIsAuthoritative(t *testing.T) {
 			rc:           rc(true, findBy("AND", false)),
 			wantInMsg:    []string{"absenceIsAuthoritative refused", "declares no pagination", "SINGLE PAGE"},
 			wantNotInMsg: []string{"identifiersMatchPolicy"},
+		},
+		{
+			name:         "no pagination, no lookupIsComplete: refused naming BOTH remedies",
+			rc:           rc(true, findBy("AND", false)),
+			wantInMsg:    []string{"declare pagination on the findby", "set absenceIsAuthoritative.lookupIsComplete: true"},
+			wantNotInMsg: []string{"identifiersMatchPolicy"},
+		},
+		{
+			name: "no pagination + lookupIsComplete: accepted",
+			rc:   complete(findBy("AND", false)),
+		},
+		{
+			name: "pagination + lookupIsComplete: accepted",
+			rc:   complete(findBy("AND", true)),
+		},
+		{
+			name:         "lookupIsComplete does NOT bypass the policy refusal (policy OR)",
+			rc:           complete(findBy("OR", false)),
+			wantInMsg:    []string{"identifiersMatchPolicy is OR"},
+			wantNotInMsg: []string{"no pagination"},
+		},
+		{
+			name:         "lookupIsComplete does NOT bypass the policy refusal (policy unset)",
+			rc:           complete(findBy("", false)),
+			wantInMsg:    []string{"identifiersMatchPolicy is unset, which defaults to OR"},
+			wantNotInMsg: []string{"no pagination"},
+		},
+		{
+			name: "lookupIsComplete does NOT bypass the observeApiRef refusal",
+			rc: &ResourceConfig{Verbs: []Verb{findBy("AND", false)}, AbsenceIsAuthoritative: true,
+				LookupIsComplete: true, ObserveDelegated: true},
+			wantInMsg: []string{"observeApiRef is set"},
 		},
 		{
 			name:         "opted in, policy OR: refused naming the policy only",

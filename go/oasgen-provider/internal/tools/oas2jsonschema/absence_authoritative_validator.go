@@ -19,12 +19,13 @@ import (
 //     block would be the same silent no-op as having no findby.
 //   - NO FINDBY VERB. There is no findby no-match to be authoritative about, so the block would be a
 //     silent no-op that reads as a safeguard. Refused rather than ignored.
-//   - NO PAGINATION on the findby. Absent pagination means ONE PAGE (issue 818): a resource that exists
-//     beyond the vendor's default page is reported not found.
+//   - NO PAGINATION on the findby AND NO lookupIsComplete. Absent pagination means ONE PAGE (issue 818):
+//     a resource that exists beyond the vendor's default page is reported not found. An API that returns
+//     everything in one call is complete and has no pagination to declare, hence lookupIsComplete.
 //   - identifiersMatchPolicy OR or unset. A match under OR is not proof of identity.
 //
-// What it cannot check is immutability of the match fields and the vendor's listing lag, which is why the
-// API carries matchFieldsAreImmutable and after.
+// What it cannot check is immutability of the match fields, completeness of the lookup and the vendor's
+// listing lag, which is why the API carries matchFieldsAreImmutable, lookupIsComplete and after.
 //
 // It runs at generation rather than admission for the reason dependentLookups' checks do: it traverses
 // verbsDescription, and as CEL over an unbounded list it would be costed as effectively infinite (#169).
@@ -61,12 +62,14 @@ func (g *OASSchemaGenerator) ValidateAbsenceIsAuthoritative() error {
 	} else {
 		findBy := g.resourceConfig.Verbs[findByIndex]
 		got = findBy.IdentifiersMatchPolicy
-		if !findBy.HasPagination {
+		if !findBy.HasPagination && !g.resourceConfig.LookupIsComplete {
 			problems = append(problems, fmt.Sprintf(
-				"verbsDescription[%d] (findby) declares no pagination, and absent pagination means a SINGLE PAGE: "+
-					"a resource that exists beyond the vendor's default page would be reported absent and its "+
-					"finalizer released. Declare pagination, or narrow the findby to a query that returns 0 or 1 items "+
-					"and drop absenceIsAuthoritative", findByIndex))
+				"verbsDescription[%d] (findby) declares no pagination and absenceIsAuthoritative does not set "+
+					"lookupIsComplete, and absent pagination means a SINGLE PAGE: a resource that exists beyond "+
+					"the vendor's default page would be reported absent and its finalizer released. Either "+
+					"declare pagination on the findby, or set absenceIsAuthoritative.lookupIsComplete: true if "+
+					"the API returns every candidate in one call and the findby's comparison matches the "+
+					"vendor's own equality", findByIndex))
 		}
 		if findBy.IdentifiersMatchPolicy != "AND" {
 			shown := findBy.IdentifiersMatchPolicy
@@ -88,6 +91,6 @@ func (g *OASSchemaGenerator) ValidateAbsenceIsAuthoritative() error {
 		Code:     CodeAbsenceIsAuthoritativeRefused,
 		Message:  "absenceIsAuthoritative refused: " + strings.Join(problems, "; "),
 		Got:      got,
-		Expected: "findby with pagination and identifiersMatchPolicy AND",
+		Expected: "findby with pagination (or absenceIsAuthoritative.lookupIsComplete: true) and identifiersMatchPolicy AND",
 	}
 }
