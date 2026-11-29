@@ -208,6 +208,12 @@ const (
 	CodeTypeMismatch ValidationCode = "TypeMismatch"
 	// CodePropertyMismatch indicates that one schema has properties while the other does not.
 	CodePropertyMismatch ValidationCode = "PropertyMismatch"
+	// CodeResponseHasNoProperties indicates that the WHOLE response body of one action has no properties
+	// while the other action's does -- the property mismatch at the root of the comparison, as opposed to
+	// CodePropertyMismatch at a nested path. The usual cause is a vendor's empty-object convention (a 201
+	// with `type: object` and no properties on create, a modelled object on get), which is benign and
+	// permanent; a consumer can tell it from a genuine modelling difference by this code alone.
+	CodeResponseHasNoProperties ValidationCode = "ResponseHasNoProperties"
 	// CodeMissingArrayItems indicates that one schema has array items while the other does not.
 	CodeMissingArrayItems ValidationCode = "MissingArrayItems"
 	// CodeRecursionLimitExceeded indicates that the recursion limit was exceeded during validation.

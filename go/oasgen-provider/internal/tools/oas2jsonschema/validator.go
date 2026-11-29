@@ -127,7 +127,7 @@ func compareActionResponseSchemas(docs *DocumentSet, verbs []Verb, action1, acti
 		}}
 	}
 
-	return compareSchemas(".", schema1, schema2, action1, action2, config)
+	return compareSchemas(rootPath, schema1, schema2, action1, action2, config)
 }
 
 type schemaPair struct {
@@ -193,9 +193,19 @@ func compareSchemasRec(ctx context.Context, guard *safety.RecursionGuard, visite
 		if !schema1HasProps {
 			msg = "schema mismatch: response for action '%s' does not have properties but response for action '%s' does"
 		}
+		// ONLY the root occurrence takes its own code. At the root the whole response body has no
+		// properties, which for a vendor's empty-object convention (a 201 `type: object` on create beside a
+		// modelled get) is a benign, permanent shape a consumer wants to accept. At a NESTED path a wholly
+		// property-less object usually means a free-form map on one side and a modelled object on the
+		// other, which is a real modelling difference the consumer wants to keep failing their gate. Giving
+		// every path the new code would let a nested regression pass as the expected root one.
+		code := CodePropertyMismatch
+		if isWholeResponseBody(depth) {
+			code = CodeResponseHasNoProperties
+		}
 		errors = append(errors, SchemaValidationError{
 			Path:    path,
-			Code:    CodePropertyMismatch,
+			Code:    code,
 			Message: fmt.Sprintf(msg, action1, action2),
 		})
 		return errors
@@ -263,8 +273,19 @@ func compareSchemasRec(ctx context.Context, guard *safety.RecursionGuard, visite
 	return errors
 }
 
+// rootPath is how the comparison labels the whole response body in a finding's Path.
+const rootPath = "."
+
+// isWholeResponseBody reports whether a comparison frame is the top of the comparison, i.e. the whole
+// response body rather than a property or array item within it. It is decided by recursion depth, which
+// compareSchemasRec increments on every descent, and not by the path string: the path "." is only how the
+// caller labels the root, and a property literally named "." would reproduce it at a nested level.
+func isWholeResponseBody(depth int) bool {
+	return depth == 0
+}
+
 func buildPath(base, field string) string {
-	if base == "." {
+	if base == rootPath {
 		return field
 	}
 	return fmt.Sprintf("%s.%s", base, field)
