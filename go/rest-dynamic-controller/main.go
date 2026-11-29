@@ -603,13 +603,35 @@ func main() {
 		log.Info("Watching only the instances this version owns", "labelSelector", *labelSelector)
 	}
 
+	// THE CONFIRM-THE-NEGATIVE WINDOW (issue 987). It is a construction-time option, but its source --
+	// the kind's absenceIsAuthoritative.after -- lives in the RestDefinition, which is otherwise read at
+	// reconcile time. This process serves exactly ONE kind, so the definition is read ONCE here, for that
+	// GroupVersionResource, and the value handed to Build.
+	//
+	// ZERO IS PASSED WHEN THERE IS NO BLOCK OR NO `after`, never a guessed number: the runtime reads zero
+	// as its own 2m default and FAILS Build on a negative value or one above 24h. A failure to read the
+	// definitions exits rather than falling back to zero, because zero would silently apply 2m to a kind
+	// that may have declared longer, and too short is the dangerous direction. The option is always
+	// passed, so the call site does not depend on the data.
+	//
+	// LIMIT: the window is fixed for the life of the process. Editing `after` is not seen until the
+	// controller restarts, while the handler reads the block itself on every reconcile.
+	gvr := schema.GroupVersionResource{
+		Group:    *resourceGroup,
+		Version:  *resourceVersion,
+		Resource: *resourceName,
+	}
+	createRecoveryGrace, err := getter.RecoveryGracePeriod(ctx, swg, gvr)
+	if err != nil {
+		log.Error(err, "Reading the create-recovery grace period from the RestDefinition.")
+		os.Exit(1)
+	}
+	opts = append(opts, builder.WithExternalCreateRecoveryGracePeriod(createRecoveryGrace))
+	log.Info("Create-recovery grace period", "window", createRecoveryGrace, "zeroMeansRuntimeDefault", true)
+
 	controller, err := builder.Build(ctx, builder.Configuration{
-		Config: cfg,
-		GVR: schema.GroupVersionResource{
-			Group:    *resourceGroup,
-			Version:  *resourceVersion,
-			Resource: *resourceName,
-		},
+		Config:       cfg,
+		GVR:          gvr,
 		ProviderName: serviceName,
 	}, opts...)
 	if err != nil {
