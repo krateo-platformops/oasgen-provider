@@ -132,8 +132,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	oas := fs.String("oas", "", "path to an OpenAPI 3.x document (required)")
 	method := fs.String("method", "", "restrict to one update method (without --restdefinition: put or patch)")
-	rdFile := fs.String("restdefinition", "", "path to a RestDefinition (YAML or JSON); each spec.resources[] kind's update verb names the method and path inspected. Without it the update verb is ASSUMED put/patch and a POST update is not seen")
-	kind := fs.String("kind", "", "restrict to one RestDefinition resource kind")
+	rdFile := fs.String("restdefinition", "", "path to a RestDefinition (YAML or JSON); spec.resource's update verb names the method and path inspected. Without it the update verb is ASSUMED put/patch and a POST update is not seen")
+	kind := fs.String("kind", "", "with --restdefinition: must equal spec.resource.kind, else an error")
 	path := fs.String("path", "", "restrict to one path")
 	input := fs.String("input", "", "path to the generated CRD (YAML or JSON); its spec schema is the input shape (primary mode)")
 	crdVersion := fs.String("crd-version", "", "CRD version to read (default: the storage version)")
@@ -229,46 +229,65 @@ func Census(raw, crd []byte, crdVersion, method, path string) (*Report, error) {
 	return rep, nil
 }
 
-// CensusDefinition runs the census with the update method and path taken from each RestDefinition
-// resource's own `update` verb. Every resource lands in exactly one disposition; none is dropped.
-// method, path and kind, when non-empty, restrict which kinds are reported (a restricted-out kind is not
-// part of the denominator, and the restriction is the caller's own).
+// CensusDefinition runs the census with the update method and path taken from the RestDefinition's
+// spec.resource `update` verb. The resource lands in exactly one disposition; it is never dropped.
+// method and path, when non-empty, restrict which operation is reported (a restricted-out one is not part
+// of the denominator, and the restriction is the caller's own). kind, when non-empty, must equal the
+// declared spec.resource.kind; a mismatch is an error, never an empty census.
 func CensusDefinition(raw, crd, rd []byte, crdVersion, method, path, kind string) (*Report, error) {
 	rep, cli, inputShape, _, err := setup(raw, crd, crdVersion)
 	if err != nil {
 		return nil, err
 	}
 	rep.MethodSource = MethodSourceDefinition
-	var def struct {
-		Spec struct {
-			Resources []getter.Resource `json:"resources"`
-		} `json:"spec"`
+	r, err := parseDefinition(rd)
+	if err != nil {
+		return nil, err
 	}
-	if err := yaml.Unmarshal(rd, &def); err != nil {
-		return nil, fmt.Errorf("parsing RestDefinition: %w", err)
-	}
-	if len(def.Spec.Resources) == 0 {
-		return nil, fmt.Errorf("RestDefinition declares no spec.resources")
+	if kind != "" && r.Kind != kind {
+		return nil, fmt.Errorf("--kind %q does not match the RestDefinition's spec.resource.kind %q (a RestDefinition declares exactly one resource)", kind, r.Kind)
 	}
 	method = strings.ToLower(method)
-	for _, r := range def.Spec.Resources {
-		if kind != "" && r.Kind != kind {
-			continue
-		}
-		m, p, ok := verbOperation(r, "update")
-		if !ok {
-			rep.Operations = append(rep.Operations, Operation{Kind: r.Kind, Disposition: DispNoUpdateVerb,
-				Skipped: "kind declares no update verb", Pruned: []string{}, PrunedSegments: [][]string{}, Emptied: []string{}})
-			continue
-		}
-		if (method != "" && m != method) || (path != "" && p != path) {
-			continue
-		}
+	m, p, ok := verbOperation(r, "update")
+	if !ok {
+		rep.Operations = append(rep.Operations, Operation{Kind: r.Kind, Disposition: DispNoUpdateVerb,
+			Skipped: "kind declares no update verb", Pruned: []string{}, PrunedSegments: [][]string{}, Emptied: []string{}})
+	} else if (method == "" || m == method) && (path == "" || p == path) {
 		cm, cp, _ := verbOperation(r, "create")
 		rep.Operations = append(rep.Operations, inspect(cli, inputShape, r.Kind, m, p, cm, cp))
 	}
 	tally(rep)
 	return rep, nil
+}
+
+// parseDefinition decodes a RestDefinition's spec.resource: ONE object, as the API declares it
+// (RestDefinitionSpec.Resource, `json:"resource"`). It decodes into getter.Resource, the type the
+// rest-dynamic-controller itself reads that object into. The old list shape (spec.resources) is refused
+// by name, so the invented shape cannot come back.
+func parseDefinition(rd []byte) (getter.Resource, error) {
+	var def struct {
+		Spec struct {
+			Resource  json.RawMessage `json:"resource"`
+			Resources json.RawMessage `json:"resources"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(rd, &def); err != nil {
+		return getter.Resource{}, fmt.Errorf("parsing RestDefinition: %w", err)
+	}
+	if len(def.Spec.Resources) > 0 {
+		return getter.Resource{}, fmt.Errorf("RestDefinition has spec.resources, which the API does not have: a RestDefinition declares one resource as the object spec.resource")
+	}
+	if len(def.Spec.Resource) == 0 || string(def.Spec.Resource) == "null" {
+		return getter.Resource{}, fmt.Errorf("RestDefinition declares no spec.resource")
+	}
+	var r getter.Resource
+	if err := json.Unmarshal(def.Spec.Resource, &r); err != nil {
+		return getter.Resource{}, fmt.Errorf("RestDefinition spec.resource must be a single object: %w", err)
+	}
+	if r.Kind == "" {
+		return getter.Resource{}, fmt.Errorf("RestDefinition spec.resource has no kind")
+	}
+	return r, nil
 }
 
 func setup(raw, crd []byte, crdVersion string) (*Report, *restclient.UnstructuredClient, *restclient.BodyShape, *libopenapi.DocumentModel[v3.Document], error) {
