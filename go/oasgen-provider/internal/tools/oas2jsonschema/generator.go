@@ -85,7 +85,7 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	statusSchema, warnings, err := g.BuildStatusSchema()
 	if err != nil {
 		// A failure to generate status schema is currently not considered a fatal error for compatibility reasons
-		generationWarnings = append(generationWarnings, fmt.Errorf("failed to generate status schema: %w", err))
+		generationWarnings = append(generationWarnings, WithCode(CodeStatusSchemaGenerationFailed, fmt.Errorf("failed to generate status schema: %w", err)))
 	}
 	generationWarnings = append(generationWarnings, warnings...)
 

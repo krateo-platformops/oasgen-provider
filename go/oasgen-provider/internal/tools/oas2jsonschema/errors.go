@@ -108,7 +108,66 @@ const (
 	// (absent means one page, issue 818), or an identifiersMatchPolicy that is OR or unset. Fatal: acting
 	// on a false absence releases a finalizer over a live external resource.
 	CodeAbsenceIsAuthoritativeRefused GenerationCode = "AbsenceIsAuthoritativeRefused"
+
+	// The codes below name warnings that were emitted as bare fmt.Errorf values and so reached the render
+	// output with no class (issue 984). Their messages are unchanged; only the identifier is new.
+
+	// CodeConfigurationFieldUnresolved: a configurationFields entry resolved against none of its actions
+	// and is omitted from the generated Configuration CRD (#828).
+	CodeConfigurationFieldUnresolved GenerationCode = "ConfigurationFieldUnresolved"
+	// CodeRequiredParameterUnreachableDefault: a parameter declared required whose only value source is
+	// a non-scalar OAS default (#305).
+	CodeRequiredParameterUnreachableDefault GenerationCode = "RequiredParameterUnreachableDefault"
+	// CodeParameterValidationConflict: a parameter and the request body declare conflicting validation
+	// keywords for the same field.
+	CodeParameterValidationConflict GenerationCode = "ParameterValidationConflict"
+	// CodeStatusSchemaGenerationFailed: building the status schema failed and was downgraded to a warning.
+	CodeStatusSchemaGenerationFailed GenerationCode = "StatusSchemaGenerationFailed"
+	// CodeCRDGenWarning: a warning crdgen produced while transpiling the generated schema into a CRD.
+	CodeCRDGenWarning GenerationCode = "CRDGenWarning"
 )
+
+// Coded is implemented by every error in this package that carries a machine-readable code. The render
+// output reads it so a consumer can filter on the code rather than on the message prose (issue 984).
+type Coded interface {
+	ErrorCode() string
+}
+
+// ErrorCode returns the machine-readable code of the error.
+func (e SchemaGenerationError) ErrorCode() string { return string(e.Code) }
+
+// ErrorCode returns the machine-readable code of the error.
+func (e SchemaValidationError) ErrorCode() string { return string(e.Code) }
+
+// ErrorCode returns the machine-readable code of the error.
+func (e ParserError) ErrorCode() string { return string(e.Code) }
+
+type codedError struct {
+	code GenerationCode
+	err  error
+}
+
+func (e codedError) Error() string     { return e.err.Error() }
+func (e codedError) Unwrap() error     { return e.err }
+func (e codedError) ErrorCode() string { return string(e.code) }
+
+// WithCode attaches code to err WITHOUT altering its message, so adding a code to an existing warning
+// cannot change the text a consumer already parses. The outermost code wins when errors are nested.
+func WithCode(code GenerationCode, err error) error {
+	if err == nil {
+		return nil
+	}
+	return codedError{code: code, err: err}
+}
+
+// CodeOf returns the outermost code carried by err, and false when none of the chain carries one.
+func CodeOf(err error) (string, bool) {
+	var c Coded
+	if errors.As(err, &c) {
+		return c.ErrorCode(), true
+	}
+	return "", false
+}
 
 // SchemaGenerationError defines a structured error for schema generation warnings.
 type SchemaGenerationError struct {

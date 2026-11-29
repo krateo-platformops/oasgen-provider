@@ -307,11 +307,11 @@ func (g *OASSchemaGenerator) warnConfigurationFieldsUnresolved() []error {
 	var out []error
 	for _, field := range g.resourceConfig.ConfigurationFields {
 		if _, err := g.findParameterInOAS(field); err != nil {
-			out = append(out, fmt.Errorf(
+			out = append(out, WithCode(CodeConfigurationFieldUnresolved, fmt.Errorf(
 				"configurationFields entry %q (in: %q) is omitted from the generated Configuration CRD "+
 					"because it resolved against none of its actions, so setting it in a Configuration CR "+
 					"will be rejected as an unknown field: %w",
-				field.FromOpenAPI.Name, field.FromOpenAPI.In, err))
+				field.FromOpenAPI.Name, field.FromOpenAPI.In, err)))
 		}
 	}
 	return out

@@ -444,11 +444,11 @@ func reconcileParameterValidation(existing, param *Schema, name, action string) 
 	var warnings []error
 
 	conflict := func(keyword string, have, want any) {
-		warnings = append(warnings, fmt.Errorf(
+		warnings = append(warnings, WithCode(CodeParameterValidationConflict, fmt.Errorf(
 			"parameter %q on the %s verb declares %s=%v while the request body declares %s=%v for the same "+
 				"field; keeping the body's value. Reconcile them in the document -- the generated CRD can "+
 				"enforce only one, and the parameter's is the one that addresses the URL",
-			name, action, keyword, want, keyword, have))
+			name, action, keyword, want, keyword, have)))
 	}
 
 	if param.Pattern != "" {

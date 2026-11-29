@@ -94,14 +94,14 @@ func (g *OASSchemaGenerator) warnRequiredParameterWithUnreachableDefault() []err
 
 	out := make([]error, 0, len(found))
 	for _, f := range found {
-		out = append(out, fmt.Errorf(
+		out = append(out, WithCode(CodeRequiredParameterUnreachableDefault, fmt.Errorf(
 			"parameter %q (in: %q) on action %q is declared required with an OAS default and nothing else "+
 				"supplies it, and that default is not a scalar: it cannot be placed in a %s without inventing "+
 				"a serialisation the vendor never specified, so every %q call will fail with "+
 				"\"missing %s: %s\". A scalar default IS sent automatically; this one cannot be. Declare "+
 				"the value on the verb instead -- verbsDescription[].headers for a header, or a "+
 				"requestFieldMapping entry",
-			f.name, f.in, f.action, f.in, f.action, f.in, f.name))
+			f.name, f.in, f.action, f.in, f.action, f.in, f.name)))
 	}
 	return out
 }
