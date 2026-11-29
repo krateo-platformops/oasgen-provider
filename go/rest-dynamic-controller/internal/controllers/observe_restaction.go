@@ -10,6 +10,7 @@ import (
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/statusprojection"
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -101,6 +102,15 @@ func (h *handler) observeViaRestAction(ctx context.Context, mg *unstructured.Uns
 	}
 	if err := unstructuredtools.SetConditions(mg, cond); err != nil {
 		return controller.ExternalObservation{}, true, err
+	}
+	// issue 466: stamp only when the RESTAction reports up-to-date, the same rule as the OAS observe's
+	// converged write. A drifted pass persists Unavailable and an Update follows; the next up-to-date
+	// pass stamps. writeObservedStatus skips a composed `observedGeneration` key (controllerOwnedStatusKeys),
+	// so this value is never overwritten by the RESTAction's result and the guard does not block it.
+	if upToDate {
+		if err := statusprojection.SetObservedGeneration(mg); err != nil {
+			return controller.ExternalObservation{}, true, fmt.Errorf("setting observedGeneration: %w", err)
+		}
 	}
 	updated, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient})
 	if uerr != nil {

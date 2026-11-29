@@ -173,7 +173,7 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 
 	observe := map[string]int{
 		"hint: get/findby not found while Pending, async poll pending, RESTAction absent": 4,
-		"no hint: returns an error (the runtime ignores the hint)":                        80,
+		"no hint: returns an error (the runtime ignores the hint)":                        82,
 		"no hint: handled=false fall-through, the caller carries on":                      5,
 		"no hint: absence or drift reported, the runtime acts":                            8,
 		"no hint: settled (exists and up to date)":                                        5,
@@ -192,13 +192,13 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 		}
 		return
 	}
-	assert.Equal(t, 105, obs, "ExternalObservation sites in production source")
+	assert.Equal(t, 107, obs, "ExternalObservation sites in production source")
 	assert.Equal(t, sum(observe), obs, "an ExternalObservation return site is unclassified: decide hint or no hint and add it to this table")
 	assert.Equal(t, 32, cre, "CreateResult sites in production source")
 	assert.Equal(t, sum(create), cre, "a CreateResult return site is unclassified: decide hint or no hint and add it to this table")
 	hint := 4 + 8
-	assert.Equal(t, 137, obs+cre)
-	assert.Equal(t, 125, obs+cre-hint, "hint + no-hint must equal the total")
+	assert.Equal(t, 139, obs+cre)
+	assert.Equal(t, 127, obs+cre-hint, "hint + no-hint must equal the total")
 }
 
 // BEHAVIOUR, NOT SOURCE TEXT: the value arrives in the struct the runtime reads. The narrowest reachable

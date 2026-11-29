@@ -25,6 +25,7 @@ import (
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/pluralizer"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/statusprojection"
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -1100,13 +1101,37 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 	// inverted health signal issue 629 measured: the stuck resource reading Ready=True while a working
 	// one reads Ready=False/Pending, so triage by CR health picks the broken one.
 	readyCondition := condition.Available()
-	if unreachable := h.createUnreachableCondition(mg, &clientInfo.Resource, log); unreachable != nil {
+	unreachable := h.createUnreachableCondition(mg, &clientInfo.Resource, log)
+	if unreachable != nil {
 		readyCondition = *unreachable
 	}
 	err = unstructuredtools.SetConditions(mg, readyCondition)
 	if err != nil {
 		log.Error(err, "Setting condition")
 		return controller.ExternalObservation{}, err
+	}
+	// status.observedGeneration (issue 466). crdgen declares the field in every generated status schema
+	// and nothing wrote it, so a consumer's `.status.observedGeneration == .metadata.generation` gate
+	// compared against ABSENT and never fired.
+	//
+	// STAMPED HERE AND NOWHERE ELSE ON THIS PATH, because this is the single write at which the pass
+	// has succeeded end to end: existence was established, the drift comparison agreed, no latch or
+	// refusal returned earlier, and Ready is being persisted Available. Every earlier write in Observe
+	// persists a verdict that is NOT "converged at this generation" (a refusal, drift, a pending
+	// update, a latched non-convergence), so stamping there would tell a gate the generation was
+	// observed while the resource still differs from it.
+	//
+	// Not stamped when createUnreachableCondition downgraded Ready: that pass observed the vendor but
+	// is reporting a stuck resource, and a stamp beside Ready=False would invite the very gate this
+	// field exists for to read it as settled.
+	//
+	// The runtime does not write it on our behalf, by agreement with core-provider: what "observed"
+	// means belongs to the handler that knows when it observed.
+	if unreachable == nil {
+		if err := statusprojection.SetObservedGeneration(mg); err != nil {
+			log.Error(err, "Setting observedGeneration")
+			return controller.ExternalObservation{}, err
+		}
 	}
 	mg, err = tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
 		Pluralizer:    h.pluralizer,
