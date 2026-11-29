@@ -76,6 +76,22 @@ func TestCRDsRefuseAbsenceIsAuthoritativeThroughTheControllerPath(t *testing.T) 
 		require.ErrorAs(t, err, &fe)
 		require.Equal(t, "spec.resource.absenceIsAuthoritative", fe.Field)
 	})
+	t.Run("block with no pagination but lookupIsComplete renders", func(t *testing.T) {
+		require.NoError(t, absenceRender(t, func(cr *definitionv1alpha1.RestDefinition) {
+			withFindBy("AND", false)(cr)
+			optIn(cr)
+			cr.Spec.Resource.AbsenceIsAuthoritative.LookupIsComplete = true
+		}))
+	})
+	t.Run("block with policy OR and lookupIsComplete is still refused", func(t *testing.T) {
+		err := absenceRender(t, func(cr *definitionv1alpha1.RestDefinition) {
+			withFindBy("OR", false)(cr)
+			optIn(cr)
+			cr.Spec.Resource.AbsenceIsAuthoritative.LookupIsComplete = true
+		})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "identifiersMatchPolicy is OR")
+	})
 	t.Run("block with policy OR is refused, naming the policy", func(t *testing.T) {
 		err := absenceRender(t, func(cr *definitionv1alpha1.RestDefinition) {
 			withFindBy("OR", true)(cr)

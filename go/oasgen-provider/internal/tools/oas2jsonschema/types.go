@@ -83,6 +83,10 @@ type ResourceConfig struct {
 	// Generation reads only its PRESENCE, to decide whether the findby must be refused for not being able
 	// to support it; the duration and the immutability assertion are the runtime's.
 	AbsenceIsAuthoritative bool
+	// LookupIsComplete mirrors absenceIsAuthoritative.lookupIsComplete: the author's assertion that the
+	// findby sees every candidate although it declares no pagination. Read only by
+	// ValidateAbsenceIsAuthoritative, as the alternative to HasPagination (issue 987).
+	LookupIsComplete bool
 }
 
 type ConfigurationField struct {

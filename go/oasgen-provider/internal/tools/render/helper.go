@@ -161,6 +161,8 @@ func toDomainResourceConfig(cr *definitionv1alpha1.RestDefinition, verbs []oas2j
 		CreateDelegated:     cr.Spec.Resource.CreateApiRef != nil,
 		// Presence only: the checks it gates live in ValidateAbsenceIsAuthoritative (issue 987).
 		AbsenceIsAuthoritative: cr.Spec.Resource.AbsenceIsAuthoritative != nil,
+		LookupIsComplete: cr.Spec.Resource.AbsenceIsAuthoritative != nil &&
+			cr.Spec.Resource.AbsenceIsAuthoritative.LookupIsComplete,
 	}, nil
 }
 

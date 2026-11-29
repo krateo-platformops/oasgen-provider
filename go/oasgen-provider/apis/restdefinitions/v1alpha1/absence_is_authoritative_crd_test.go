@@ -59,6 +59,12 @@ func TestAbsenceIsAuthoritativeIsInBothShippedCRDCopies(t *testing.T) {
 
 			immutable := props["matchFieldsAreImmutable"].(map[string]any)
 			require.Equal(t, []any{true}, immutable["enum"], "false must be inadmissible")
+
+			// lookupIsComplete: optional (the block's only required key stays matchFieldsAreImmutable,
+			// asserted above) and true-only.
+			complete, ok := props["lookupIsComplete"].(map[string]any)
+			require.True(t, ok, "lookupIsComplete missing from this copy of the CRD")
+			require.Equal(t, []any{true}, complete["enum"], "lookupIsComplete: false must be inadmissible")
 		})
 	}
 }
