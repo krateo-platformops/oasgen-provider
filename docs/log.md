@@ -26,6 +26,125 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-29 — 1.2.0
+
+**One opt-in feature, `absenceIsAuthoritative`, and it may reach few kinds in practice.** It is absent by
+default and **nothing changes for an existing definition**: without the block the findby no-match error and
+its message are exactly what 1.1.0 produced. `retracted-versions.yaml` has no entry for 1.2.0, and this
+release does not touch the 1.0.1 retraction; its prune is still in this release as it was in 1.1.0, so read
+that entry before pinning anything above 1.0.0.
+
+Ten commits since 1.1.0: the feature (three), a runtime bump, two `prune-census` fixes, a render-output
+addition, two corrections, and one test-only commit that carries a header note to `retracted-versions.yaml`.
+
+### `absenceIsAuthoritative`: a findby kind may declare that a no-match is a real answer (#990, #992, #993, issue 987)
+
+After a create, the controller cannot tell "the vendor has not listed it yet" from "the create never
+happened", so a successful findby that matches nothing is read as undetermined and the resource waits.
+That is the safe reading, and it is also why a **stranded delete hangs**: the finalizer waits on an answer
+the findby will never give. A kind can now **declare** that the no-match is a real answer. Once it does, the
+runtime waits out a declared window, counted from the create-pending marker's timestamp, and then treats the
+resource as absent, so the stranded delete completes instead of hanging.
+
+Three commits:
+
+- **The API and the generator's refusals (#990).** An optional `spec.resource.absenceIsAuthoritative` block
+  with `after` (the window) and `matchFieldsAreImmutable`. Generation **refuses** a definition that carries
+  the block while its findby cannot support the claim: no findby verb, no pagination, or
+  `identifiersMatchPolicy` of OR or unset. A later commit in the PR adds a fourth refusal for an
+  `observeApiRef` kind, because the observe is delegated, a declared findby never runs, and the block would
+  be a silent no-op. Refusals are reported together with any other failing condition and carry the code
+  `AbsenceIsAuthoritativeRefused`. API and generator only: no controller behaviour changed in this commit.
+- **The handler (#992).** `Exists` returns `(false, nil)` for a successful findby no-match only when the
+  kind's RestDefinition carries the block; without it the error and its message are unchanged. The block's
+  `after` is read once at startup for the single kind the process serves and passed to the runtime's
+  `WithExternalCreateRecoveryGracePeriod`; an absent `after` passes zero.
+- **`lookupIsComplete` (#993).** The pagination refusal was a proxy for the contract's real condition, that
+  the lookup is complete over its candidates. An API that returns everything in one call is complete and has
+  no pagination to declare, which left the feature unreachable for exactly the kind that hangs. The block now
+  takes an optional `lookupIsComplete` (enum `true`, like `matchFieldsAreImmutable`), and the refusal is
+  "pagination declared OR `lookupIsComplete` true"; neither is refused and the message names both remedies.
+  The field asserts the lookup would find the object if it existed, including that its comparison matches
+  the vendor's equality semantics; case sensitivity is one unmeasured way to violate that. The
+  `identifiersMatchPolicy` and `observeApiRef` refusals are tested not to be bypassed by it.
+
+**The limit, stated plainly.** The declaration is an assertion the author makes, not something the generator
+derives, and it is only true when **all three** hold: the lookup is complete, the match is unique on fields
+that are **immutable after create**, and the window exceeds the vendor's listing lag. Pagination plus
+`identifiersMatchPolicy: AND` looks sufficient and is not: AND means every identifier must match, which
+establishes neither uniqueness nor immutability. A mutable match field stops matching an object that exists,
+and that is exactly the false absence this must never produce. **The cost of a wrong declaration is a
+released finalizer over an external resource that still exists.**
+
+**Two consumer charts have reported zero eligible kinds so far.** One has 3 kinds **measured** ineligible
+and 12 unmeasured. The other has 3 kinds **inferred** ineligible **from vendor documentation**, which is not
+a measurement. So the feature may reach few kinds in practice, and the binding constraint is immutability,
+which no generator can check. Generation can refuse a missing findby, missing pagination, a wrong policy
+and a delegated observe; it cannot tell whether a field is mutable.
+
+### `unstructured-runtime` v1.35.1 to v1.36.0: Event messages are clamped to 1024 bytes (#989)
+
+`recordEvent` now clamps every Event message to 1024 **bytes**, the apiserver's `NoteLengthLimit`, before
+either recorder sees it, which covers all 61 call sites by construction. This is the durable remedy the
+1.1.0 section describes as filed upstream (unstructured-runtime#138); 1.1.0's own trim of the findby message
+mitigated one path only. The bump leaves the new `ExternalCreateRecoveryGracePeriod` option unset (default 2m); #992
+above is what wires it.
+
+### `prune-census`: the update method and the field name were both wrong (#982, issue 981; #986)
+
+Two fixes to the command described in the 1.1.0 section.
+
+- **The update method comes from the RestDefinition (#982).** The command hard-coded PUT and PATCH, so a
+  kind whose update verb is a POST was never inspected although the controller prunes whatever method the
+  update verb uses; a census of 0 could mean "nothing to prune" or "not looked at". With `--restdefinition`
+  it resolves each kind's update verb (first `action: update`, case-insensitive, as `APICallBuilder` does)
+  and inspects that method and path. Without it the method is **assumed** put/patch and the output says a
+  POST update is not seen. Every kind now lands in exactly one disposition (inspected,
+  skipped-no-update-verb, skipped-no-request-body, skipped-no-baseline) and the summary states the
+  denominator; emptied parents come from `PruneWithReport`'s own `Emptied`; an update that is its own create
+  operation is skipped rather than compared with itself.
+- **It reads `spec.resource` (#986).** `--restdefinition` decoded `spec.resources`, a list the API does not
+  have: `RestDefinitionSpec.Resource` is one object. It therefore failed on every real definition, and **its
+  fixture was written in the same invented shape, so no test could catch it**. It now decodes
+  `spec.resource`, refuses the old list shape by name, makes a `--kind` mismatch an explicit error naming
+  both kinds, and its fixtures are rebuilt as real one-resource RestDefinitions.
+
+### Every render finding carries a stable `code` (#996, issue 984)
+
+The render output carried `restDefinition`, `field`, `message` and `severity`, so a consumer could not
+filter or assert on a finding's class, and asserting on the message gives a test that breaks on a copy edit.
+Each finding now has an additive `code`. Generator findings take the code their error already carried, which
+until now did not reach the consumer: 14 declared codes arrived as none. Findings the render service itself
+produces get declared codes, and warnings that were bare `fmt.Errorf` values gain one through `WithCode`
+without a change to the message. **What warns, and at what severity, is unchanged.** `docs/api.md` names
+`code` and says to filter on it, not on `message`.
+
+### Two corrections (#985, #991, issue 988)
+
+- **The Event budget is bytes, not characters (#985).** The 1.1.0 section's account of issue 967 said so only
+  by coincidence of pure-ASCII text; it now states the limit as 1024 bytes and records that the trim is
+  measured (979 bytes per note, "Server rejected event" 0 times) rather than computed. This was a
+  documentation commit and it is already reflected in the 1.1.0 section above.
+- **The unmarked refusal clears on the error limiter, not the resync (#991, issue 988).** A comment in
+  `exists.go` priced the unmarked findby refusal at "ONE RESYNC ... a wrong condition for three minutes". It
+  named the wrong clock. Traced from the queue: the refusal is a plain error, so the worker re-adds it rate
+  limited on this controller's own error limiter, whose minimum is 1s and maximum 90s
+  (`REST_CONTROLLER_MIN/MAX_ERROR_RETRY_INTERVAL`). The first re-check is about a second away and the ceiling
+  is 90s, so the trade the comment defends is cheaper than it claimed. Three clocks exist there and a comment
+  has to say which: the 3-minute resync, that 1s to 90s limiter, and `RecheckWhenWaiting` at 15s, which
+  attaches to recheck paths and not to an error return. The three-minute figure was quoted upstream as the
+  price of the status quo while unstructured-runtime issue 137 was being decided; the decision did not turn
+  on it, but the number was wrong. **Comment-only: 0 non-comment lines changed.**
+
+### One test and one header note (#995, issue 994)
+
+`recoverDeleteIdentifier` re-derives a delete identifier through findby and the controller then deletes by
+it. Its refusal on more than one match had a test on the observe path and none here; this adds one, against
+a real restclient over httptest, with a single-match arm so it separates "refuses ambiguity" from "refuses
+everything". No production change. The same PR adds a header note to `retracted-versions.yaml` covering the
+22-tag window 0.62.0 through 0.82.0, the installable floor 0.83.1, and that no occurrence is known. No
+version entry was added.
+
 ## 2026-11-29 — 1.1.0
 
 **1.0.1 was released and then retracted; this is the first release after it.** 1.0.1 shipped a recursive
