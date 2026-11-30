@@ -361,8 +361,17 @@ func ExtractSchemaForAction(docs *DocumentSet, verbs []Verb, targetAction string
 //
 // DEFAULTS FIRST, and that ordering is the property that makes this shippable: callers return on the first
 // code that carries a schema, so a document declaring 200 or 201 matches exactly as it did before and the
-// document-declared codes are only ever reached when the old set found nothing. Putting the document's
-// order first would change which schema wins wherever several 2xx carry one.
+// document-declared codes are only ever reached when the old set found nothing.
+//
+// The choice is also NEARLY UNOBSERVABLE, which is why it is safe: the document's codes are sorted
+// ascending, so 200 leads whenever it is declared, and defaults-first and document-first give the same
+// answer for every document that declares 200 or 201. They diverge in exactly one shape: the document
+// declares NEITHER 200 nor 201, AND the verb's successCodes names a code LOWER than the document's lowest
+// declared 2xx -- then defaults-first picks the verb's code and document-first the document's. That is why
+// no end-to-end fixture tells the orders apart; the unit cases pin the order directly.
+//
+// Readers of config.SuccessCodes in the generator: this function is the only one. Its callers are the
+// extractor and the correlation-observe lookup (dispatch.go), the only two sites that call GetResponses.
 //
 // Only 2xx from the document: a declared 4xx or 5xx describes a failure and must never become a success.
 // The result is a fresh slice; appending onto config.SuccessCodes would leak one verb's codes into every
