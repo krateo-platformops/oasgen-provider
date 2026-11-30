@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/apiaction"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/comparison"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/deepcopy"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
@@ -104,6 +106,28 @@ func isCRUpdated(mg *unstructured.Unstructured, rm map[string]interface{}, compa
 		cmp = comparison.NewComparer(nil)
 	}
 	return cmp.CompareExisting(m, rm)
+}
+
+// identifierCaseFoldPaths returns the spec paths the drift comparison must compare case-insensitively: the
+// declared identifiers when the findby verb declares identifierComparison: caseFold, otherwise nil.
+//
+// This is what makes caseFold mean "case is not significant for this identifier" in drift as well as in
+// findby (#1007), under EVERY compareScope: updatable does not take the identifier out of drift in practice,
+// because the identifier is normally in the update body, so an adoption would otherwise be followed by an
+// update that re-cases the pre-existing object.
+//
+// CLONED, never aliased. Resource.Identifiers is shared (see populateStatusFields on the append hazard), and
+// the result is handed to a builder that must not be able to write into it.
+func identifierCaseFoldPaths(res *getter.Resource) []string {
+	if res == nil {
+		return nil
+	}
+	for _, v := range res.VerbsDescription {
+		if strings.EqualFold(v.Action, string(apiaction.FindBy)) && v.IdentifierComparison == restclient.IdentifierComparisonCaseFold {
+			return slices.Clone(res.Identifiers)
+		}
+	}
+	return nil
 }
 
 // projectSpecFields returns a new map containing only the given dot-notation paths that are present in spec,

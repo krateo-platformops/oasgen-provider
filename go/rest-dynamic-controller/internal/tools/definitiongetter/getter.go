@@ -399,6 +399,8 @@ type VerbsDescription struct {
 	// - 'AND': all identifiers must match.
 	// - 'OR': at least one identifier must match (the default behavior).
 	IdentifiersMatchPolicy string `json:"identifiersMatchPolicy,omitempty"`
+	// IdentifierComparison is how findby compares identifiers: "exact" (default) or "caseFold".
+	IdentifierComparison string `json:"identifierComparison,omitempty"`
 	// Pagination defines the pagination strategy for 'findby' actions. To be set only for 'findby' actions.
 	// If not set, no pagination will be used.
 	Pagination *Pagination `json:"pagination,omitempty"`

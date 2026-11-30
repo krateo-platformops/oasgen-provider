@@ -983,3 +983,86 @@ func TestSortedWalkDoesNotChangeWhatCountsAsADifference(t *testing.T) {
 		t.Errorf("a key absent from the response is not drift, got %s", res2.String())
 	}
 }
+
+func TestIdentifierEqualFold(t *testing.T) {
+	tests := []struct {
+		name string
+		a, b interface{}
+		want bool
+	}{
+		{"case-only difference matches", "MyRepo", "myrepo", true},
+		{"more than case does not", "MyRepo", "MyRepo2", false},
+		{"identical", "x", "x", true},
+		{"number equal", int64(1), int64(1), true},
+		{"number differs", int64(1), int64(2), false},
+		{"map values are not folded", map[string]interface{}{"k": "V"}, map[string]interface{}{"k": "v"}, false},
+		{"slice elements are not folded", []interface{}{"A"}, []interface{}{"a"}, false},
+		{"nil and nil", nil, nil, true},
+		{"nil and string", nil, "a", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IdentifierEqualFold(tt.a, tt.b); got != tt.want {
+				t.Fatalf("IdentifierEqualFold(%v, %v) = %v, want %v", tt.a, tt.b, got, tt.want)
+			}
+		})
+	}
+	// DeepEqual itself must stay exact: this is the control that no fold leaked into it.
+	if DeepEqual("MyRepo", "myrepo") {
+		t.Fatal("DeepEqual must remain case-sensitive")
+	}
+}
+
+// identifierComparison: caseFold reaches the DRIFT comparison for the declared identifier paths ONLY (#1007).
+//
+// After a caseFold adoption the CR spec holds "MYREPO" while the vendor holds "myrepo". The findby already
+// matched them (IdentifierEqualFold); if drift stayed exact, the next pass would send an update and a vendor
+// that takes the identifier in the update body would re-case an object the user did not create.
+//
+// Arms: the fold applies to the declared identifier; it does not apply to a different spec field (the
+// negative control that proves this is not a general drift fold); it does not apply without the option; it
+// does not make a real difference (MyRepo vs MyRepo2) equal; non-string identifiers compare as before.
+func TestCaseFoldPathsFoldTheDeclaredIdentifierInDrift(t *testing.T) {
+	tests := []struct {
+		name      string
+		foldPaths []string
+		cr        map[string]interface{}
+		vendor    map[string]interface{}
+		wantEqual bool
+	}{
+		{"identifier, case-only difference, caseFold: not drift",
+			[]string{"name"}, map[string]interface{}{"name": "MYREPO"}, map[string]interface{}{"name": "myrepo"}, true},
+		{"identifier differs by more than case, caseFold: drift",
+			[]string{"name"}, map[string]interface{}{"name": "MyRepo"}, map[string]interface{}{"name": "MyRepo2"}, false},
+		{"NON-identifier field, case-only difference, caseFold on another path: STILL drift",
+			[]string{"name"}, map[string]interface{}{"name": "MYREPO", "description": "ABC"}, map[string]interface{}{"name": "myrepo", "description": "abc"}, false},
+		{"identifier, case-only difference, no fold paths (exact/unset): drift",
+			nil, map[string]interface{}{"name": "MYREPO"}, map[string]interface{}{"name": "myrepo"}, false},
+		{"non-string identifier unchanged: equal numbers",
+			[]string{"id"}, map[string]interface{}{"id": 7}, map[string]interface{}{"id": 7}, true},
+		{"non-string identifier unchanged: different numbers are drift",
+			[]string{"id"}, map[string]interface{}{"id": 7}, map[string]interface{}{"id": 8}, false},
+		{"string vs number identifier is not folded",
+			[]string{"id"}, map[string]interface{}{"id": "ABC"}, map[string]interface{}{"id": 7}, false},
+		{"nested identifier path folds",
+			[]string{"owner.login"}, map[string]interface{}{"owner": map[string]interface{}{"login": "ACME"}}, map[string]interface{}{"owner": map[string]interface{}{"login": "acme"}}, true},
+		{"nested sibling of a folded path stays exact",
+			[]string{"owner.login"}, map[string]interface{}{"owner": map[string]interface{}{"login": "acme", "kind": "ORG"}}, map[string]interface{}{"owner": map[string]interface{}{"login": "acme", "kind": "org"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := NewComparer(nil).WithCaseFoldPaths(tt.foldPaths).CompareExisting(tt.cr, tt.vendor)
+			if err != nil {
+				t.Fatalf("CompareExisting: %v", err)
+			}
+			if res.IsEqual != tt.wantEqual {
+				t.Fatalf("IsEqual = %v, want %v (reason: %+v)", res.IsEqual, tt.wantEqual, res.Reason)
+			}
+		})
+	}
+
+	// DeepEqual and CompareAny are untouched: no fold leaked into the shared comparators.
+	if DeepEqual("MYREPO", "myrepo") || CompareAny("MYREPO", "myrepo") {
+		t.Fatal("DeepEqual/CompareAny must remain case-sensitive")
+	}
+}

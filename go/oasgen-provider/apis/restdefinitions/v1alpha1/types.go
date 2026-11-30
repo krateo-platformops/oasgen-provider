@@ -676,6 +676,21 @@ type VerbsDescription struct {
 	// +kubebuilder:validation:Enum=AND;OR
 	// +optional
 	IdentifiersMatchPolicy string `json:"identifiersMatchPolicy,omitempty"`
+	// IdentifierComparison defines how the 'findby' action compares an identifier from the API response with
+	// the one on the custom resource. To be set only for 'findby' actions.
+	// If not set, defaults to 'exact'.
+	// Possible values are 'exact' or 'caseFold'.
+	// - 'exact': values must be equal (the default behavior; no existing definition changes).
+	// - 'caseFold': string identifiers that differ only in letter case are treated as equal, so a findby
+	//   adopts an existing object on a vendor whose uniqueness rule is case-insensitive (for example Azure
+	//   DevOps, where creating 'MyRepo' while 'myrepo' exists is refused with a 409). Non-string identifiers
+	//   are compared exactly as before.
+	// Set 'caseFold' only when the vendor documents case-insensitive uniqueness: on a case-sensitive vendor
+	// it can adopt the wrong one of two objects that differ only in case.
+	// This affects identifier matching ONLY, never drift detection.
+	// +kubebuilder:validation:Enum=exact;caseFold
+	// +optional
+	IdentifierComparison string `json:"identifierComparison,omitempty"`
 	// Pagination defines the pagination strategy for 'findby' actions. To be set only for 'findby' actions.
 	// ABSENT MEANS A SINGLE PAGE, AND THAT IS A CORRECTNESS SETTING RATHER THAN A SCALE ONE. The same
 	// statement is on correlation.observe.pagination and it was missing here, which is the asymmetry that

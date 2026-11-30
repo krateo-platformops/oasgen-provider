@@ -131,10 +131,18 @@ type UnstructuredClientInterface interface {
 	//Validate(req *http.Request) (bool, []error) // TODO: to be re-enabled when libopenapi-validator is stable (to be renamed to ValidateRequest)
 }
 
+// IdentifierComparisonCaseFold is the identifierComparison value that makes findby match identifier
+// strings case-insensitively. Anything else, including empty, is the exact comparison.
+const IdentifierComparisonCaseFold = "caseFold"
+
 type UnstructuredClient struct {
 	IdentifierFields       []string
 	IdentifiersMatchPolicy string
-	Resource               *unstructured.Unstructured
+	// IdentifierComparison is the findby verb's identifierComparison: "caseFold" or empty/"exact". It is
+	// carried here only because isItemMatch has no other way to receive it (the same reason as
+	// IdentifiersMatchPolicy); isItemMatch passes it to isInResource as an explicit argument.
+	IdentifierComparison string
+	Resource             *unstructured.Unstructured
 	//Doc                   libopenapi.Document         // Parsed OpenAPI document by libopenapi, needed for http request validation. TODO: to be re-enabled when libopenapi-validator is stable
 	DocScheme  *libopenapi.DocumentModel[v3.Document] // OpenAPI document model (high-level)
 	Server     string
@@ -207,7 +215,14 @@ type RequestConfiguration struct {
 // It compares a value from an API response with the corresponding value in the local Unstructured resource.
 // It checks for the identifier's presence and correctness in 'spec' first, then falls back to checking 'status'.
 // TODO: to be re-evaluated and possibly modified for potential addition of `ResponseFieldMapping` (possibly in future versions).
-func (u *UnstructuredClient) isInResource(responseValue interface{}, fieldPath ...string) (bool, error) {
+//
+// cmpMode selects the identifier comparison and applies to BOTH the spec and the status check below. It is
+// a parameter rather than read from the client so the choice is visible at each call site.
+func (u *UnstructuredClient) isInResource(cmpMode string, responseValue interface{}, fieldPath ...string) (bool, error) {
+	equal := comparison.DeepEqual
+	if cmpMode == IdentifierComparisonCaseFold {
+		equal = comparison.IdentifierEqualFold
+	}
 	if u.Resource == nil {
 		return false, fmt.Errorf("resource is nil")
 	}
@@ -220,7 +235,7 @@ func (u *UnstructuredClient) isInResource(responseValue interface{}, fieldPath .
 	}
 	// If the field is found in the spec, we compare it.
 	// If it matches, we have a definitive match and can return true.
-	if found && comparison.DeepEqual(localValue, responseValue) {
+	if found && equal(localValue, responseValue) {
 		return true, nil
 	}
 
@@ -234,7 +249,7 @@ func (u *UnstructuredClient) isInResource(responseValue interface{}, fieldPath .
 		return false, fmt.Errorf("error searching for identifier in status: %w", err)
 	}
 	// If found in status, we compare it. This is the last chance for a match.
-	if found && comparison.DeepEqual(localValue, responseValue) {
+	if found && equal(localValue, responseValue) {
 		return true, nil
 	}
 

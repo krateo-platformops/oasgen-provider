@@ -80,6 +80,9 @@ func (c *clientSet) configure(cli *restclient.UnstructuredClient) {
 		if strings.EqualFold(verb.Action, string(apiaction.FindBy)) && verb.IdentifiersMatchPolicy != "" {
 			cli.IdentifiersMatchPolicy = verb.IdentifiersMatchPolicy
 		}
+		if strings.EqualFold(verb.Action, string(apiaction.FindBy)) && verb.IdentifierComparison != "" {
+			cli.IdentifierComparison = verb.IdentifierComparison
+		}
 	}
 }
 

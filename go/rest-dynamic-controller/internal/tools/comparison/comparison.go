@@ -141,6 +141,9 @@ type Comparer struct {
 	// property of the data rather than of the declaration, which is the guess this feature exists to
 	// remove.
 	mapListKeys map[string][]string
+	// caseFoldPaths are the DECLARED IDENTIFIER paths whose string values are compared ignoring letter
+	// case, when the findby verb declares identifierComparison: caseFold (#1007). See WithCaseFoldPaths.
+	caseFoldPaths map[string]struct{}
 }
 
 // NewComparer returns a Comparer that treats the given dot-notation paths as sets.
@@ -208,6 +211,52 @@ func (c *Comparer) WithStrippedPaths(paths []string) *Comparer {
 		c.strippedPaths = nil
 	}
 	return c
+}
+
+// WithCaseFoldPaths makes a string value at one of these paths compare equal to the observed string when
+// the two differ only in letter case (strings.EqualFold).
+//
+// WHY IT EXISTS. identifierComparison: caseFold makes a findby ADOPT a pre-existing object whose
+// identifier differs from the CR's only in case. If the drift comparison stayed exact, the very next
+// reconcile would read that adoption as drift and issue an update, and a vendor that accepts the identifier
+// in the update body would RENAME an object the user did not create to the CR's casing. So "case is not
+// significant for this identifier" has to hold in drift too.
+//
+// SCOPED TO THE DECLARED IDENTIFIERS ONLY, and that is the whole point of taking a path list: every other
+// field stays exact, and DeepEqual / CompareAny are untouched. Only string-to-string folds; a number, bool,
+// map or slice at such a path compares exactly as it does without the option. Paths use the same
+// dot-notation, index-insensitive matching as WithStrippedPaths. Empty or nil changes nothing.
+//
+// The caller passes the paths in ONE place (the drift comparer's builder in restResources.go), and
+// passes none unless the findby verb declared caseFold.
+func (c *Comparer) WithCaseFoldPaths(paths []string) *Comparer {
+	if len(paths) == 0 {
+		return c
+	}
+	c.caseFoldPaths = make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		c.caseFoldPaths[p] = struct{}{}
+	}
+	if len(c.caseFoldPaths) == 0 {
+		c.caseFoldPaths = nil
+	}
+	return c
+}
+
+// isCaseFoldPath reports whether this path is a declared identifier compared case-insensitively.
+func (c *Comparer) isCaseFoldPath(path []string) bool {
+	if len(c.caseFoldPaths) == 0 || len(path) == 0 {
+		return false
+	}
+	joined, ok := normalisePath(path)
+	if !ok {
+		return false
+	}
+	_, found := c.caseFoldPaths[joined]
+	return found
 }
 
 // isStrippedPath reports whether this path is a resolver source the request never carried.
@@ -700,6 +749,12 @@ func (c *Comparer) CompareExisting(mg map[string]interface{}, rm map[string]inte
 		default:
 			// Here we compare primary types (string, bool, numbers)
 			ok := CompareAny(value, rmValue)
+			if !ok && c.isCaseFoldPath(currentPath) {
+				// Declared identifier under caseFold: a case-only string difference is the same identity.
+				vs, vok := value.(string)
+				rs, rok := rmValue.(string)
+				ok = vok && rok && strings.EqualFold(vs, rs)
+			}
 			if !ok {
 				return ComparisonResult{
 					IsEqual: false,
@@ -922,6 +977,25 @@ func DeepEqual(a, b interface{}) bool {
 
 	return cmp.Equal(normA, normB)
 
+}
+
+// IdentifierEqualFold is the identifier comparison used by a findby verb that declares
+// identifierComparison: caseFold. It is DeepEqual with ONE addition: two strings that differ only in
+// letter case (Unicode simple folding, strings.EqualFold) also match.
+//
+// It is deliberately a separate function rather than a flag on DeepEqual. DeepEqual also compares maps and
+// slices, and folding inside it would change complex-structure comparison for every caller. Here the fold
+// is string-to-string only: a number, a bool, a map or a slice is compared exactly as DeepEqual compares it.
+//
+// The result is a strict superset of DeepEqual (anything DeepEqual accepts is accepted here), so selecting
+// caseFold can only ADD matches. Drift detection goes through Comparer, which folds only the declared identifier paths (WithCaseFoldPaths); this function is the findby seam.
+func IdentifierEqualFold(a, b interface{}) bool {
+	if DeepEqual(a, b) {
+		return true
+	}
+	sa, okA := a.(string)
+	sb, okB := b.(string)
+	return okA && okB && strings.EqualFold(sa, sb)
 }
 
 // Note: forked from plumbing library to solve UUID case and similar cases
