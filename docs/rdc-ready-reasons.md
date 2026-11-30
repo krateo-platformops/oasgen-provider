@@ -200,6 +200,18 @@ climbing — 5, 6, 7 — while writes stay fixed at 4. The code comment that rec
 "4 update PUTs; the message's count read 5 at the latch and 7 two resyncs later, with no further PUTs"
 (`restResources.go:958-959`). **A number above 5 on that string is not a bug.**
 
+**The progress string exists from 1.1.0 and later, and below that its absence is a fact about the version,
+not about the resource.** Counting the literal `drift check %d of %d` in `drift.go` per tag: 1.0.0 has 0
+(6895 bytes), 1.1.0 has 3 (10042 bytes), and 1.2.0 and 1.5.1 read the same 3 and 10042. Everything it
+describes predates it: at 1.0.0 `maxDriftRepeats = 5` is at `drift.go:42`, the repeat counting and the
+latch are at `restResources.go:924` and `:929`, and the reasons `DriftNotConverging` and
+`ResourceNotUpToDate` are set at `restResources.go:951` and `:979`. So on a provider older than 1.1.0 the
+latch and both reasons work while a search for the string returns a zero that reads as "no drift was
+ever detected". **A check that looks for it should report VOID, not zero, on an older provider.** The
+byte sizes are why the boundary is easy to get wrong: `drift.go` stops changing at 1.1.0, so every tag
+from 1.2.0 on reads the same, and a sample that skips 1.1.0 lands on whichever tag it happened to
+test; a boundary claim needs the tag immediately below it.
+
 **The doc can state a bound and must not state a figure.** Updates-issued is, in the code's own words,
 "a DIFFERENT quantity that nothing tracks", and the controller "does not try to report it"
 (`restResources.go:961-964`). A consumer fleet measured `drift-repeats=1` across 131 samples, so the
