@@ -15,7 +15,7 @@ import (
 // count, and of TestGeneratedCRDIsWithinCELCostBudget, which asks "does it install". This asks the
 // complement: "did it MOVE". The size grew three times without anybody being asked to look
 // (212,757 bytes at 1.2.0-1.4.0; +1,471 for one field in 1.5.0; +623 for description PROSE ALONE in
-// 1.5.1; +3,460 for the create-outcome field in #1031). Descriptions only ever grow, and kubebuilder
+// 1.5.1; +3,460 for the create-outcome field in #1031; +841 for description prose alone after it). Descriptions only ever grow, and kubebuilder
 // copies every Go comment into the CRD verbatim. (Those history figures are for the helm copy.)
 //
 // It asserts EQUALITY, not an upper bound, so it fails on shrinkage too: a field or a rule silently
@@ -28,16 +28,16 @@ import (
 //
 //	3 MiB (3,145,728)  the apiserver's default request-body limit, Config.MaxRequestBodyBytes in
 //	                   k8s.io/apiserver pkg/server/config.go (read at v0.37.2). It governs EVERY install
-//	                   path, so it is the BINDING ceiling on the path this chart takes. The CRD is 218,311
-//	                   bytes as YAML, about 4.5% of it (~22x headroom): this ledger is a long-horizon guard
+//	                   path, so it is the BINDING ceiling on the path this chart takes. The CRD is 219,152
+//	                   bytes as YAML (141,269 as the compact JSON the request body carries, about 4.5% of it, ~22x headroom): this ledger is a long-horizon guard
 //	                   against silent drift, not a guard against an imminent install failure.
 //	256 KiB (262,144)  TotalAnnotationSizeLimitB, k8s.io/apimachinery pkg/api/validation/objectmeta.go
 //	                   (read at v0.30.0 and v0.37.2, same value): the cap on ALL of an object's annotations
 //	                   together. It binds only a path that writes the whole object into an annotation, i.e.
 //	                   CLIENT-SIDE `kubectl apply` (its last-applied-configuration annotation; kubectl's
 //	                   documented behaviour, not checkable from this repo's dependencies). That means a human
-//	                   running `kubectl apply -f` on the CRD by hand: the compact JSON is 140,617 bytes,
-//	                   53.6% of the cap, and the YAML this test counts is larger. A user-facing docs warning
+//	                   running `kubectl apply -f` on the CRD by hand: the compact JSON is 141,269 bytes,
+//	                   53.9% of the cap, and the YAML this test counts is larger. A user-facing docs warning
 //	                   about hand-applying the CRD is wanted (not done here: this change is test-only).
 //
 // Our own install path does NOT go through client-side apply. Measured by the sessions owning it: the
@@ -72,12 +72,13 @@ const (
 // UPDATE THESE DELIBERATELY. A diff here is the test working. One figure PER COPY: they are equal today,
 // but a single shared number could not say which one moved.
 //
-// helm copy history: 1.2.0-1.4.0 212,757 -> 1.5.0 214,228 -> 1.5.1 214,851 -> 218,311 (#1031, +3,460).
-// The other two were measured only at 218,311.
+// helm copy history: 1.2.0-1.4.0 212,757 -> 1.5.0 214,228 -> 1.5.1 214,851 -> 218,311 (#1031, +3,460)
+// -> 219,152 (+841, description prose alone: the caseFold postpones-the-rename correction, relates to #1007).
+// The other two were measured only at 218,311 and 219,152.
 var wantCRDBytes = map[string]int{
-	crdHelm:    218311,
-	crdOasgen:  218311,
-	crdFixture: 218311,
+	crdHelm:    219152,
+	crdOasgen:  219152,
+	crdFixture: 219152,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.

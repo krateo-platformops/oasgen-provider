@@ -116,6 +116,10 @@ func isCRUpdated(mg *unstructured.Unstructured, rm map[string]interface{}, compa
 // because the identifier is normally in the update body, so an adoption would otherwise be followed by an
 // update that re-cases the pre-existing object.
 //
+// That is a statement about Observe only. A spec change dispatches to Update with no Observe in between, so
+// a case-only spec edit, or the first update of any field when the update body carries the identifier,
+// still re-cases the vendor: the fold postpones the rename, it does not prevent it.
+//
 // CLONED, never aliased. Resource.Identifiers is shared (see populateStatusFields on the append hazard), and
 // the result is handed to a builder that must not be able to write into it.
 func identifierCaseFoldPaths(res *getter.Resource) []string {

@@ -222,6 +222,10 @@ func (c *Comparer) WithStrippedPaths(paths []string) *Comparer {
 // in the update body would RENAME an object the user did not create to the CR's casing. So "case is not
 // significant for this identifier" has to hold in drift too.
 //
+// IT FOLDS THE COMPARISON, NOT THE VENDOR'S STATE: it postpones a rename, it does not prevent it. An Update
+// reached by a spec change never passes through this comparer (the runtime dispatches it straight to the
+// update verb), and any update whose body carries the identifier writes the CR's spelling to the vendor.
+//
 // SCOPED TO THE DECLARED IDENTIFIERS ONLY, and that is the whole point of taking a path list: every other
 // field stays exact, and DeepEqual / CompareAny are untouched. Only string-to-string folds; a number, bool,
 // map or slice at such a path compares exactly as it does without the option. Paths use the same
