@@ -26,6 +26,161 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-30 — 1.7.0
+
+**A dependency bump that raises the number of Normal events a consumer sees, one behaviour change on Update
+for an unresolved path parameter, one generator change that can type previously-`string` status fields, and
+one declared chart key. A consumer that counts events must re-baseline; the boundary is
+`unstructured-runtime` v1.38.2, which 1.7.0 is the first oasgen release to carry.** The shipped RestDefinition
+CRD is **unchanged at 218,311 bytes** in all three copies
+(`helm/oasgen-provider-crds/templates/ogen.krateo.io_restdefinitions.yaml`,
+`go/oasgen-provider/crds/ogen.krateo.io_restdefinitions.yaml` and the rest-dynamic-controller's
+`go/rest-dynamic-controller/testdata/crds/ogen.krateo.io_restdefinitions.yaml`), byte-identical (`cmp` clean).
+The render service is unchanged. `retracted-versions.yaml` has no entry for 1.7.0, and this release does not
+touch the 1.0.1 retraction; its prune is still in this release as it was in 1.1.0, so read that entry before
+pinning anything above 1.0.0.
+
+Seven commits since 1.6.0, one per change. Four have an observable effect; the other three are a test and two
+documentation fixes.
+
+**Deliberately not in this release: `unstructured-runtime` v1.40.0.** It changes the Ready **reason** of the
+unanswerable create-outcome state from `CreateOutcomeUnknown` to **`CreateOutcomeUnanswerable`** (message
+byte-identical). 1.7.0 ships **v1.39.0**, and that reason change is held for a later release, so the event-count
+boundary and the reason boundary do not land together: a consumer re-baselining one should not have to
+disentangle the other.
+
+**Not verified on a cluster.** Nothing in this release is measured on a cluster. #1035 has unit tests, #1039
+has unit and render tests, and #1037's behaviour is read from the template, not rendered against an install.
+
+### Normal events are published every time: event counts rise (#1032)
+
+The bump takes `unstructured-runtime` from v1.38.1 to **v1.39.0**, and it carries more than its own notes say:
+v1.39.0 is "v1.38.2 plus a dependency floor move, no code change", so the behaviour change belongs to
+**v1.38.2**, which our jump crosses. v1.39.0 itself moves `k8s.io/{api,apimachinery,client-go}` to v0.37.2 and
+`sigs.k8s.io/controller-runtime` to v0.25.2, aligning the rest-dynamic-controller with `go/oasgen-provider`,
+which was already there. The `go` and `toolchain` lines are unchanged and there is no `replace` directive.
+
+> **Consumer-facing: re-baseline any event count.** Before v1.38.2, `recordEvent` compared `e.Reason` with the
+> string `"Normal"`, which no real reason equals, so **every** event went through the throttled recorder
+> (repeats with an unchanged message suppressed, force-published after 5 minutes). From v1.38.2 it routes on
+> `e.Type == event.TypeNormal`, so **Normal events are published every time** instead of being throttled.
+> The runtime's own `reasonCreated`, `reasonUpdated`, `reasonDeleted` and `reasonReconciliationPaused` are
+> affected, the last now guarded to fire on the transition only. **Not affected:** every Warning event (still
+> throttled), and all of the rest-dynamic-controller's own events, which go through `newClampingRecorder`
+> rather than the runtime's `recordEvent`. **The boundary is `unstructured-runtime` v1.38.2, and oasgen
+> 1.7.0.** Two consumer fleets hold baselines frozen on the old behaviour.
+
+> **Note (2026-11-30): "published every time" is not "one Event object per occurrence".** Normal events now
+> go to the plain recorder, client-go's `tools/events`, under which an isomorphic repeat within 6 minutes
+> becomes an `EventSeries` (refreshed every 30 minutes). What rises is the number of publications; how that
+> shows up in `kubectl get events` depends on whether a consumer reads the series count or the object count.
+> This `EventSeries` behaviour is **upstream-reported (the v1.38.2 release notes) and unverified here**: client-go's
+> `tools/events` implementation was not read, and nothing is cluster-measured.
+
+**Cause.** The comparison never matched, so the throttle that was meant for Warnings applied to everything. The
+source is `recordEvent` in `unstructured-runtime` v1.39.0's `pkg/controller/worker.go:2225`, which now routes on
+`if e.Type == event.TypeNormal` (`:2242`). Its comment above says: "A Normal event is published every time;
+everything else goes through the throttled recorder ... this once compared the REASON with "Normal", which no
+real reason equals, so every event was throttled." So the old behaviour was not a tweak to which events were
+throttled: **all** of them were.
+The integration-tagged kind suite was the surface nobody had run against this dependency set before the bump;
+CI was its authority.
+
+### An unresolved path parameter on Update is a wait, not a retried error (#1035, relates to #1008)
+
+An Update whose path still carries a `{placeholder}` (normally `status.id`, which only an Observe writes) used
+to return a plain error. The runtime logged `ERROR "Cannot update external resource"` and retried it as a
+vendor transient: **six ERROR lines over 31 seconds (backoff 1, 2, 4, 8 and 16 s) while making no request to
+the vendor at all**, as measured with a full DEBUG trace in #1008's own reproduction. The budget is
+`REST_CONTROLLER_MAX_ERROR_RETRIES`, default 5 (`main.go:204`): the first attempt plus five retries. It is now a
+wait.
+
+> **Consumer-facing: no ERROR lines, no retry budget spent, and a persisted reason.** The refusal is a typed
+> `restclient.UnresolvedPathError` (`unresolved_path_error.go:18`, message unchanged word for word). `Update`
+> classifies it with `waitOnUnresolvedPath` (`restResources.go:1383`, called at `:2292`): one INFO line, zero
+> ERROR lines, and `Ready=False` / `Updating` persisted with a message naming the missing parameter. Every
+> other failure (a 5xx, a transport error) is not matched and is returned and retried as before.
+
+> **Consumer-facing: what this does NOT fix.** Resolution still waits for the next Observe, which is the
+> periodic resync. The runtime still logs "Successfully requested update of external resource" and sets
+> `Synced=True` after a nil `Update`, so **`Ready` carries the truth, not `Synced`.** Create and Delete are
+> untouched, and so is the existence check: its unresolved-path refusal can only be cured by a spec edit, and
+> marking it undetermined would report `Creating` forever for a state that needs a human.
+
+**Cause.** `restclient.go` built the refusal with `fmt.Errorf`, so nothing downstream could tell "nothing was
+sent" from a vendor failure. Returning nil is deliberate: the runtime offers no wait result for `Update`
+(`ExistenceUndetermined` is Exists-only), and the next Observe re-derives the drift and issues the update once
+the value is recorded, so nothing is lost by not retrying. The condition is persisted because the runtime
+re-fetches the object and one left in memory would be gone.
+
+### "Success" is defined once, from the document's declared 2xx (#1039, relates to #584)
+
+The generator read a hardcoded `{200, 201}` union the verb's `successCodes` and **never the document's own
+declared response codes**, while the runtime accepts exactly the document's declared 2xx. The two halves
+disagreed about what a success is. They now agree: `successCodesFor` (`extractor.go:379`) returns the defaults,
+then the verb's `successCodes`, then the document's declared codes ascending, keeping only `200 <= c < 300`. It
+is the only reader of `config.SuccessCodes` in the generator, and both the extractor (`extractor.go:450`) and
+the correlation-observe lookup (`dispatch.go:57`) call it.
+
+> **Consumer-facing: a kind whose `get` or `findby` success code sits outside `{200, 201}` gets the real
+> types.** It previously got `string`-typed status fields plus a warning, and now gets the type the document
+> gives. A field typed `string` because we declined to read the 2xx describing it **was already wrong**, so this
+> corrects it. But a consumer with such a kind must know: a stored `string` would be **rejected** against a
+> corrected `integer`. **No kind in this repo and no known consumer fleet is in that shape.**
+
+> **Consumer-facing: the zero is not evidence of safety.** A measurement over 21 repo renders and 4 remote
+> documents changed nothing, **but none of that corpus's non-200/201 operations is a `get`/`findby` used by a
+> rendering RestDefinition, so the corpus cannot exhibit the breaking shape.** The new fixtures are built to
+> order for that reason (`render/success_defined_once_test.go`).
+
+**Cause, and why a no-op for every working document.** The defaults come **first**, so a document declaring 200
+or 201 matches exactly as before; the document's own codes are reached only when the old set found nothing.
+The ordering is nearly unobservable: it diverges in exactly one shape, a document declaring neither 200 nor 201
+**and** a verb `successCodes` naming a code lower than the document's lowest 2xx. A declared 4xx or 5xx never
+becomes a success. **`successCodes` remains an override** that can still add a code the document omits, and the
+status **paths** are unchanged: they come from the declared identifiers and `additionalStatusFields`, and the
+response schema supplies only each field's type.
+
+### `rdc.debug` is a declared chart key for the generated controllers' log level (#1037, relates to #1020)
+
+`REST_CONTROLLER_DEBUG` had **0 occurrences in the chart** at 1.6.0; the only route to it was the free-form
+`rdc.env` map, where a typo is silent. `rdc.debug` is now declared in `values.schema.json:464`, rendered in
+`helm/oasgen-provider/assets/rdc/configmap.yaml:58-60`, and documented in `docs/configuration.md`.
+
+> **Consumer-facing: a boolean, not a level.** `true` selects `slog.LevelDebug` and nothing finer exists; the
+> string `"true"` is refused at install time. It carries **no `default:`** and is guarded by `hasKey`, so an
+> unset value renders nothing, the ConfigMap is byte-identical to before, and the controller falls back to
+> `false`. This is not `env.OASGEN_PROVIDER_DEBUG`, which is the manager's.
+
+> **Consumer-facing: `rdc.env` still wins.** Like the other declared `rdc.*` keys, `rdc.env` is rendered after
+> it, so an `rdc.env.REST_CONTROLLER_DEBUG` entry overrides it and the ConfigMap then carries the key twice.
+> The chart documents that contract twice, and one comment says "Documented, not prevented". The duplicate-key
+> consequence is tracked as #1038.
+
+**Cause.** There is no schema default on purpose: a schema `default:` is materialised into the Installer CR and
+beats this chart's `values.yaml`, so the schema carries a type and nothing else.
+
+### A ledger test over the byte size of every shipped RestDefinition CRD copy (#1034, relates to #1025)
+
+**Test only; nothing shipped changes.** The shipped CRD grew three times without anything asking anyone to
+acknowledge it: +1,471 bytes for one field in 1.5.0, +623 for description prose alone in 1.5.1, and +3,460 for
+`conflictNotCreated` in 1.6.0. The new test is the complement of `TestGeneratedCRDIsWithinCELCostBudget`:
+not "does it fit" but "did it move". It asserts **equality** per copy, so a shrink fails as loudly as growth,
+and it requires exactly the three copies it ledgers. This release's figure is **218,311 bytes in all three,
+`cmp` clean**, and the CRDs drift guard independently checks that the generator still produces it. The binding
+ceiling for the chart path is the 3 MiB request-body cap (4.5% used), not the 256 KiB annotation cap, which
+binds only a hand-run client-side `kubectl apply`.
+
+### Two documentation fixes (#1036, #1029)
+
+- **`docs/restdefinition-conditions.md` (#1036):** each condition is now attached to the object that carries
+  it (`ExistenceAnswerable` on the RestDefinition; `CreateOutcomeUnresolved` and `DeletionWaitsOnCreateOutcome`
+  on the CR), and a filer is asked for both objects' conditions. A consumer fleet had read the condition off
+  the wrong object and lost a cluster run to it.
+- **`docs/rdc-ready-reasons.md` (#1029):** "drift check N of 5" counts **checks**, not writes. The counter is
+  raised on every observe that reports the same difference, whether or not an update followed, so N is an upper
+  bound on writes and never a write count.
+
 ## 2026-11-30 — 1.6.0
 
 **One new opt-in field on the RestDefinition, `conflictNotCreated`, and one message-text fix, both in the
