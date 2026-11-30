@@ -26,6 +26,48 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-30 — 1.5.1
+
+**A documentation correction and nothing else: no behaviour change.** 1.5.0 shipped an `identifierComparison`
+description that contradicted its own behaviour, and this release replaces it. The change is comment text,
+and the places that text lands: the provider's types, both shipped CRDs (`go/oasgen-provider/crds` and
+`helm/oasgen-provider-crds`), the rest-dynamic-controller's testdata copy of the CRD, and
+`docs/restdefinition-crd-reference.md`. The render service and the controller's code are unchanged.
+`retracted-versions.yaml` has no entry for 1.5.1, and this release does not touch the 1.0.1 retraction; its
+prune is still in this release as it was in 1.1.0, so read that entry before pinning anything above 1.0.0.
+
+One commit since 1.5.0.
+
+### The `identifierComparison` description no longer says the fold never reaches drift (#1021, issue 1007)
+
+The 1.5.0 description ended with *"This affects identifier matching ONLY, never drift detection."* **That was
+false.** The same release folds the declared identifier paths in the drift comparison too:
+`restResources.go` passes `identifierCaseFoldPaths(&clientInfo.Resource)` into the drift comparer, and
+`comparison.go` (`WithCaseFoldPaths`) explains why. The replacement states what the code does:
+
+- **Two seams.** Findby matching (both the `spec` lookup and the `status` fallback) and the drift comparison.
+- **Scoping.** Only that findby verb's declared identifier paths fold. Every other spec field is still compared
+  exactly.
+- **Why both.** Without the drift half, an adopted resource would read as drifted on the next Observe under
+  `compareScopeFullSpec` (the default) and issue an update every pass.
+- **Known limitation.** The fold applies at scalar leaf paths only, so an identifier resolving to a string
+  inside an array element folds in matching but not in drift.
+
+**Why a wrong comment warranted its own release rather than riding to the next one.** The comment is not
+documentation beside the API; it **is** the CRD property description. `kubectl explain restdefinitions ...`
+serves it from every cluster that installed 1.5.0, and `docs/restdefinition-crd-reference.md` carries it.
+So a wrong description is a shipped artifact that answers questions authoritatively in the user's terminal,
+and it keeps doing so until a release replaces the CRD. The specific harm: a reader would conclude `caseFold`
+is safe on an identifier they also drift-compare, **which is the one case the field's caveat exists to
+prevent** (see the 1.5.0 caveat on case-sensitive identifiers).
+
+**How it happened.** The comment was written while the feature was scoped to matching only; the drift half was
+added later in the same pull request, and the comment was not revisited. 1.5.0's log entry describes the
+drift half correctly, so the log was right and the shipped description was not.
+
+Two consumer fleets found it independently within an hour of 1.5.0 being tagged, one of them while preparing
+to assert against the shipped description.
+
 ## 2026-11-30 — 1.5.0
 
 **One behaviour change, additive and opt-in, and one documentation fix.** The change: a findby verb can declare `identifierComparison: caseFold`.
@@ -89,6 +131,11 @@ The variable shipped in 1.4.0 and was documented **nowhere except the 1.4.0 log 
 
 **Why it is not deferred.** Two consumer fleets hit that asymmetry on 1.4.0, and one had a measurement voided
 by it.
+
+> `Known issue (2026-11-30, issue 1007)` — **the `identifierComparison` description shipped in 1.5.0 said the
+> fold "affects identifier matching ONLY, never drift detection", which is false.** The section above stands:
+> it describes the drift half correctly. The defect was in the CRD property description, which
+> `kubectl explain` serves. Corrected in 1.5.1, which changes no behaviour.
 
 ## 2026-11-30 — 1.4.0
 
