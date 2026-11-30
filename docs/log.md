@@ -74,9 +74,15 @@ which was already there. The `go` and `toolchain` lines are unchanged and there 
 > go to the plain recorder, client-go's `tools/events`, under which an isomorphic repeat within 6 minutes
 > becomes an `EventSeries` (refreshed every 30 minutes). What rises is the number of publications; how that
 > shows up in `kubectl get events` depends on whether a consumer reads the series count or the object count.
-> This is read from the v1.38.2 release notes, not measured on a cluster.
+> This `EventSeries` behaviour is **upstream-reported (the v1.38.2 release notes) and unverified here**: client-go's
+> `tools/events` implementation was not read, and nothing is cluster-measured.
 
-**Cause.** The comparison never matched, so the throttle that was meant for Warnings applied to everything.
+**Cause.** The comparison never matched, so the throttle that was meant for Warnings applied to everything. The
+source is `recordEvent` in `unstructured-runtime` v1.39.0's `pkg/controller/worker.go:2225`, which now routes on
+`if e.Type == event.TypeNormal` (`:2242`). Its comment above says: "A Normal event is published every time;
+everything else goes through the throttled recorder ... this once compared the REASON with "Normal", which no
+real reason equals, so every event was throttled." So the old behaviour was not a tweak to which events were
+throttled: **all** of them were.
 The integration-tagged kind suite was the surface nobody had run against this dependency set before the bump;
 CI was its authority.
 
@@ -84,9 +90,10 @@ CI was its authority.
 
 An Update whose path still carries a `{placeholder}` (normally `status.id`, which only an Observe writes) used
 to return a plain error. The runtime logged `ERROR "Cannot update external resource"` and retried it as a
-vendor transient: **six attempts over 1, 2, 4, 8 and 16 seconds of backoff (31 s)**, the budget being
-`REST_CONTROLLER_MAX_ERROR_RETRIES`, default 5 (`main.go:204`), **for a call that sent nothing to the vendor.**
-It is now a wait.
+vendor transient: **six ERROR lines over 31 seconds (backoff 1, 2, 4, 8 and 16 s) while making no request to
+the vendor at all**, as measured with a full DEBUG trace in #1008's own reproduction. The budget is
+`REST_CONTROLLER_MAX_ERROR_RETRIES`, default 5 (`main.go:204`): the first attempt plus five retries. It is now a
+wait.
 
 > **Consumer-facing: no ERROR lines, no retry budget spent, and a persisted reason.** The refusal is a typed
 > `restclient.UnresolvedPathError` (`unresolved_path_error.go:18`, message unchanged word for word). `Update`
