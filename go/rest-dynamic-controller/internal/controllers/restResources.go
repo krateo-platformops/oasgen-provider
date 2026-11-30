@@ -880,6 +880,9 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			break
 		}
 
+		// WithCaseFoldPaths carries identifierComparison: caseFold into drift for the declared identifiers
+		// only (#1007), under every compareScope. Same single build site, same reason.
+		//
 		// WithRequiredPaths is what makes a DECLARED-but-absent spec path count as drift (issue 886).
 		//
 		// Wired HERE, at the one place the drift comparer is built, so it cannot diverge from the
@@ -888,7 +891,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		res, err := isCRUpdated(mg, b, clientInfo.Resource.CompareScope, scopeFields,
 			listSemantics.Comparer().
 				WithStrippedPaths(strippedPaths).
-				WithRequiredPaths(clientInfo.Resource.RequirePresentFields))
+				WithRequiredPaths(clientInfo.Resource.RequirePresentFields).
+				WithCaseFoldPaths(identifierCaseFoldPaths(&clientInfo.Resource)))
 		if err != nil {
 			log.Error(err, "Checking if CR is updated")
 			return controller.ExternalObservation{}, err

@@ -1,9 +1,11 @@
 package restResources
 
 import (
+	"os"
 	"testing"
 
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/comparison"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/hostpolicy"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
@@ -133,19 +135,125 @@ func TestConfigureIgnoresAnIdentifierComparisonOnANonFindByVerb(t *testing.T) {
 	assert.Empty(t, cli.IdentifierComparison)
 }
 
-// KNOWN GAP, NOT DESIRED BEHAVIOUR. identifierComparison: caseFold matches identifiers case-insensitively
-// but isCRUpdated (drift) stays exact, so after an adoption a case-only difference over the identifier is
-// reported as drift under fullSpec (the default) and identifiersAndStatus. Pinned so it cannot be read as
-// working behaviour; if the fold is extended to drift for identifier paths, this test must change with it.
-func TestKnownGapIsCRUpdatedReportsACaseOnlyIdentifierDifferenceAsDrift(t *testing.T) {
-	mg := &unstructured.Unstructured{Object: map[string]interface{}{
-		"spec": map[string]interface{}{"name": "MYREPO"},
-	}}
-	vendor := map[string]interface{}{"name": "myrepo"}
-
-	for _, scope := range []string{"", compareScopeFullSpec, compareScopeIdentifiersAndStatus} {
-		res, err := isCRUpdated(mg, vendor, scope, []string{"name"}, nil)
-		require.NoError(t, err)
-		assert.False(t, res.IsEqual, "scope %q: a case-only identifier difference is currently drift (known gap)", scope)
+// identifierComparison: caseFold means "case is not significant for this identifier" in drift too (#1007),
+// for the declared identifier paths only and under EVERY compareScope. updatable does not take the
+// identifier out of drift in practice (a consumer measured it in every update body), so without the fold an
+// adoption would be followed by a PATCH name=UPPER that re-cases the pre-existing object.
+//
+// The comparer here is built exactly as restResources.go builds it: WithCaseFoldPaths(identifierCaseFoldPaths).
+func TestIsCRUpdatedFoldsACaseOnlyIdentifierDifferenceUnderEveryScope(t *testing.T) {
+	foldedResource := &getter.Resource{
+		Identifiers:      []string{"name"},
+		VerbsDescription: []getter.VerbsDescription{{Action: "findby", IdentifierComparison: "caseFold"}},
 	}
+	exactResource := &getter.Resource{
+		Identifiers:      []string{"name"},
+		VerbsDescription: []getter.VerbsDescription{{Action: "findby", IdentifierComparison: "exact"}},
+	}
+	unsetResource := &getter.Resource{
+		Identifiers:      []string{"name"},
+		VerbsDescription: []getter.VerbsDescription{{Action: "findby"}},
+	}
+
+	// scopeFields as restResources.go computes them: identifiers + additionalStatusFields, or for updatable
+	// the update body's paths (which, per the measured chart, include the identifier).
+	scopeFields := map[string][]string{
+		"":                               nil,
+		compareScopeFullSpec:             nil,
+		compareScopeIdentifiersAndStatus: {"name", "etag"},
+		compareScopeUpdatable:            {"name", "description"},
+	}
+
+	run := func(res *getter.Resource, scope string, spec, vendor map[string]interface{}) bool {
+		t.Helper()
+		mg := &unstructured.Unstructured{Object: map[string]interface{}{"spec": spec}}
+		cmp := comparison.NewComparer(nil).WithCaseFoldPaths(identifierCaseFoldPaths(res))
+		got, err := isCRUpdated(mg, vendor, scope, scopeFields[scope], cmp)
+		require.NoError(t, err)
+		return got.IsEqual
+	}
+
+	for scope := range scopeFields {
+		t.Run("scope="+scope, func(t *testing.T) {
+			// identifier, case-only difference, caseFold: NOT drift
+			assert.True(t, run(foldedResource, scope,
+				map[string]interface{}{"name": "MYREPO"}, map[string]interface{}{"name": "myrepo"}),
+				"a case-only identifier difference must not be drift under caseFold")
+
+			// identifier differing by more than case: drift
+			assert.False(t, run(foldedResource, scope,
+				map[string]interface{}{"name": "MyRepo"}, map[string]interface{}{"name": "MyRepo2"}),
+				"MyRepo vs MyRepo2 is a real difference")
+
+			// exact and unset: the default is unchanged, a case-only difference is still drift
+			assert.False(t, run(exactResource, scope,
+				map[string]interface{}{"name": "MYREPO"}, map[string]interface{}{"name": "myrepo"}),
+				"exact: case-only identifier difference stays drift")
+			assert.False(t, run(unsetResource, scope,
+				map[string]interface{}{"name": "MYREPO"}, map[string]interface{}{"name": "myrepo"}),
+				"unset: case-only identifier difference stays drift")
+
+			// non-string identifier value: unchanged behaviour
+			numeric := &getter.Resource{
+				Identifiers:      []string{"name"},
+				VerbsDescription: []getter.VerbsDescription{{Action: "findby", IdentifierComparison: "caseFold"}},
+			}
+			assert.False(t, run(numeric, scope,
+				map[string]interface{}{"name": 7}, map[string]interface{}{"name": 8}))
+			assert.True(t, run(numeric, scope,
+				map[string]interface{}{"name": 7}, map[string]interface{}{"name": 7}))
+		})
+	}
+
+	// THE NEGATIVE CONTROLS: the fold is scoped to the declared identifiers and is not a general drift fold.
+	t.Run("a non-identifier spec field with a case-only difference is STILL drift", func(t *testing.T) {
+		for _, scope := range []string{"", compareScopeFullSpec, compareScopeUpdatable} {
+			assert.False(t, run(foldedResource, scope,
+				map[string]interface{}{"name": "myrepo", "description": "ABC"},
+				map[string]interface{}{"name": "myrepo", "description": "abc"}),
+				"scope %q: description is not an identifier, so its case difference stays drift under caseFold", scope)
+		}
+	})
+	t.Run("additionalStatusFields with a case-only difference are STILL drift", func(t *testing.T) {
+		// etag is in the identifiersAndStatus scope but is not an identifier, so it is not folded.
+		assert.False(t, run(foldedResource, compareScopeIdentifiersAndStatus,
+			map[string]interface{}{"name": "myrepo", "etag": "ABC"},
+			map[string]interface{}{"name": "myrepo", "etag": "abc"}))
+	})
+}
+
+// The fold paths are the declared identifiers, taken from the findby verb only, and CLONED: Identifiers is a
+// shared slice (see populateStatusFields) and nothing derived from it may write into its backing array.
+func TestIdentifierCaseFoldPaths(t *testing.T) {
+	ids := make([]string, 2, 4) // spare capacity: an append would write into the backing array
+	ids[0], ids[1] = "name", "owner.login"
+
+	got := identifierCaseFoldPaths(&getter.Resource{
+		Identifiers:      ids,
+		VerbsDescription: []getter.VerbsDescription{{Action: "findby", IdentifierComparison: "caseFold"}},
+	})
+	assert.Equal(t, []string{"name", "owner.login"}, got)
+
+	got = append(got, "extra")
+	got[0] = "MUTATED"
+	assert.Equal(t, "name", ids[0], "the result must not alias Resource.Identifiers")
+	assert.Equal(t, "", ids[:cap(ids)][2], "an append to the result must not reach Resource.Identifiers' spare capacity")
+
+	assert.Nil(t, identifierCaseFoldPaths(&getter.Resource{Identifiers: ids,
+		VerbsDescription: []getter.VerbsDescription{{Action: "findby", IdentifierComparison: "exact"}}}))
+	assert.Nil(t, identifierCaseFoldPaths(&getter.Resource{Identifiers: ids,
+		VerbsDescription: []getter.VerbsDescription{{Action: "findby"}}}))
+	assert.Nil(t, identifierCaseFoldPaths(&getter.Resource{Identifiers: ids,
+		VerbsDescription: []getter.VerbsDescription{{Action: "get", IdentifierComparison: "caseFold"}}}),
+		"only the findby verb's setting counts")
+	assert.Nil(t, identifierCaseFoldPaths(nil))
+}
+
+// The drift comparer is built at ONE place (observe, restResources.go). The unit tests above exercise the
+// pieces; the observe path itself needs a cluster, so this pins the call site: a fold that nothing calls is
+// dead configuration that every other check passes.
+func TestObserveBuildsTheDriftComparerWithTheCaseFoldPaths(t *testing.T) {
+	src, err := os.ReadFile("restResources.go")
+	require.NoError(t, err)
+	assert.Contains(t, string(src), "WithCaseFoldPaths(identifierCaseFoldPaths(&clientInfo.Resource))")
 }
