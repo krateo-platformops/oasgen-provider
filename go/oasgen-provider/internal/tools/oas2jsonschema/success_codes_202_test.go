@@ -54,12 +54,13 @@ func TestAVerbsSuccessCodesWidenTheGeneratorsSet(t *testing.T) {
 	require.Equal(t, []int{200, 201}, cfg.SuccessCodes,
 		"the premise: if the default ever gains 202, every case below proves something else")
 
-	t.Run("202 WITHOUT the declaration is still not found", func(t *testing.T) {
-		_, err := ExtractSchemaForAction(NewDocumentSet(doc),
+	// #584 inverted this case. It used to assert the DEFECT (a document declaring 202 was "not found"
+	// without successCodes); the generator now reads the document's own 2xx, as the runtime already did.
+	t.Run("202 declared by the DOCUMENT is found without any successCodes (#584)", func(t *testing.T) {
+		schema, err := ExtractSchemaForAction(NewDocumentSet(doc),
 			[]Verb{{Action: ActionCreate, Path: "/servers", Method: "post"}}, ActionCreate, cfg)
-		require.Error(t, err, "this is the defect as reported, and it must still reproduce or the case "+
-			"below proves nothing")
-		assert.Contains(t, err.Error(), "no suitable response schema found")
+		require.NoError(t, err, "the document declares 202 with a body; success is defined once, from it")
+		assert.Equal(t, created, schema)
 	})
 
 	t.Run("202 WITH the declaration is found", func(t *testing.T) {
