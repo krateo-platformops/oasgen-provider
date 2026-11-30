@@ -162,6 +162,25 @@ had nothing to act on. **Bumping a dependency is not the same as using it.**
 **So from 0.86.0 the row above is a plain row.** On 0.85.2 and earlier it never fired, and a consumer
 whose pill never lit was reading a correct integration against a release that could not deliver.
 
+## "drift check N of 5" counts checks, not writes
+
+**The `N` in a `ResourceNotUpToDate` message — `drift check 3 of 5; the same difference as the previous
+check` — is how many times the drift CHECK has reported this same difference. It is not the number of
+update calls sent to the vendor.** The three strings are at `drift.go:153-158`, and the count behind
+them is the `krateo.io/drift-repeats` annotation (`drift.go:35`), which is raised on every observe that
+reports the same signature, whether or not anything was written (`restResources.go:954-960`).
+
+**What a reader may NOT conclude: that `3 of 5` means three updates were issued.** A check can report a
+difference and issue no write — after the latch, or when an update was issued and failed.
+
+**What a reader MAY conclude: an upper bound.** The ceiling is `maxDriftRepeats = 5` (`drift.go:42`),
+"how many identical reports are allowed before the update stops being issued" (`drift.go:36`), and
+`driftLatched` is `repeats >= maxDriftRepeats` (`drift.go:163`). At the latch, Observe returns
+`ResourceUpToDate: true` so no update is queued (`restResources.go:944`, `:989`), so writes for one
+difference are **at most 4 by this code, and never more than the 5 shown**. The number of writes is that
+bound or below, not the figure printed. A consumer fleet measured `drift-repeats=1` across 131 samples,
+so the distinction only bites when a difference is genuinely stuck.
+
 ## Where there is deliberately NO condition
 
 **Deletion of a CR whose existence is permanently unanswerable reports through an `unstructured-runtime`
