@@ -1,0 +1,320 @@
+{
+  "_census": {
+    "files_searched": 135,
+    "files_eligible": 135,
+    "patterns": [
+      "rdc: exported funcs returning metav1.Condition or []metav1.Condition, called (type, status, reason read off the value)",
+      "rdc: metav1.Condition composite literals with a Reason key (AST, must be in condition.go)",
+      "rdc: assignments to a .Reason field (AST; comparison.Reason excluded)",
+      "rdc: assignments to a .Type field (AST; exactly one)",
+      "runtime: exported funcs returning metav1.Condition in pkg/tools/unstructured/condition, referenced from rdc or runtime pkg",
+      "runtime: metav1.Condition literals with a Reason key outside the runtime condition package (must be none)"
+    ]
+  },
+  "reasons": [
+    {
+      "reason": "Pending",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "Updating",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "CreateRefusedPersistently",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "DriftNotConverging",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "CreateUnreachable",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "CreateFailed",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "UpdateFailed",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "AuthorizationDenied",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "NoIdentifierRecorded",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "AssumedUpToDate",
+      "type": "Ready",
+      "status": "True",
+      "verdict": "healthy",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "NoCreateVerbDeclared",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "ResourceNotUpToDate",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "CorrelationTokenMissing",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "DispatchedButNotObserved",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "ResponseObtained",
+      "type": "Observed",
+      "status": "True",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "NoResponseBody",
+      "type": "Observed",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "DigestRecorded",
+      "type": "ResolverDigestRecorded",
+      "status": "True",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "DigestFieldAbsent",
+      "type": "ResolverDigestRecorded",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "NoCreateVerbDeclared",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "AuthorizationDenied",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "Unavailable",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "Creating",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "Deleting",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "Available",
+      "type": "Ready",
+      "status": "True",
+      "verdict": "healthy",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ReconcilePaused",
+      "type": "Ready",
+      "status": "True",
+      "verdict": "healthy",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ObserveFailed",
+      "type": "Ready",
+      "status": "Unknown",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "CreateOutcomeUnknown",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "CreateOutcomeUnanswerable",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "CreateOutcomeUnresolved",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "DeletionWaitsOnCreateOutcome",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "CreateNotDeclared",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "runtime"
+    },
+    {
+      "reason": "UpdateNotDeclared",
+      "type": "Ready",
+      "status": "True",
+      "verdict": "healthy",
+      "terminal": true,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ReconcileSuccess",
+      "type": "Synced",
+      "status": "True",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ReconcileError",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ReconcilePaused",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ReconcileDeferred",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ManagementPolicyInvalid",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "DeletionPolicyInvalid",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    }
+  ]
+}
