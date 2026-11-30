@@ -65,7 +65,7 @@ const existenceNoMatchFormat = "existence check: %s listed successfully but no i
 // liveInstanceCount (a LIST failure must never read as zero instances) and the delete guard (unverifiable
 // must not read as deleted). All three are recovery or teardown paths, where the plausible value is also the
 // destructive one.
-func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bool, error) {
+func (h *handler) existsUnwrapped(ctx context.Context, mg *unstructured.Unstructured) (bool, error) {
 	log := h.logger.WithValues("kind", mg.GetKind(), "name", mg.GetName())
 
 	if h.swaggerInfoGetter == nil {

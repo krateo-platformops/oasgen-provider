@@ -1782,6 +1782,8 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 			}
 
 			if errors.Is(derr, errDispatchReachedTheVendor) {
+				// #1006: keep the status where a later existence-check error can read it.
+				h.recordCreateAttemptStatus(ctx, mg, externalStatusCode(nil, derr), log)
 				if code := externalStatusCode(nil, derr); createNotCommitted(clientInfo.Resource.VerbsDescription, string(apiaction.Dispatch), code, derr, mg, log) {
 					log.Debug("Classifying the dispatch error as definitely-not-committed, so the runtime "+
 						"retries directly instead of confirming the negative first", "status", code)
@@ -1968,6 +1970,11 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		log.Error(err, "Performing REST call")
 		logVendorBody(log, "create", mg, err)
 
+		// #1006: the status CODE goes on the resource though the body must not (see
+		// annotationCreateLastStatus). It is what the runtime's later CreateOutcomeUnknown message is
+		// built from, via Exists; this pass's own conditions are replaced within a second.
+		h.recordCreateAttemptStatus(ctx, mg, externalStatusCode(&response, err), log)
+
 		// TELL THE RUNTIME WHEN THE VENDOR DEFINITELY DID NOT CREATE ANYTHING.
 		//
 		// Without this, every create error leaves `krateo.io/external-create-pending` as the newest
@@ -2028,6 +2035,9 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		// -- may report false, because for those nothing reached the vendor.
 		return controller.CreateResult{Requested: true}, err
 	}
+
+	// The request went out and succeeded: an earlier failed attempt's status no longer describes this CR.
+	h.clearCreateAttemptStatus(ctx, mg, log)
 
 	// If create is asynchronous, drive the long-running operation. Two modes:
 	//   - Model A (blocking, default): poll to completion inline here. If the controller restarts mid-poll the
