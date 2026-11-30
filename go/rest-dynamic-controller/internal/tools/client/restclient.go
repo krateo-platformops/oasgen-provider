@@ -220,7 +220,7 @@ func (u *UnstructuredClient) Call(ctx context.Context, cli *http.Client, path st
 	u.ApplyVendorRequiredDefaults(string(opts.Method), path, opts.Parameters, opts.Query, opts.Headers, opts.Cookies)
 
 	if missing := pathparsing.UnresolvedPathParams(path, opts.Parameters); len(missing) > 0 {
-		return Response{}, fmt.Errorf("refusing to request %s: unresolved path parameter(s) %v -- the value is absent, so this request would address the literal template rather than a resource", path, missing)
+		return Response{}, &UnresolvedPathError{Path: path, Missing: missing}
 	}
 	uri := buildPath(u.Server, path, opts.Parameters, opts.Query)
 	if uri == nil {
@@ -856,7 +856,7 @@ func (u *UnstructuredClient) CallForPagination(ctx context.Context, cli *http.Cl
 	u.ApplyVendorRequiredDefaults(string(opts.Method), path, opts.Parameters, opts.Query, opts.Headers, opts.Cookies)
 
 	if missing := pathparsing.UnresolvedPathParams(path, opts.Parameters); len(missing) > 0 {
-		return Response{}, nil, fmt.Errorf("refusing to request %s: unresolved path parameter(s) %v -- the value is absent, so this request would address the literal template rather than a resource", path, missing)
+		return Response{}, nil, &UnresolvedPathError{Path: path, Missing: missing}
 	}
 	uri := buildPath(u.Server, path, opts.Parameters, opts.Query)
 	if uri == nil {

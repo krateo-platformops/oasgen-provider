@@ -1360,6 +1360,51 @@ func (h *handler) stopOnEndpointRefusal(ctx context.Context, mg *unstructured.Un
 	return true, nil
 }
 
+// waitOnUnresolvedPath turns the client's refusal to send a request with an unresolved path parameter into
+// a WAIT, instead of an error the runtime retries (issue 1008).
+//
+// NOTHING WAS SENT, and nothing a retry does can supply the value: the missing parameter is normally
+// status.id, which only an Observe writes. So returning the error spent the runtime's error-retry budget
+// (six attempts, 1+2+4+8+16 s of backoff) and logged ERROR each time, for a resource that was merely
+// waiting for its next Observe -- which is what actually resolves it.
+//
+// IT IS NOT PERMANENT, so it must not borrow the permanent classifications: the value can appear on a later
+// pass (an Observe records it) or the operator can edit the spec. That is why this does not set UpdateFailed
+// or stop the verb, and why it returns nil rather than an error: the next Observe re-derives the drift and
+// issues the update again, so nothing is lost by not retrying here.
+//
+// IT IS NOT A VENDOR FAILURE EITHER, so only the typed client refusal qualifies. A transport error, a 5xx or
+// any other failure returns (false, nil) and goes back to the caller unchanged, to be retried as before.
+//
+// unstructured-runtime offers no "wait" result for Update (ExistenceUndetermined is Exists-only, and its
+// requeue-after result is unexported), so the honest options are the error or nil with the reason persisted.
+// The condition is persisted for the same reason the sibling helpers persist theirs: the runtime re-fetches
+// the object, so one left in memory would be gone.
+func (h *handler) waitOnUnresolvedPath(ctx context.Context, mg *unstructured.Unstructured, verb string, err error, log logging.Logger) (bool, error) {
+	if !restclient.IsUnresolvedPath(err) {
+		return false, nil
+	}
+	cond := customcondition.Updating()
+	cond.Message = fmt.Sprintf("the %s was not sent because its path is not addressable yet (%s); it will be issued once a later observe records the missing value", verb, err.Error())
+	if serr := unstructuredtools.SetConditions(mg, cond); serr != nil {
+		log.Error(serr, "Setting condition")
+		return false, nil
+	}
+	log.Info("Request not sent: its path has unresolved parameters; waiting for a later pass instead of retrying",
+		"kind", mg.GetKind(), "name", mg.GetName(), "verb", verb, "reason", err.Error())
+	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
+		Pluralizer:    h.pluralizer,
+		DynamicClient: h.dynamicClient,
+	}); uerr != nil {
+		if apierrors.IsConflict(uerr) {
+			return false, uerr
+		}
+		log.Error(uerr, "Updating status")
+		return false, nil
+	}
+	return true, nil
+}
+
 // observeAuthorizationDenied classifies a failed OBSERVE call, so a permanent refusal does not reach the
 // runtime as a generic "could not observe" (#436).
 //
@@ -2242,6 +2287,9 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 			return cerr
 		}
 		if handled, cerr := h.stopOnEndpointRefusal(ctx, mg, "update", err, log); handled || cerr != nil {
+			return cerr
+		}
+		if handled, cerr := h.waitOnUnresolvedPath(ctx, mg, "update", err, log); handled || cerr != nil {
 			return cerr
 		}
 		log.Error(err, "Performing REST call")
