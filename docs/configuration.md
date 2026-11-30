@@ -195,12 +195,33 @@ The only way to tell them apart is a pair of log lines:
 | Line | Field | Meaning |
 |---|---|---|
 | `Starting.` | `createOutcomeUnresolvedAfter` | The **parsed flag**, before resolution. Reads `0s` in all three failure cases above. |
-| the escalation `Info` line | `bound` | The **resolved** bound in force. Reads `15m0s` in all three. |
+| the escalation `Info` line (`create outcome escalated`) | `bound` | The **resolved** bound in force. Reads `15m0s` in all three. |
 
 A value that parsed reads the same (e.g. `2m0s`) in **both**. So after setting it, confirm that
 `Starting.` shows the value you set: `0s` there means it was not applied, even though `bound`
 looks sane. `0s` on `Starting.` is correct and expected when you have deliberately not set it;
 it is not a warning.
+
+#### The escalation log line
+
+| Message | Reason it reports |
+|---|---|
+| `create outcome escalated` | `CreateOutcomeUnresolved` |
+| `deletion waiting on create outcome` | `DeletionWaitsOnCreateOutcome` (the delete arm, which is not bounded) |
+
+Fields: `object`, `reason`, `pendingSince` (RFC3339, UTC), `pendingAge` (truncated to whole
+seconds) and `bound`. The reason name does appear on this line, as the `reason` field, so
+grepping logs for `CreateOutcomeUnresolved` finds the log line as well as the condition and the
+Event. (Not every diagnostic in this repo works that way: the `UpdateBodyPruned` log line
+carries no reason name, so grepping logs for it returns nothing.)
+
+- It is emitted **once per transition**, decided by whether the stored `Ready` already carries
+  the reason. One line per resource is the expected count, not one per reconcile pass; seeing a
+  single occurrence does not mean you missed others.
+- It is emitted **only after the status write succeeds**. A failed status write leaves the
+  transition unrecorded, and the next pass reports it once.
+- `pendingAge` is the age measured at the moment of escalation, so compare it with the bound you
+  configured: it tells you whether the bound is what fired it.
 
 ## The readiness listener — `rdc.healthProbePort` and `rdc.readinessProbe`
 
