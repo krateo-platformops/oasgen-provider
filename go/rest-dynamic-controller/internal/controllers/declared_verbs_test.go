@@ -176,6 +176,13 @@ func condOf(el *unstructured.Unstructured, typ string) *metav1.Condition {
 // arrive before the caller asserts it did not.
 func runController(t *testing.T, p *dvProbe, settled func(*dvRun) bool, quiet time.Duration) *dvRun {
 	t.Helper()
+	return runControllerSeeded(t, p, nil, settled, quiet)
+}
+
+// runControllerSeeded is runController with a hook to shape the seeded CR (for a deletion: the finalizer and
+// the deletionTimestamp, which is the state the worker sees when a pending delete is dequeued).
+func runControllerSeeded(t *testing.T, p *dvProbe, shape func(*unstructured.Unstructured), settled func(*dvRun) bool, quiet time.Duration) *dvRun {
+	t.Helper()
 	disableWatchList(t)
 	sch := runtime.NewScheme()
 	gvk := schema.GroupVersionKind{Group: gvrDV.Group, Version: gvrDV.Version, Kind: "Test"}
@@ -187,6 +194,9 @@ func runController(t *testing.T, p *dvProbe, settled func(*dvRun) bool, quiet ti
 		"metadata": map[string]interface{}{"name": "dv", "namespace": dvNS, "resourceVersion": "1"},
 		"spec":     map[string]interface{}{"field1": "value1"},
 	}}
+	if shape != nil {
+		shape(seed)
+	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(sch,
 		map[schema.GroupVersionResource]string{gvrDV: "TestList"}, seed)
 
@@ -216,8 +226,8 @@ func runController(t *testing.T, p *dvProbe, settled func(*dvRun) bool, quiet ti
 	for !settled(run) {
 		if time.Now().After(deadline) {
 			// Two different failures, told apart by the one counter that only a running controller moves.
-			if p.observed.Load() == 0 {
-				t.Fatalf("SETUP: the controller never observed anything, so nothing below says anything about the subject; events=%v", rec.reasons())
+			if p.observed.Load() == 0 && len(rec.reasons()) == 0 { // a deletion pass legitimately never observes
+				t.Fatalf("SETUP: the controller neither observed nor recorded anything, so nothing below says anything about the subject; events=%v", rec.reasons())
 			}
 			t.Fatalf("SUBJECT: the controller ran (observed=%d) but never reached the state this scenario expects; created=%d updated=%d events=%v",
 				p.observed.Load(), p.created.Load(), p.updated.Load(), rec.reasons())
@@ -382,4 +392,43 @@ func TestDeclaredVerbsNeverReturnsANonNilEmptySet(t *testing.T) {
 			assert.NotEmpty(t, verbs, "SUBJECT: a non-nil EMPTY set means 'declares nothing'")
 		}
 	}
+}
+
+// THE DELETE HALF. Without DeclaredVerbs the finalizer is ALREADY released and the external resource ALREADY
+// kept: handler.Delete has its own no-delete-verb branch that logs at Info and returns nil (#291). So those two
+// outcomes are true on both versions and are REGRESSION GUARDS here, not the subject. What DeclaredVerbs
+// changes, and what this asserts: the handler's Delete is never entered (and Observe is not run before the
+// release), and a Warning DeleteNotDeclared event is recorded, a channel with no equivalent before.
+//
+// The runtime gate (worker.go: WasDeleted && !mgmt.May(Delete)) is load-bearing for orphan behaviour: without
+// its return, a pending delete is re-enqueued as a Delete event and reaches handleDelete, so the external
+// resource can be destroyed on the very pass that honoured the orphan policy.
+const dvFinalizer = "composition.krateo.io/finalizer" // the runtime's finalizerName (worker.go:39), unexported
+
+func deleting(el *unstructured.Unstructured) {
+	el.SetFinalizers([]string{dvFinalizer})
+	now := metav1.Now()
+	el.SetDeletionTimestamp(&now)
+}
+
+func TestAKindDeclaringNoDeleteVerbKeepsTheExternalResourceAndReleasesTheFinalizer(t *testing.T) {
+	p := probeFor(t, controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, true, "get", "create", "update") // NO delete
+	run := runControllerSeeded(t, p, deleting, func(r *dvRun) bool {
+		return p.deleted.Load() > 0 || len(r.cr(t).GetFinalizers()) == 0
+	}, 1000*time.Millisecond)
+
+	assert.Zero(t, p.deleted.Load(), "SUBJECT: the handler's Delete was entered for a kind that declares no delete verb")
+	assert.Empty(t, run.cr(t).GetFinalizers(),
+		"REGRESSION GUARD (true without #1012 too): the finalizer must be released so the CR can go")
+	assert.True(t, run.rec.has("DeleteNotDeclared"), "SUBJECT: no DeleteNotDeclared event; events=%v", run.rec.reasons())
+}
+
+// CONTROL: the same deletion on a kind that declares delete. Without it, "Delete called zero times" could be
+// an instrument that cannot see the call at all.
+func TestControlTheSameDeletionWithDeleteDeclaredCallsDelete(t *testing.T) {
+	p := probeFor(t, controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, true, "get", "create", "update", "delete")
+	run := runControllerSeeded(t, p, deleting, func(r *dvRun) bool { return p.deleted.Load() > 0 }, 500*time.Millisecond)
+
+	assert.GreaterOrEqual(t, p.deleted.Load(), int32(1), "CONTROL: a declared delete must be called")
+	assert.False(t, run.rec.has("DeleteNotDeclared"), "CONTROL: DeleteNotDeclared on a kind that declares delete")
 }

@@ -32,6 +32,11 @@ import (
 // delete. Tests: TestAKindWithAnUpdateApiRefAndNoUpdateVerbStillHasUpdateCalled (end to end) and the
 // *ApiRef rows of TestDeclaredVerbsOfMapsEachAction.
 //
+// POPULATION, measured by the consumer fleets: updateApiRef appears 0 times across both consumer charts, and
+// so does deleteApiRef in the fleet that checked. These rows are therefore DEFENSIVE and UNEXERCISED by any
+// real definition today: deliberate, not forgotten. The plain delete mapping, by contrast, has population:
+// one fleet has exactly two kinds that declare no delete verb.
+//
 // THE THREE ANSWERS THE RUNTIME DISTINGUISHES, and which this returns:
 //
 //   - (nil, nil): the resource declares no action and no RESTAction at all, so there is no verb
