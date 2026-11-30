@@ -50,15 +50,14 @@ data:
   into the Installer CR and beat this chart's values.yaml -- so the schema carries a TYPE (boolean), not
   a default.
 
-  PRECEDENCE, deliberately the opposite of the keys above: the declared key WINS over an rdc.env entry
-  for the same variable. The range below skips REST_CONTROLLER_DEBUG when rdc.debug is set, so exactly
-  one line is emitted -- a duplicated ConfigMap key is a parser-dependent outcome, not a decision.
+  PRECEDENCE, the same as the endpoint allowlist and metrics port above: rdc.env is rendered AFTER this
+  key, so an rdc.env.REST_CONTROLLER_DEBUG entry still wins and the ConfigMap then carries the key twice
+  (YAML last-wins). Documented, not prevented. The dedicated key exists because rdc.env is a free-form map
+  where a typo is silent, not because it is unoverridable.
   */}}
   {{- if hasKey .Values.rdc "debug" }}
   REST_CONTROLLER_DEBUG: {{ .Values.rdc.debug | quote }}
   {{- end }}
   {{- range $key, $value := .Values.rdc.env }}
-  {{- if not (and (eq $key "REST_CONTROLLER_DEBUG") (hasKey $.Values.rdc "debug")) }}
   {{ $key }}: {{ $value | quote }}
-  {{- end }}
   {{- end }}
