@@ -26,6 +26,75 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-30 — 1.5.2
+
+**One behaviour change, in the rest-dynamic-controller, that a consumer asserting on Ready reasons or event
+counts must re-baseline for; plus a test guard and a reference page.** The change is narrow: a kind whose
+`ExistenceAnswerable` condition is `False` and whose credential Secret is unreadable now reports the permanent
+"and never will" outcome from the first pass instead of a transient-looking one first. No field, reason or
+capability is added, and the provider, the render service and both shipped CRDs are unchanged.
+`retracted-versions.yaml` has no entry for 1.5.2, and this release does not touch the 1.0.1 retraction; its
+prune is still in this release as it was in 1.1.0, so read that entry before pinning anything above 1.0.0.
+
+Three commits since 1.5.1, one per change. Only the first has an observable effect.
+
+### A never-answerable kind reports "never will" when its credential Secret is unreadable (#1024, Refs #1019)
+
+A kind whose `ExistenceAnswerable` condition is `False` can **never** have its existence read. When its
+credential Secret was unreadable it used to report `Ready=False` / **`CreateOutcomeUnresolved`**, and then
+reverted to `CreateOutcomeUnknown` once the Secret became readable. It now reports **`CreateOutcomeUnknown`**
+with the permanent *"and never will"* message **from the first pass**.
+
+> **Consumer-facing: re-baseline.** For an `ExistenceAnswerable=False` kind with an unreadable credential,
+> **one Warning event and one escalation log line no longer appear, and the Ready reason no longer flaps.**
+> Two consumer fleets register expectations against `Ready` reasons and event counts. **Anyone asserting on
+> event counts or reason sequences for such kinds should re-baseline.** Measured on 1.4.0 by a consumer fleet:
+> the old behaviour escalated on pass 1 with `pendingAge=20m0s` and reverted 169 s later. Kinds that are
+> answerable see no change, and a transient refusal is not double-marked.
+
+**Cause.** `dynamicGetter.Get` decodes the RestDefinition's static `spec.resource` **first**, which needs no
+Secret, and only then reads the Configuration and its Secrets. Both later steps returned `nil, err`, **throwing
+away a static Resource that was already decoded**, so a credential error denied the permanent-unanswerable
+predicate the only data it needed. `Get` now returns that `Info` beside the error when a credential-bearing step
+fails, and `Exists` routes its error returns through one helper that applies the existing predicate. **Eight
+newly covered return paths, where one was covered before** (the getter-error return plus seven in `Exists`;
+with the pre-existing one, nine route through the predicate).
+
+**The getter contract weakens an invariant a future caller might assume.** It is documented at the
+declaration: *"On an error the Info is nil, EXCEPT when the RestDefinition was found and decoded and a later,
+credential-bearing step failed: then the Info carries the static Resource and the error is still non-nil."* A
+caller must still treat a non-nil error as a failure; the partial `Info` may have `SetAuth`, `ConfigurationSpec`
+and the jq refs unset. All four other callers were checked individually, and each returns on `err != nil`
+before touching `info`; `Exists` is the one reader of the partial value, and it needs only `Resource`.
+
+**Why this is 1.5.2 and not 1.6.0.** Decided deliberately, because the version number is the signal a consumer
+reads first. The `ExistenceAnswerable=False` condition documented "never will" all along, so the fix makes
+behaviour match the contract already published. There is **no new field, no new reason and no new capability**.
+The observable difference is that a path which contradicted the documentation stops doing so.
+
+### A guard over the shipped CRD's property descriptions (#1023)
+
+A table-driven test over the **shipped CRD's property descriptions** asserts that `identifierComparison`'s
+description mentions the drift comparison as something the setting does and contains no negation of it. **1.5.0's
+actual shipped description is a permanent must-fail fixture**, copied verbatim from the 1.5.0 tag, alongside a
+differently-worded negation and a no-mention case, so a future wording that is wrong in a *new* way does not pass.
+
+**It is narrow on purpose.** The corrected text legitimately contains *"folds in matching but not in drift"*, so
+a looser negation-near-drift rule would have **failed the correct description**. This is the guard for the defect
+1.5.1 corrected; a rule per description is added by appending to a table.
+
+### `docs/restdefinition-conditions.md` (#1026, issue 1014)
+
+A reference page, the sibling of `docs/rdc-ready-reasons.md`, with an index link. It documents the one condition
+type this provider declares, and that **`ExistenceAnswerable=False` is a declaration property rather than a
+failure**. It predicts which reconcile branch a stuck CR takes, and the prediction is trustworthy because the
+condition and the runtime behaviour are computed by **two independent implementations pinned to one shared
+fixture**.
+
+It also carries an **open item**: the condition's own message still instructs annotating
+`krateo.io/deletion-policy=orphan`, which the runtime made unnecessary at `unstructured-runtime` v1.32.0.
+Tracked as #1027; the Go is left as shipped.
+
 ## 2026-11-30 — 1.5.1
 
 **A documentation correction and nothing else: no behaviour change.** 1.5.0 shipped an `identifierComparison`
