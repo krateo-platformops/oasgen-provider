@@ -28,21 +28,29 @@ import (
 //
 //	3 MiB (3,145,728)  the apiserver's default request-body limit, Config.MaxRequestBodyBytes in
 //	                   k8s.io/apiserver pkg/server/config.go (read at v0.37.2). It governs EVERY install
-//	                   path, Helm included, because every path sends the object in a request. The CRD is
-//	                   about 7% of it as YAML (218,311 bytes), so ~14x headroom.
+//	                   path, so it is the BINDING ceiling on the path this chart takes. The CRD is 218,311
+//	                   bytes as YAML, about 4.5% of it (~22x headroom): this ledger is a long-horizon guard
+//	                   against silent drift, not a guard against an imminent install failure.
 //	256 KiB (262,144)  TotalAnnotationSizeLimitB, k8s.io/apimachinery pkg/api/validation/objectmeta.go
 //	                   (read at v0.30.0 and v0.37.2, same value): the cap on ALL of an object's annotations
-//	                   together. It governs only a path that writes the whole object into an annotation, which
-//	                   is CLIENT-SIDE `kubectl apply` (its last-applied-configuration annotation; that is
-//	                   kubectl's documented behaviour, not something this repo's dependencies let me check).
-//	                   It does NOT govern server-side apply, and the Helm chart path is not subject to it as
-//	                   far as I know: Helm does not use kubectl apply. This repo's helm/ and .github/ contain
-//	                   no `kubectl apply` invocation, but whether the installer / core-provider that
-//	                   deploys this chart ever goes through a client-side apply is UNVERIFIED.
-//	                   So for someone running `kubectl apply -f` on the CRD by hand it is the limit that
-//	                   bites FIRST: the compact JSON of this CRD measured 140,617 bytes (53.6% of the
-//	                   cap) when this was written, and the YAML on disk, which this test counts, is larger.
-//	                   By the production chart path it may not apply at all.
+//	                   together. It binds only a path that writes the whole object into an annotation, i.e.
+//	                   CLIENT-SIDE `kubectl apply` (its last-applied-configuration annotation; kubectl's
+//	                   documented behaviour, not checkable from this repo's dependencies). That means a human
+//	                   running `kubectl apply -f` on the CRD by hand: the compact JSON is 140,617 bytes,
+//	                   53.6% of the cap, and the YAML this test counts is larger. A user-facing docs warning
+//	                   about hand-applying the CRD is wanted (not done here: this change is test-only).
+//
+// Our own install path does NOT go through client-side apply. Measured by the sessions owning it: the
+// installer renders oasgen-provider-crds as a CompositionDefinition plus composition (component-pins.yaml:
+// name oasgen-provider-crd, kind OasgenProviderCrds) and client-side-applies only its own small CRs
+// (self-bootstrap.yaml:350 and :441); core-provider's composition-dynamic-controller installs and upgrades
+// the chart through plumbing's Helm 3 client, which creates the template and three-way-patches it. No
+// last-applied writer exists on that path in non-test Go across plumbing v1.117.0 and Helm 3.20.2:
+// plumbing's only reference DELETES the annotation (helm/v3/reconcile.go:785), Helm 3's pkg has 0
+// references (controls: CreateThreeWayMergePatch present in pkg/kube, UpdateThreeWayMerge in plumbing),
+// and core-provider's one reference also deletes it (internal/tools/deploy/chartinspector.go:186). The
+// planned Helm 4 migration uses server-side apply, which does not write that annotation either. These
+// citations are second-hand to this file; re-check them before relying on them.
 //
 // NOT established, so deliberately not given a number: etcd's own per-request limit (its default is
 // commonly quoted as 1.5 MiB, but etcd is not a dependency here and nothing in this repo confirms it).
