@@ -43,6 +43,9 @@ line.
   cases (requestFieldMapping, dot-escaping, identifiersMatchPolicy AND).
 - [restdefinition-crd-reference](./restdefinition-crd-reference.md) — the generated
   field-by-field CRD reference (crdoc output; regenerate after `make generate`).
+- [restdefinition-conditions](./restdefinition-conditions.md) — the one condition type
+  oasgen-provider declares on a RestDefinition (`ExistenceAnswerable`), what it predicts about the
+  generated kind's reconcile branch, and which conditions are not ours.
 - [development/workflow](./development/workflow.md) — the local kind loop, the in-repo
   chart and RDC templates, regenerating CRDs.
 - [development/testing](./development/testing.md) — running the suite the way CI does.
