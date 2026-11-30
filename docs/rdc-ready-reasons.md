@@ -186,17 +186,39 @@ and then `repeats 7` against the same four updates. `openstack-nova-operator-kog
 independently (ComputeQuota, oasgen 1.5.1, a stand-in that made drift report every pass):
 `writes_total=4`, the latch seen, and a control with the object populated gave 0 writes and no latch.
 
-**That `N` is only ever 1 to 4, never 5, is DERIVED FROM THE CODE and has not been measured.** Neither
-fleet has a capture of a literal `5 of 5`, nor a per-pass record of the progress string at 1 to 4;
-nothing they saw contradicts it. `driftProgress` is called at `restResources.go:995`, below the latch
-at `:944` (`driftLatched`, `drift.go:163`, `repeats >= maxDriftRepeats`, `drift.go:42`), which returns
-`ResourceUpToDate: true` at `:989` so no update is queued. The check that reaches the ceiling therefore
-never prints `5 of 5`; the message changes instead. The denominator is printed so a reader can see the
-count climbing toward something (`drift.go:142-143`), not because `N` can reach it.
+**That `N` is only ever 1 to 4, never 5, has two warrants, and they are kept apart.**
+
+- **From the code:** `N` cannot reach 5 because `driftProgress` has one non-test call site,
+  `restResources.go:995`, below the latch at `:944` (`driftLatched`, `drift.go:163`,
+  `repeats >= maxDriftRepeats`, `drift.go:42`), which returns `ResourceUpToDate: true` at `:989` so no
+  update is queued. That is a proof from the code's structure, not an induction from samples. The
+  check that reaches the ceiling never prints `5 of 5`; the message changes instead. The denominator is
+  printed so a reader can see the count climbing toward something (`drift.go:142-143`), not because `N`
+  can reach it.
+- **From one cluster window:** at oasgen 1.5.1, over a 1260s window (run 46442099418), the progress
+  string read `drift check 1 of 5` at +0s, `2 of 5` at +125s, `3 of 5` at +311s and `4 of 5` at +482s,
+  with no `5 of 5`, and the post-latch message appeared in its place at +669s. That is **measured over
+  one window**; four values in one window do not prove the claim for all windows, and the measurement is
+  consistent with the code claim, not a proof of it. The same arm at 1.5.2 returned identical numbers
+  (4 writes, latch seen, sequence 1 to 4, no ceiling), so nothing in 1.5.2 couples to the drift path,
+  and the measurement holds across those two releases.
 
 **From 5 on the reason is `DriftNotConverging` and the count has no ceiling.** Its detail prints "the
 same difference has been reported on %d consecutive checks" (`drift.go:121-125`), and the number keeps
-climbing — 5, 6, 7 — while writes stay fixed at 4. The code comment that records the measurement says
+climbing — 5, 6, 7 — while writes stay fixed at 4. **That is the checks-versus-writes distinction stated
+by the controller itself.** In the 1.5.1 run above, the first message after the last progress string, at
++669s, read verbatim:
+
+> field quota_set: object is set in the custom resource but empty on the remote; the same difference has
+> been reported on 5 consecutive checks and the update did not resolve it, so it will not be issued again
+> for this difference. The usual cause is a request/response shape divergence in the API description,
+> fixable with responseTransform on the observe verb
+
+while the stand-in vendor's own request log recorded **4 writes**. An operator reading `describe` sees 5
+and an operator counting PATCHes sees 4. The message is also actionable, not only descriptive: it names
+its remedy. Event occurrence counts from that arm are unmeasured: the `count` field was absent on every Event
+object at that runtime, so occurrences were assumed equal to objects, not read, and an absent field
+and a field equal to 1 are different readings. The code comment that records the measurement says
 "4 update PUTs; the message's count read 5 at the latch and 7 two resyncs later, with no further PUTs"
 (`restResources.go:958-959`). **A number above 5 on that string is not a bug.**
 
