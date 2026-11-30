@@ -168,18 +168,29 @@ whose pill never lit was reading a correct integration against a release that co
 check` — is how many times the drift CHECK has reported this same difference. It is not the number of
 update calls sent to the vendor.** The three strings are at `drift.go:153-158`, and the count behind
 them is the `krateo.io/drift-repeats` annotation (`drift.go:35`), which is raised on every observe that
-reports the same signature, whether or not anything was written (`restResources.go:954-960`).
+reports the same signature, whether or not anything was written (`restResources.go:954-959`).
 
 **What a reader may NOT conclude: that `3 of 5` means three updates were issued.** A check can report a
-difference and issue no write — after the latch, or when an update was issued and failed.
+difference and issue no write, because an update that was issued can fail.
 
-**What a reader MAY conclude: an upper bound.** The ceiling is `maxDriftRepeats = 5` (`drift.go:42`),
-"how many identical reports are allowed before the update stops being issued" (`drift.go:36`), and
-`driftLatched` is `repeats >= maxDriftRepeats` (`drift.go:163`). At the latch, Observe returns
-`ResourceUpToDate: true` so no update is queued (`restResources.go:944`, `:989`), so writes for one
-difference are **at most 4 by this code, and never more than the 5 shown**. The number of writes is that
-bound or below, not the figure printed. A consumer fleet measured `drift-repeats=1` across 131 samples,
-so the distinction only bites when a difference is genuinely stuck.
+**What a reader MAY conclude: an upper bound, and it is `N` itself.** On `drift check 3 of 5` at most
+three updates were issued for this difference. **`N` is only ever 1 to 4, never 5**: `driftProgress` is
+called at `restResources.go:995`, below the latch at `:944` (`driftLatched`, `drift.go:163`,
+`repeats >= maxDriftRepeats`, `drift.go:42`), which returns `ResourceUpToDate: true` at `:989` so no
+update is queued. The check that reaches the ceiling therefore never prints `5 of 5`; the message
+changes instead. The denominator is printed so a reader can see the count climbing toward something
+(`drift.go:142-143`), not because `N` can reach it.
+
+**From 5 on the reason is `DriftNotConverging` and the count has no ceiling.** Its detail prints "the
+same difference has been reported on %d consecutive checks" (`drift.go:121-125`), and the number keeps
+climbing — 5, 6, 7 — while writes stay fixed at 4. github-provider-kog measured exactly that: "4
+update PUTs against a message that said 5, and 7 a little later" (`restResources.go:958-959`). **A number
+above 5 on that string is not a bug.**
+
+**The doc can state a bound and must not state a figure.** Updates-issued is, in the code's own words,
+"a DIFFERENT quantity that nothing tracks", and the controller "does not try to report it"
+(`restResources.go:961-964`). A consumer fleet measured `drift-repeats=1` across 131 samples, so the
+distinction only bites when a difference is genuinely stuck.
 
 ## Where there is deliberately NO condition
 
