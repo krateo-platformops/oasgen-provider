@@ -55,6 +55,13 @@ verdict `unevaluated`. The same reason string can appear on two types with diffe
 * Event reasons in general (`ResourceCreated`, `UnmodelledKeysPresent`, ...) and the `Reason` field of
   `CreateResult`, which is only logged.
 
+## Notes on individual rows
+
+* `CreateFailed`, `UpdateFailed`: an endpoint-allowlist refusal (`hostpolicy.ErrEndpointNotPermitted`),
+  the only cause and the only call site (`stopOnEndpointRefusal`). Cleared by an operator changing the
+  allowlist (operator configuration, not the definition) or by the definition naming a permitted
+  endpoint, so `terminal` is false.
+
 ## `Pending` is ambiguous
 
 `Pending` is `converging` in the table, and that is the verdict for the paths that do clear. It is set

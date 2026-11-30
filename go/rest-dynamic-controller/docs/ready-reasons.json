@@ -57,7 +57,7 @@
       "type": "Ready",
       "status": "False",
       "verdict": "failed",
-      "terminal": true,
+      "terminal": false,
       "writer": "RDC"
     },
     {
@@ -65,7 +65,7 @@
       "type": "Ready",
       "status": "False",
       "verdict": "failed",
-      "terminal": true,
+      "terminal": false,
       "writer": "RDC"
     },
     {
