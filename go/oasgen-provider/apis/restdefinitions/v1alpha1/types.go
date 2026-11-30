@@ -693,6 +693,13 @@ type VerbsDescription struct {
 	// Observe under compareScopeFullSpec (the default) and issue an update every pass. Known limitation: the
 	// fold applies at scalar leaf paths only, so an identifier resolving to a string inside an array element
 	// folds in matching but not in drift.
+	// THE FOLD APPLIES TO THE COMPARISON, NOT TO THE VENDOR'S STATE: it postpones a rename, it does not
+	// prevent it. Adoption alone keeps the vendor's spelling. A spec change, though, goes straight to the
+	// update verb with no Observe or comparison in between, so a case-only spec edit renames the vendor at
+	// once; and the first update of ANY field renames it whenever the update body carries this identifier
+	// (as with compareScope 'updatable' and the identifier in the update body, where every update does).
+	// Whether a kind renames therefore depends on the fold, its compareScope and its update body together.
+	// Measured on Azure DevOps by a consumer fleet.
 	// +kubebuilder:validation:Enum=exact;caseFold
 	// +optional
 	IdentifierComparison string `json:"identifierComparison,omitempty"`
