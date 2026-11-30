@@ -439,6 +439,9 @@ func (h *handler) createDispatch(ctx context.Context, mg *unstructured.Unstructu
 
 	log.Debug("Dispatching", "method", callInfo.Method, "path", callInfo.Path, "token", token)
 	if _, err := apiCall(ctx, httpCli, callInfo.Path, conf); err != nil {
+		// The dispatch path did not log the vendor body at all. The unclassified-409 line points an author
+		// at a value they can only read from it (#1013), so say it here, at INFO, as every other site does.
+		logVendorBody(log, "dispatch", mg, err)
 		// POST-SEND: the request went out. Whatever came back -- a 500, a 4xx, a dropped socket -- the
 		// vendor may hold the object, so this must not be reported as "nothing was requested".
 		return true, fmt.Errorf("%w: %w", errDispatchReachedTheVendor, err)
