@@ -54,7 +54,7 @@ func (g *OASSchemaGenerator) correlationItemSchema() (*Schema, error) {
 	if responses == nil {
 		return nil, fmt.Errorf("correlation.observe: %s %s declares no responses", c.ObserveMethod, c.ObservePath)
 	}
-	for _, code := range g.generatorConfig.SuccessCodes {
+	for _, code := range successCodesFor(g.generatorConfig, nil, responses) {
 		resp, ok := responses[code]
 		if !ok {
 			continue
