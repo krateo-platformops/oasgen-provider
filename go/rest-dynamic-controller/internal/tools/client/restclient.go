@@ -1380,7 +1380,7 @@ func (u *UnstructuredClient) isItemMatch(itemMap map[string]interface{}) (bool, 
 				return false, nil, nil
 			}
 
-			ok, err := u.isInResource(val, pathSegments...)
+			ok, err := u.isInResource(u.IdentifierComparison, val, pathSegments...)
 			if err != nil {
 				// A hard error during comparison should be propagated up.
 				return false, nil, err
@@ -1416,7 +1416,7 @@ func (u *UnstructuredClient) isItemMatch(itemMap map[string]interface{}) (bool, 
 				continue
 			}
 
-			ok, err := u.isInResource(val, pathSegments...)
+			ok, err := u.isInResource(u.IdentifierComparison, val, pathSegments...)
 			if err != nil {
 				// A hard error during comparison should be propagated up. // TODO: is this the desired behavior for OR logic?
 				return false, nil, err

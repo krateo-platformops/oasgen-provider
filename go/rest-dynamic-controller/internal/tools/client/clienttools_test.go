@@ -172,6 +172,7 @@ func TestUnstructuredClient_isInResource(t *testing.T) {
 		client  *UnstructuredClient
 		value   string
 		fields  []string
+		cmpMode string
 		want    bool
 		wantErr bool
 		errMsg  string
@@ -314,7 +315,7 @@ func TestUnstructuredClient_isInResource(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.client.isInResource(tt.value, tt.fields...)
+			got, err := tt.client.isInResource(tt.cmpMode, tt.value, tt.fields...)
 
 			if tt.wantErr {
 				if err == nil {

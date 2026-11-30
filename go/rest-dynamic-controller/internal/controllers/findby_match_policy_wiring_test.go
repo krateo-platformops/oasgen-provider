@@ -109,3 +109,43 @@ func TestConfigureLeavesThePolicyEmptyWhenFindByDeclaresNone(t *testing.T) {
 	assert.Empty(t, cli.IdentifiersMatchPolicy,
 		"omitted means OR by default, which is exactly the configuration that lost data in #444")
 }
+
+// identifierComparison is per-verb like the policy, copied only from the findby verb.
+func TestConfigureCopiesTheFindByVerbsIdentifierComparisonOntoTheClient(t *testing.T) {
+	cs := newClientSet(nil, policyInfo(
+		getter.VerbsDescription{Action: "get", Method: "GET", Path: "/x/{id}", IdentifierComparison: "exact"},
+		getter.VerbsDescription{Action: "findby", Method: "GET", Path: "/x", IdentifierComparison: "caseFold"},
+	), policyCR(), false, hostpolicy.Config{}, logging.NewNopLogger())
+
+	cli := &restclient.UnstructuredClient{}
+	cs.configure(cli)
+	require.Equal(t, "caseFold", cli.IdentifierComparison)
+}
+
+func TestConfigureIgnoresAnIdentifierComparisonOnANonFindByVerb(t *testing.T) {
+	cs := newClientSet(nil, policyInfo(
+		getter.VerbsDescription{Action: "get", Method: "GET", Path: "/x/{id}", IdentifierComparison: "caseFold"},
+		getter.VerbsDescription{Action: "findby", Method: "GET", Path: "/x"},
+	), policyCR(), false, hostpolicy.Config{}, logging.NewNopLogger())
+
+	cli := &restclient.UnstructuredClient{}
+	cs.configure(cli)
+	assert.Empty(t, cli.IdentifierComparison)
+}
+
+// KNOWN GAP, NOT DESIRED BEHAVIOUR. identifierComparison: caseFold matches identifiers case-insensitively
+// but isCRUpdated (drift) stays exact, so after an adoption a case-only difference over the identifier is
+// reported as drift under fullSpec (the default) and identifiersAndStatus. Pinned so it cannot be read as
+// working behaviour; if the fold is extended to drift for identifier paths, this test must change with it.
+func TestKnownGapIsCRUpdatedReportsACaseOnlyIdentifierDifferenceAsDrift(t *testing.T) {
+	mg := &unstructured.Unstructured{Object: map[string]interface{}{
+		"spec": map[string]interface{}{"name": "MYREPO"},
+	}}
+	vendor := map[string]interface{}{"name": "myrepo"}
+
+	for _, scope := range []string{"", compareScopeFullSpec, compareScopeIdentifiersAndStatus} {
+		res, err := isCRUpdated(mg, vendor, scope, []string{"name"}, nil)
+		require.NoError(t, err)
+		assert.False(t, res.IsEqual, "scope %q: a case-only identifier difference is currently drift (known gap)", scope)
+	}
+}

@@ -924,6 +924,25 @@ func DeepEqual(a, b interface{}) bool {
 
 }
 
+// IdentifierEqualFold is the identifier comparison used by a findby verb that declares
+// identifierComparison: caseFold. It is DeepEqual with ONE addition: two strings that differ only in
+// letter case (Unicode simple folding, strings.EqualFold) also match.
+//
+// It is deliberately a separate function rather than a flag on DeepEqual. DeepEqual also compares maps and
+// slices, and folding inside it would change complex-structure comparison for every caller. Here the fold
+// is string-to-string only: a number, a bool, a map or a slice is compared exactly as DeepEqual compares it.
+//
+// The result is a strict superset of DeepEqual (anything DeepEqual accepts is accepted here), so selecting
+// caseFold can only ADD matches. It is NOT used for drift detection, which goes through Comparer.
+func IdentifierEqualFold(a, b interface{}) bool {
+	if DeepEqual(a, b) {
+		return true
+	}
+	sa, okA := a.(string)
+	sb, okB := b.(string)
+	return okA && okB && strings.EqualFold(sa, sb)
+}
+
 // Note: forked from plumbing library to solve UUID case and similar cases
 // InferType attempts to infer and convert a string value to its most appropriate Go type.
 // It supports primitive types (bool, int32, int64, float64, string), as well as

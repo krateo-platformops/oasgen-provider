@@ -668,6 +668,26 @@ values are sent verbatim and are not validated against the OAS.<br/>
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b>identifierComparison</b></td>
+        <td>enum</td>
+        <td>
+          IdentifierComparison defines how the 'findby' action compares an identifier from the API response with
+the one on the custom resource. To be set only for 'findby' actions.
+If not set, defaults to 'exact'.
+Possible values are 'exact' or 'caseFold'.
+- 'exact': values must be equal (the default behavior; no existing definition changes).
+- 'caseFold': string identifiers that differ only in letter case are treated as equal, so a findby
+  adopts an existing object on a vendor whose uniqueness rule is case-insensitive (for example Azure
+  DevOps, where creating 'MyRepo' while 'myrepo' exists is refused with a 409). Non-string identifiers
+  are compared exactly as before.
+Set 'caseFold' only when the vendor documents case-insensitive uniqueness: on a case-sensitive vendor
+it can adopt the wrong one of two objects that differ only in case.
+This affects identifier matching ONLY, never drift detection.<br/>
+          <br/>
+            <i>Enum</i>: exact, caseFold<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>identifiersMatchPolicy</b></td>
         <td>enum</td>
         <td>
