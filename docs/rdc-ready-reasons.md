@@ -170,8 +170,12 @@ update calls sent to the vendor.** The three strings are at `drift.go:153-158`, 
 them is the `krateo.io/drift-repeats` annotation (`drift.go:35`), which is raised on every observe that
 reports the same signature, whether or not anything was written (`restResources.go:954-959`).
 
-**What a reader may NOT conclude: that `3 of 5` means three updates were issued.** A check can report a
-difference and issue no write, because an update that was issued can fail.
+**What a reader may NOT conclude: that `3 of 5` means three updates were issued.** `N` is a check count
+by construction — `recordDriftRepeat` raises it on every observe that reports the same signature,
+without reference to whether an update was issued or what it returned (`restResources.go:954-959`).
+While unlatched the two numbers do coincide, because a reported difference is what makes the reconciler
+call Update; but that is an artefact of the path, not a property of the counter, and nothing in the code
+maintains the write count that would make it a guarantee.
 
 **What a reader MAY conclude: an upper bound, and it is `N` itself.** On `drift check 3 of 5` at most
 three updates were issued for this difference. **`N` is only ever 1 to 4, never 5**: `driftProgress` is
