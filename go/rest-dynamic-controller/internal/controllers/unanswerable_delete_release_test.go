@@ -18,6 +18,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	clientfeatures "k8s.io/client-go/features"
+	clientfeaturestesting "k8s.io/client-go/features/testing"
 	"k8s.io/client-go/util/workqueue"
 
 	ucontroller "github.com/krateo-platformops/unstructured-runtime/pkg/controller"
@@ -77,8 +79,12 @@ func (probePluralizer) GVKtoGVR(gvk schema.GroupVersionKind) (schema.GroupVersio
 // CR, marks the CR deleted, and returns whether our finalizer is still on the object afterwards.
 func runDeleteProbe(t *testing.T, observeErr error) (finalizerKept bool, handler *deleteProbeClient, rec *probeRecorder) {
 	t.Helper()
-	// client-go's reflector otherwise waits for a bookmark event that the fake watch never sends.
-	t.Setenv("KUBE_FEATURE_WatchListClient", "false")
+	// client-go's reflector otherwise waits for a bookmark event that the fake watch never sends. This MUST
+	// go through the gate's Set path: the KUBE_FEATURE_* environment variables are read ONCE, at the first
+	// Enabled() call in the process, so under CI's `integration` tag (earlier tests build real informers
+	// first) a t.Setenv here is silently ignored. Measured: with the gate pre-read, the env var version
+	// fails both tests at exactly 10.00s with zero Observe calls; this version does not.
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.WatchListClient, false)
 	gvr := schema.GroupVersionResource{Group: "test.example.org", Version: "v1", Resource: "gitpushes"}
 	listKinds := map[schema.GroupVersionResource]string{gvr: "GitPushList"}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds)
@@ -114,12 +120,29 @@ func runDeleteProbe(t *testing.T, observeErr error) (finalizerKept bool, handler
 	t.Cleanup(func() { cancel(); <-done })
 
 	// SETUP GATE: the controller observed the live CR (so the informer and worker are wired). Without
-	// this a never-started controller would read as "the finalizer was kept".
-	require.Eventually(t, func() bool {
+	// this a never-started controller would read as "the finalizer was kept". It reports the OBSERVE
+	// COUNT and elapsed time, so "never started" (0 calls) is told apart from "too slow" (some calls, late).
+	const setupBudget = 10 * time.Second
+	start := time.Now()
+	observedCalls := func() int {
 		handler.mu.Lock()
 		defer handler.mu.Unlock()
-		return handler.observed > 0
-	}, 10*time.Second, 20*time.Millisecond, "SETUP: the controller never called Observe on the live CR; the informer/worker is not running, so the delete below would test nothing")
+		return handler.observed
+	}
+	if !func() bool {
+		for time.Since(start) < setupBudget {
+			if observedCalls() > 0 {
+				return true
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return false
+	}() {
+		t.Fatalf("SETUP: Observe was called %d times in %s. Zero means the informer/worker never started "+
+			"(NOT a timing problem: raising the budget will not help; check the client-go feature gate and "+
+			"the fake watch); a nonzero count means it started and was merely slow", observedCalls(), time.Since(start))
+	}
+	t.Logf("setup: first Observe within %s", time.Since(start))
 
 	cur, err := res.Get(context.Background(), "stranded", metav1.GetOptions{})
 	require.NoError(t, err)
