@@ -26,6 +26,70 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-30 — 1.5.0
+
+**One behaviour change, additive and opt-in, and one documentation fix.** The change: a findby verb can declare `identifierComparison: caseFold`.
+**The default is `exact`, so no existing definition changes behaviour.** The field is new on the
+`RestDefinition` CRD, so the provider's types and both shipped CRDs (`go/oasgen-provider/crds` and
+`helm/oasgen-provider-crds`) carry it; the render service is unchanged.
+`retracted-versions.yaml` has no entry for 1.5.0, and this release does not touch the 1.0.1 retraction; its
+prune is still in this release as it was in 1.1.0, so read that entry before pinning anything above 1.0.0.
+
+Two commits since 1.4.0, one per change.
+
+### A findby can compare identifiers case-insensitively: `identifierComparison` (#1015, issue 1007)
+
+A new optional field **`identifierComparison`** on a **findby** verb, beside `identifiersMatchPolicy`. Enum
+**`exact | caseFold`**, **default `exact`**.
+
+It was built for a measured case. On a case-insensitive vendor, creating `MyRepo` when `myrepo` exists
+returns **409** while a GET by the same id succeeds, so an exact findby never matches, creates, gets the 409,
+and strands. With `caseFold` the findby matches and the resource is adopted.
+
+> **`caseFold` must match the vendor's comparison semantics for that specific identifier.** A consumer raised
+> the case that makes this load-bearing: repository names may be case-insensitive while **ref names in a
+> source repository are case-sensitive**, so `main` and `Main` are different branches. On a case-sensitive
+> identifier, `caseFold` makes a findby match a genuinely different object, so the CR adopts the wrong
+> resource, and the drift half below then stops reporting the difference that would have revealed it. **That
+> is worse than the duplicate create the field exists to prevent.** This is why the field is **per findby
+> verb rather than per kind**, and one kind's answer must not be generalised to a sibling. Issue 1007 carries
+> the full reasoning; an API-doc warning is planned for a later release.
+
+**It changes two seams, both scoped to the declared identifier paths of that findby verb.**
+
+- **Findby matching.** `isInResource` takes the mode explicitly and applies it to both its `spec` lookup and
+  its `status` fallback.
+- **Drift.** The same declared identifier paths fold in the drift comparison, so an adopted resource does not
+  then read as drifted. **Every other spec field stays exact and `comparison.DeepEqual` is untouched.** It is
+  tested across **all four `compareScope` values**, with a non-identifier field under `caseFold` asserted to
+  still read as drift.
+
+**Why the drift half is in the same release.** Without it, `compareScopeFullSpec` (the default, also when
+unset) compares every spec field, so a `caseFold` adoption would read as drift on the next Observe and issue
+an update every pass. A consumer measured that on Azure DevOps the vendor would then **rename the
+pre-existing object to the CR's casing**, silently re-casing a resource the user did not create. Both halves
+had to ship together.
+
+**Known limitation.** The fold applies at **scalar leaf paths only**, so an identifier resolving to a string
+*inside an array element* folds in matching but **not** in drift. Every identifier in this repo's examples is
+a plain scalar.
+
+### `REST_CONTROLLER_CREATE_OUTCOME_UNRESOLVED_AFTER` is documented in `docs/configuration.md` (#1016)
+
+The variable shipped in 1.4.0 and was documented **nowhere except the 1.4.0 log entry**, while
+`docs/configuration.md` documents 16 other `REST_CONTROLLER_*` variables. It now has an entry and a section there.
+**No code changes.**
+
+- **`0` means the 15-minute default and is not "disabled".** The runtime maps `0` to 15 minutes, so an
+  unconfigured deployment already has a bound.
+- **The chart has no dedicated key for it**, so it is reachable only through the free-form `rdc.env` map.
+- **The verification pair uses two representations.** `Starting.`'s `createOutcomeUnresolvedAfter` is **integer
+  nanoseconds** (`0` unset, `120000000000` for `2m`), while the escalation line's `bound` is a **duration string**
+  (`15m0s` by default, `2m0s` for `2m`).
+
+**Why it is not deferred.** Two consumer fleets hit that asymmetry on 1.4.0, and one had a measurement voided
+by it.
+
 ## 2026-11-30 — 1.4.0
 
 **Three changes to the rest-dynamic-controller, and the third changes observable behaviour with nothing
