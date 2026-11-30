@@ -821,6 +821,25 @@ type VerbsDescription struct {
 	// a non-boolean result is a reconcile error.
 	// +optional
 	NotFoundBody *JQProgram `json:"notFoundBody,omitempty"`
+	// ConflictNotCreated lets the BODY of a 409 answer to this verb say "nothing was created". Only
+	// create (and dispatch) read it. Absent, a 409 stays ambiguous exactly as before: some vendors answer
+	// 409 BECAUSE the resource now exists, so the controller confirms with an existence check rather than
+	// retrying the create.
+	// It is consulted ONLY when the vendor answered 409 to this verb; the 409 gate is in the controller
+	// and cannot be widened from here, so a 5xx or a lost acknowledgement is never reclassified. Each
+	// entry names a top-level or nested JSON property of the 409 body and lists the EXACT string values
+	// that mean nothing was created; any entry matching is enough. There is no pattern syntax: no prefix,
+	// substring or regex, so a value cannot match more than it names.
+	// A body that is not JSON, or was cut at 2048 bytes, matches nothing.
+	// WARNING: list only values the vendor documents as "nothing was created". One vendor answers 409 with
+	// distinct codes for a reserved name (nothing created) and for a name that already exists. Listing the
+	// second reclassifies "it exists" as "nothing created", the create is retried, and a duplicate can
+	// result.
+	// NOT COVERED: a create delegated through createApiRef. The status seen there is the RESTAction's, not
+	// the vendor's, so this field has no effect on it.
+	// +kubebuilder:validation:MaxItems=8
+	// +optional
+	ConflictNotCreated []ConflictNotCreatedMatcher `json:"conflictNotCreated,omitempty"`
 	// Async declares long-running-operation (async) handling for this mutating verb: after the trigger call
 	// returns an operation handle, the controller polls an operations endpoint until it reaches a terminal
 	// status, turning an asynchronous API into a synchronous reconcile. Set only on create/update/delete.
@@ -930,6 +949,23 @@ type CorrelationObserve struct {
 	// mechanism, applied where findby already applies it, instead of a second path dialect.
 	// +optional
 	ResponseTransform *JQProgram `json:"responseTransform,omitempty"`
+}
+
+// ConflictNotCreatedMatcher is one exact-equality test against a 409 response body. See
+// VerbsDescription.ConflictNotCreated.
+type ConflictNotCreatedMatcher struct {
+	// Path is a dotted path to a string property of the JSON body, e.g. ".typeKey" or ".error.code".
+	// Property names only: no indexes, wildcards or expressions.
+	// +kubebuilder:validation:Pattern=`^(\.[A-Za-z_][A-Za-z0-9_-]*)+$`
+	// +kubebuilder:validation:MaxLength=128
+	Path string `json:"path"`
+	// Equals lists the exact string values of the property that mean nothing was created. Compared with
+	// string equality, case-sensitively: no prefix, substring or regex.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=256
+	Equals []string `json:"equals"`
 }
 
 // AsyncConfig declares how a mutating verb's long-running operation is driven to completion.

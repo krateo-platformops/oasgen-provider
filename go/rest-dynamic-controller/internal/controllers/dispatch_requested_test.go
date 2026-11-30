@@ -161,8 +161,8 @@ func TestTheDispatchCallerClassifiesBeforeClaimingNothingWasSent(t *testing.T) {
 		t.Error("the dispatch block never returns Requested: true. A dispatch that reached the vendor is a " +
 			"requested create, and reporting otherwise re-dispatches a call that landed")
 	}
-	if !strings.Contains(block, "createRefusedWithoutCreating(") {
-		t.Error("the dispatch block does not consult createRefusedWithoutCreating. The ordinary create path " +
+	if !strings.Contains(block, "createNotCommitted(") {
+		t.Error("the dispatch block does not consult createNotCommitted (which wraps createRefusedWithoutCreating). The ordinary create path " +
 			"uses it to let the runtime retry DIRECTLY on a 400/422 instead of confirming the negative; " +
 			"a second, divergent policy for dispatch is how the two drift apart")
 	}

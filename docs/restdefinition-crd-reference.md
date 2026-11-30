@@ -641,6 +641,28 @@ status, turning an asynchronous API into a synchronous reconcile. Set only on cr
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexconflictnotcreatedindex">conflictNotCreated</a></b></td>
+        <td>[]object</td>
+        <td>
+          ConflictNotCreated lets the BODY of a 409 answer to this verb say "nothing was created". Only
+create (and dispatch) read it. Absent, a 409 stays ambiguous exactly as before: some vendors answer
+409 BECAUSE the resource now exists, so the controller confirms with an existence check rather than
+retrying the create.
+It is consulted ONLY when the vendor answered 409 to this verb; the 409 gate is in the controller
+and cannot be widened from here, so a 5xx or a lost acknowledgement is never reclassified. Each
+entry names a top-level or nested JSON property of the 409 body and lists the EXACT string values
+that mean nothing was created; any entry matching is enough. There is no pattern syntax: no prefix,
+substring or regex, so a value cannot match more than it names.
+A body that is not JSON, or was cut at 2048 bytes, matches nothing.
+WARNING: list only values the vendor documents as "nothing was created". One vendor answers 409 with
+distinct codes for a reserved name (nothing created) and for a name that already exists. Listing the
+second reclassifies "it exists" as "nothing created", the create is retried, and a duplicate can
+result.
+NOT COVERED: a create delegated through createApiRef. The status seen there is the RESTAction's, not
+the vendor's, so this field has no effect on it.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexcorrelation">correlation</a></b></td>
         <td>object</td>
         <td>
@@ -1190,6 +1212,43 @@ Requires rest-dynamic-controller >= 0.18.0; an older controller ignores it and b
           TimeoutSeconds: overall cap on the polling loop. 0 means no explicit cap (bounded by MaxAttempts).<br/>
         </td>
         <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].conflictNotCreated[index]
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindex)</sup></sup>
+
+
+
+ConflictNotCreatedMatcher is one exact-equality test against a 409 response body. See
+VerbsDescription.ConflictNotCreated.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>equals</b></td>
+        <td>[]string</td>
+        <td>
+          Equals lists the exact string values of the property that mean nothing was created. Compared with
+string equality, case-sensitively: no prefix, substring or regex.<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>path</b></td>
+        <td>string</td>
+        <td>
+          Path is a dotted path to a string property of the JSON body, e.g. ".typeKey" or ".error.code".
+Property names only: no indexes, wildcards or expressions.<br/>
+        </td>
+        <td>true</td>
       </tr></tbody>
 </table>
 

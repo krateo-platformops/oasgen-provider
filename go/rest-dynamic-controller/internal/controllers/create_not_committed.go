@@ -58,6 +58,11 @@ import "net/http"
 // NOT 409 Conflict, and this is the exclusion that matters: some vendors answer 409 BECAUSE the resource
 // now exists, so "not committed" is false for exactly the case that would duplicate.
 //
+// THAT STANDS FOR THE UNCONFIGURED CASE, and this function still never classifies a 409. A verb's author
+// may opt in, per verb, by declaring exact body values that mean nothing was created
+// (conflictNotCreated); that decision is made by createNotCommitted in conflict_not_created.go, which
+// consults it only on a 409 and calls this function for everything else (#1013).
+//
 // 404 WAS EXCLUDED ON A PRICE THIS FILE REFUTES TWO PARAGRAPHS ABOVE. The exclusion read: "the price of
 // leaving it out is one existence check". The 401 block above says why that is wrong -- for a kind that
 // cannot answer existence the check never answers, so the price is a CR stuck at CreateOutcomeUnknown
