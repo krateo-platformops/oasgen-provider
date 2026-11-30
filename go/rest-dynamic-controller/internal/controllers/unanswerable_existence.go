@@ -134,3 +134,13 @@ func markIfPermanentlyUnanswerable(res getter.Resource, err error) error {
 		"%w: the get path needs {%s}, which is mapped from %q, and no findby verb is declared, so no "+
 			"later pass can resolve it", err, param, source))
 }
+
+// markIfInfoPermanentlyUnanswerable is markIfPermanentlyUnanswerable for a getter result that may carry no
+// Info at all: a getter that failed before decoding the RestDefinition returns nil, and with no Resource
+// there is nothing to decide on, so err is returned unchanged (issue 1019).
+func markIfInfoPermanentlyUnanswerable(info *getter.Info, err error) error {
+	if info == nil {
+		return err
+	}
+	return markIfPermanentlyUnanswerable(info.Resource, err)
+}
