@@ -638,6 +638,10 @@ type dynamicGetter struct {
 
 // Get retrieves the related RestDefinition for the given unstructured object.
 // The information is extracted from the RestDefinition and returned as an Info struct.
+//
+// On an error the Info is nil, EXCEPT when the RestDefinition was found and decoded and a later,
+// credential-bearing step failed: then the Info carries the static Resource and the error is still
+// non-nil. See the comment at the return.
 func (g *dynamicGetter) Get(un *unstructured.Unstructured) (*Info, error) {
 	gvr, err := g.pluralizer.GVKtoGVR(un.GroupVersionKind())
 	if err != nil {
@@ -748,13 +752,20 @@ func (g *dynamicGetter) Get(un *unstructured.Unstructured) (*Info, error) {
 			//infoJson, _ := json.MarshalIndent(info, "", "  ")
 			//log.Printf("Definition info: %s", string(infoJson))
 
+			// FROM HERE ON, A FAILURE RETURNS THE INFO IT HAS, alongside the error. Everything above is the
+			// RestDefinition's static spec and needs no credential; everything below reads the
+			// Configuration, its Secrets and jq modules, any of which can be unreadable (RBAC, a missing
+			// Secret). A caller must still treat a non-nil error as a failure and may not USE the info as
+			// if it were complete (SetAuth, ConfigurationSpec and jq refs may be unset). The one reader of
+			// the partial value is Exists, which needs only Resource, to learn that a kind can never have
+			// its existence read (issue 1019) without the credential that failed.
 			err = g.processConfigurationRef(un, info)
 			if err != nil {
-				return nil, err
+				return info, err
 			}
 
 			if err := g.resolveJQRefs(context.Background(), info, item.GetNamespace()); err != nil {
-				return nil, err
+				return info, err
 			}
 
 			return info, nil

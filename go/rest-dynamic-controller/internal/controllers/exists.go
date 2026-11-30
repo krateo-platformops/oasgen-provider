@@ -73,10 +73,22 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 	}
 	clientInfo, err := h.swaggerInfoGetter.Get(mg)
 	if err != nil {
-		return false, fmt.Errorf("existence check: getting REST client info: %w", err)
+		// The getter resolves the RestDefinition's static spec AND the credential in one call, and returns
+		// the static Resource alongside a credential-stage error. A kind whose existence can never be read
+		// says so whatever the Secret's state (issue 1019); with no Resource there is nothing to decide on,
+		// and the error stays bare.
+		return false, markIfInfoPermanentlyUnanswerable(clientInfo, fmt.Errorf("existence check: getting REST client info: %w", err))
 	}
 	if clientInfo == nil {
 		return false, fmt.Errorf("existence check: no REST client info for %s", mg.GetKind())
+	}
+
+	// fail routes the errors below through the permanent-unanswerable decision, so a kind that can never
+	// be answered reports "never will" on EVERY failing path, not only the last. An answerable kind's error
+	// passes through unchanged. The deliberately-transient refusals further down (ExistenceUndetermined)
+	// do NOT use it: a double mark reads as transient and would hide the intent.
+	fail := func(err error) error {
+		return markIfPermanentlyUnanswerable(clientInfo.Resource, err)
 	}
 
 	// Paths where a single cheap read CANNOT answer the question. Each returns an error, deliberately, and
@@ -127,12 +139,12 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 
 	gcli, gerr := cs.For(ctx, string(apiaction.Get))
 	if gerr != nil {
-		return false, fmt.Errorf("existence check: building the REST client for get: %w", gerr)
+		return false, fail(fmt.Errorf("existence check: building the REST client for get: %w", gerr))
 	}
 
 	isKnown, knownErr := builder.IsResourceKnown(ctx, gcli, clientInfo, mg)
 	if knownErr != nil {
-		return false, fmt.Errorf("existence check: deciding whether the resource is addressable: %w", knownErr)
+		return false, fail(fmt.Errorf("existence check: deciding whether the resource is addressable: %w", knownErr))
 	}
 
 	action := apiaction.Get
@@ -146,14 +158,14 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 	if action == apiaction.FindBy {
 		fcli, ferr := cs.For(ctx, string(apiaction.FindBy))
 		if ferr != nil {
-			return false, fmt.Errorf("existence check: building the REST client for findby: %w", ferr)
+			return false, fail(fmt.Errorf("existence check: building the REST client for findby: %w", ferr))
 		}
 		cli = fcli
 	}
 
 	apiCall, callInfo, berr := builder.APICallBuilder(cli, clientInfo, action)
 	if berr != nil {
-		return false, fmt.Errorf("existence check: building the %s call: %w", action, berr)
+		return false, fail(fmt.Errorf("existence check: building the %s call: %w", action, berr))
 	}
 	if apiCall == nil || callInfo == nil {
 		// No verb to read with. NOT false: a kind with no get and no findby is unobservable, and reporting
@@ -163,19 +175,19 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 		// AND IF IT CAN NEVER BE ANSWERED, SAY SO -- but only then. See
 		// markIfPermanentlyUnanswerable for why the decision is a value rather than an inline `if`,
 		// and for the precedence hazard that makes a double mark worse than no mark.
-		return false, markIfPermanentlyUnanswerable(clientInfo.Resource, err)
+		return false, fail(err)
 	}
 
 	reqConfiguration := builder.BuildCallConfig(ctx, callInfo, mg, clientInfo.ConfigurationSpec, nil)
 	if reqConfiguration == nil {
-		return false, fmt.Errorf("existence check: could not build the %s call configuration", action)
+		return false, fail(fmt.Errorf("existence check: could not build the %s call configuration", action))
 	}
 	if reqConfiguration.BuildErr != nil {
-		return false, fmt.Errorf("existence check: assembling the %s request: %w", action, reqConfiguration.BuildErr)
+		return false, fail(fmt.Errorf("existence check: assembling the %s request: %w", action, reqConfiguration.BuildErr))
 	}
 	if missing := pathparsing.UnresolvedPathParams(callInfo.Path, reqConfiguration.Parameters); len(missing) > 0 {
 		// The same rule as the delete guard: a resource that is not addressable is UNVERIFIABLE, not absent.
-		return false, fmt.Errorf("existence check: %s path %q has unresolved parameters (%v), so the resource is not addressable", action, callInfo.Path, missing)
+		return false, fail(fmt.Errorf("existence check: %s path %q has unresolved parameters (%v), so the resource is not addressable", action, callInfo.Path, missing))
 	}
 
 	log.Debug("Existence check: reading external state", "action", action, "path", callInfo.Path)
