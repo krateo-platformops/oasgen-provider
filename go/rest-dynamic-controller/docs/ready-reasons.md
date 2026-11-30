@@ -62,6 +62,14 @@ verdict `unevaluated`. The same reason string can appear on two types with diffe
   allowlist (operator configuration, not the definition) or by the definition naming a permitted
   endpoint, so `terminal` is false.
 
+* `Unknown` is the one status for which `unevaluated` is legitimate on a `Ready` row: it means the
+  controller has no information about readiness, and asserting `converging` would claim progress. A
+  `Ready` row with status `True` or `False` must carry a verdict; the test enforces both halves.
+* `Ready/ObserveFailed` (`unevaluated`) and `Ready/ReconcilePaused` (`healthy`) are shared with a
+  downstream consumer's own table. `ObserveFailed` was settled there by the repo owner; `ReconcilePaused`
+  was independently confirmed against it and matches. Both are pinned in the test. Neither is ours alone
+  to change. `Synced/ReconcilePaused` is `unevaluated` and informational: the consumer reads `Ready` only.
+
 ## `Pending` is ambiguous
 
 `Pending` is `converging` in the table, and that is the verdict for the paths that do clear. It is set

@@ -216,7 +216,7 @@
       "reason": "ObserveFailed",
       "type": "Ready",
       "status": "Unknown",
-      "verdict": "converging",
+      "verdict": "unevaluated",
       "terminal": false,
       "writer": "runtime"
     },

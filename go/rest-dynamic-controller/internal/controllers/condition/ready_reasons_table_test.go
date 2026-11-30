@@ -402,8 +402,10 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 				t.Errorf("%s: only a Ready row can carry verdict %q; every other type is unevaluated", r.key(), r.Verdict)
 			}
 		case "unevaluated":
-			if r.Type == "Ready" {
-				t.Errorf("%s: a Ready row cannot be unevaluated", r.key())
+			// Unknown is the one status that carries no verdict: the controller has no information
+			// about readiness, so asserting progress would be wrong. True and False always drive one.
+			if r.Type == "Ready" && r.Status != "Unknown" {
+				t.Errorf("%s: a Ready row with status %s cannot be unevaluated; only Unknown may be", r.key(), r.Status)
 			}
 		default:
 			t.Errorf("%s: verdict %q is not one of healthy|converging|failed|unevaluated", r.key(), r.Verdict)
@@ -414,14 +416,17 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		v string
 		t bool
 	}{
-		"Ready/DriftNotConverging":                 {"failed", true},
-		"Ready/UpdateNotDeclared":                  {"healthy", true},
-		"Ready/CreateNotDeclared":                  {"failed", true},
-		"Ready/NoCreateVerbDeclared":               {"failed", true},
-		"Ready/ResourceNotUpToDate":                {"converging", false},
-		"Ready/DispatchedButNotObserved":           {"failed", true},
-		"Ready/CorrelationTokenMissing":            {"failed", false},
-		"Ready/Pending":                            {"converging", false},
+		"Ready/DriftNotConverging":       {"failed", true},
+		"Ready/UpdateNotDeclared":        {"healthy", true},
+		"Ready/CreateNotDeclared":        {"failed", true},
+		"Ready/NoCreateVerbDeclared":     {"failed", true},
+		"Ready/ResourceNotUpToDate":      {"converging", false},
+		"Ready/DispatchedButNotObserved": {"failed", true},
+		"Ready/CorrelationTokenMissing":  {"failed", false},
+		"Ready/Pending":                  {"converging", false},
+		// Settled across repos: the consumer's own table carries the same pair, decided by its owner.
+		"Ready/ObserveFailed":                      {"unevaluated", false},
+		"Ready/ReconcilePaused":                    {"healthy", false},
 		"Observed/NoResponseBody":                  {"unevaluated", false},
 		"Observed/ResponseObtained":                {"unevaluated", false},
 		"ResolverDigestRecorded/DigestRecorded":    {"unevaluated", false},
