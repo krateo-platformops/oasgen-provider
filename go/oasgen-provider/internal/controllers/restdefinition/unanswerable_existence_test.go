@@ -177,10 +177,17 @@ func TestTheConditionNamesTheKindTheParamAndTheWayOut(t *testing.T) {
 		t.Errorf("reason = %q, want %q", c.Reason, ReasonExistenceUnanswerable)
 	}
 
-	for _, want := range []string{"GitPush", "{pushId}", `"status.pushId"`, "findby", "deletion-policy=orphan"} {
+	for _, want := range []string{"GitPush", "{pushId}", `"status.pushId"`, "findby", "a delete still releases the finalizer", "the external resource is kept, not deleted"} {
 		if !strings.Contains(c.Message, want) {
 			t.Errorf("the message does not contain %q, so an operator cannot act on it:\n%s", want, c.Message)
 		}
+	}
+
+	// The previous wording told operators to annotate deletion-policy=orphan before deleting. The runtime
+	// releases the finalizer without it (#1027), so naming it again would be false.
+	if strings.Contains(c.Message, "deletion-policy=orphan") {
+		t.Errorf("the message instructs the orphan annotation, which unstructured-runtime made unnecessary "+
+			"(#1027):\n%s", c.Message)
 	}
 
 	// AND IT MUST SAY THE RESOURCE IS STILL GENERATED, or a reader concludes generation failed.

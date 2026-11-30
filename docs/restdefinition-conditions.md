@@ -193,18 +193,35 @@ To list only the unanswerable kinds, pipe through `grep ExistenceUnanswerable`. 
 expected shape described above; the same CR at `CreateOutcomeUnresolved` is the case under "What would
 be a bug".
 
-## Open item: the condition's own message
+## The condition's own message (corrected, #1027)
 
-The `False` condition's message (built at `:161`-`:168`) says a stranded CR "cannot be deleted without
-first annotating krateo.io/deletion-policy=orphan". The reconcile-branch map above says that, with the
-runtime pinned here, a delete of such a CR releases the finalizer without the annotation (measured on
-1.4.0 by the consumer). Tracked as #1027; the Go is left as shipped, and this page records the
-disagreement rather than resolving it.
+The `False` condition's message used to say a stranded CR "cannot be deleted without first annotating
+krateo.io/deletion-policy=orphan". The reconcile-branch map above says that, with the runtime pinned
+here, a delete of such a CR releases the finalizer without the annotation (measured on 1.4.0 by the
+consumer). The message was corrected in the change that relates to #1027: it now says the CR strands
+until someone verifies by hand, that a delete still releases the finalizer, and that the external
+resource is kept, not deleted. The behaviour it now asserts belongs to `unstructured-runtime`, so
+`TestFakeClusterDeleteOfAStructurallyUnanswerableCRReleasesTheFinalizerWithoutTheOrphanAnnotation`
+(`go/rest-dynamic-controller/internal/controllers`) drives the pinned runtime and fails if a bump
+removes the release.
 
-**The message was TRUE when written and has been stale for the entire 1.x line.** It is not an
-authoring error but a string falsified by a dependency bump, with no edit on either side. Measured in
-the `unstructured-runtime` module cache, with a control (`externalResourceExists` is present in every
-tree searched, so the grep reached each one):
+**The message was false on arrival, and stayed false for every release that carried it.** It is not a
+string a dependency bump falsified later. Measured per tag, the clause `cannot be deleted without`
+anywhere in the tree, beside that tag's pinned `unstructured-runtime`:
+
+```
+0.83.0   clause=0   pinned v1.27.1
+0.84.0   clause=0   pinned v1.27.1
+0.85.0   clause=0   pinned v1.28.1
+0.85.2   clause=0   pinned v1.30.0
+0.86.0   clause=1   pinned v1.32.1      <- first appearance
+0.87.0 .. 1.5.1   clause=1
+```
+
+The marking that makes the runtime's release path reachable arrived in the same release:
+`markIfPermanentlyUnanswerable` reads 0 at 0.85.2 and 4 at 0.86.0, and `ExistenceAnswerable` reads 0 at
+0.85.2 and 13 at 0.86.0. The runtime half, measured in the module cache with a control
+(`externalResourceExists` is present in every tree searched, so the grep reached each one):
 
 ```
 releaseUnanswerableOnDelete in unstructured-runtime:
@@ -215,10 +232,21 @@ oasgen pins (go/rest-dynamic-controller/go.mod at each tag):
   1.1.0 -> v1.35.1    1.2.0, 1.3.0 -> v1.36.0    1.4.0, 1.5.0, 1.5.1 -> v1.38.1
 ```
 
-The annotate-required behaviour was measured at runtime v1.27.1 (oasgen 0.84.0), per issue 740 (cited, not
-re-read here); every 1.x
-tag pins a runtime past v1.32.0. **A guard over authored text cannot catch this class**, because the
-text did not change: the behaviour under it did.
+So the clause first appeared in a release whose runtime already had the release path, and that same
+release added the marking that makes it fire. The release path is gated on `IsExistenceUnanswerable`
+(worker.go:920) and nothing produced that marking before 0.86.0: the capability existed upstream and was
+unreachable from here. The "annotate first" behaviour recorded in issue 740 was measured at 0.84.0, where
+there was no marking, so the wait was real; it describes a version that did not yet carry this clause.
+
+**An earlier draft of this page said the opposite** (true when written, falsified by a bump). It read the
+branch in the runtime and not the condition that guards it. The correction was prompted by a consumer's
+measurement of 0.84.0 that contradicted it, and that measurement was right.
+
+**A guard evaluated at authoring time would have caught this.** The text was false against the runtime
+that shipped with it, in the same release. The test named above is that guard, and it also catches the
+later case where a runtime bump removes the release. It copies the runtime's finalizer name
+(`composition.krateo.io/finalizer`) because it is unexported there; if the runtime renames it, the test
+fails as a `SETUP:` failure, not a `BEHAVIOUR:` one, so a rename is not misread as the release being lost.
 
 ## How to regenerate the facts on this page
 

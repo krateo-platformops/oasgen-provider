@@ -161,9 +161,9 @@ func existenceUnanswerableCondition(kind, param, source string) rtv1.Condition {
 		Message: fmt.Sprintf(
 			"%s is generated, but its existence can NEVER be read: the get path needs {%s}, which is "+
 				"mapped from %q, and no findby verb is declared. If a create's response is ever lost, "+
-				"the CR strands at Ready=False/CreateOutcomeUnknown and cannot be deleted without "+
-				"first annotating krateo.io/deletion-policy=orphan. Declare a findby verb, or source "+
-				"{%s} from spec, to make it recoverable",
+				"the CR strands at Ready=False/CreateOutcomeUnknown until someone verifies by hand; "+
+				"a delete still releases the finalizer, and the external resource is kept, not deleted. "+
+				"Declare a findby verb, or source {%s} from spec, to make it recoverable",
 			kind, param, source, param,
 		),
 	}
