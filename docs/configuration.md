@@ -148,6 +148,7 @@ container args by the rendered Deployment; the rest can be set via `rdc.env.*`:
 | `REST_CONTROLLER_MIN_ERROR_RETRY_INTERVAL` (`--min-error-retry-interval`) | `1s` | Min backoff. |
 | `REST_CONTROLLER_MAX_ERROR_RETRIES` (`--max-error-retries`) | `5` | Retries before a resource is dropped. |
 | `REST_CONTROLLER_METRICS_SERVER_PORT` (`--metrics-server-port`) | unset (disabled) | Metrics server port. |
+| `REST_CONTROLLER_CREATE_OUTCOME_UNRESOLVED_AFTER` (`--create-outcome-unresolved-after`) | `0` = **15 minutes, NOT disabled** | How long a `krateo.io/external-create-pending` marker may stay unanswered before the resource reports `Ready=False` / `CreateOutcomeUnresolved` instead of `CreateOutcomeUnknown`. Accepts `0`–`24h`; negative or above `24h` is rejected at controller construction. See [below](#bounding-an-unanswered-create--rest_controller_create_outcome_unresolved_after). |
 | `REST_CONTROLLER_SERVICEACCOUNT_NAME` / `_NAMESPACE` | injected by the rendered ConfigMap | **Required** — RDC's own SA identity, used as the RoleBinding subject for self-provisioned `secretRef` RBAC and for delegated-verb auth. Startup fails loud without it. |
 | `REST_CONTROLLER_SERVICEACCOUNT_TOKEN_PATH` (`--serviceaccount-token-path`) | in-pod default | Where the SA token is read from. |
 | `URL_SNOWPLOW` (`--snowplow-url`) / `URL_AUTHN` (`--authn-url`) | `""` | Snowplow /call and authn endpoints, needed only when `observeApiRef`/`createApiRef`/`updateApiRef`/`deleteApiRef` are used. |
@@ -160,6 +161,46 @@ container args by the rendered Deployment; the rest can be set via `rdc.env.*`:
 
 The managed GVR is appended to `OTEL_RESOURCE_ATTRIBUTES` as `krateo.io/rest-gvr`, so
 telemetry is attributable per dynamic CR type.
+
+### Bounding an unanswered create — `REST_CONTROLLER_CREATE_OUTCOME_UNRESOLVED_AFTER`
+
+**`0` is the default, and `0` means 15 minutes — it does not mean disabled.** The runtime maps
+`0` to a 15-minute bound, so an unconfigured deployment already has one. Set the variable only
+to choose a different bound (Go duration syntax, e.g. `2m`; maximum `24h`).
+
+It only affects a resource that carries the `krateo.io/external-create-pending` marker. A
+resource that never attempted a create can never report `CreateOutcomeUnresolved`. It does not
+bound a **delete**: while the object is being deleted the escalation is immediate
+(`DeletionWaitsOnCreateOutcome`), with no age test.
+
+The chart has no dedicated key for it; set it through the free-form `rdc.env` map:
+
+```yaml
+rdc:
+  env:
+    REST_CONTROLLER_CREATE_OUTCOME_UNRESOLVED_AFTER: "2m"
+```
+
+**Three different mistakes all leave a silent 15-minute bound, with no error and no log:**
+
+1. the key is absent;
+2. the key is misspelled — `rdc.env` is a free-form string map, so nothing validates the name,
+   and a typo'd key renders into the ConfigMap exactly like a correct one (the general class is
+   tracked in [#735](https://github.com/krateo-platformops/oasgen-provider/issues/735));
+3. the value does not parse as a Go duration (`"2 minutes"`, `"120"`, `"2min"`) — the env
+   reader falls back to the default on a parse error, without an error or a log line.
+
+The only way to tell them apart is a pair of log lines:
+
+| Line | Field | Meaning |
+|---|---|---|
+| `Starting.` | `createOutcomeUnresolvedAfter` | The **parsed flag**, before resolution. Reads `0s` in all three failure cases above. |
+| the escalation `Info` line | `bound` | The **resolved** bound in force. Reads `15m0s` in all three. |
+
+A value that parsed reads the same (e.g. `2m0s`) in **both**. So after setting it, confirm that
+`Starting.` shows the value you set: `0s` there means it was not applied, even though `bound`
+looks sane. `0s` on `Starting.` is correct and expected when you have deliberately not set it;
+it is not a warning.
 
 ## The readiness listener — `rdc.healthProbePort` and `rdc.readinessProbe`
 
