@@ -162,6 +162,83 @@ had nothing to act on. **Bumping a dependency is not the same as using it.**
 **So from 0.86.0 the row above is a plain row.** On 0.85.2 and earlier it never fired, and a consumer
 whose pill never lit was reading a correct integration against a release that could not deliver.
 
+## "drift check N of 5" counts checks, not writes
+
+**The `N` in a `ResourceNotUpToDate` message — `drift check 3 of 5; the same difference as the previous
+check` — is how many times the drift CHECK has reported this same difference. It is not the number of
+update calls sent to the vendor.** The three strings are at `drift.go:153-158`, and the count behind
+them is the `krateo.io/drift-repeats` annotation (`drift.go:35`), which is raised on every observe that
+reports the same signature, whether or not anything was written (`restResources.go:954-959`).
+
+**What a reader may NOT conclude: that `3 of 5` means three updates were issued.** `N` is a check count
+by construction — `recordDriftRepeat` raises it on every observe that reports the same signature,
+without reference to whether an update was issued or what it returned (`restResources.go:954-959`).
+While unlatched the two numbers do coincide, because a reported difference is what makes the reconciler
+call Update; but that is an artefact of the path, not a property of the counter, and nothing in the code
+maintains the write count that would make it a guarantee.
+
+**What a reader MAY conclude: an upper bound, and it is `N` itself.** On `drift check 3 of 5` at most
+three updates were issued for this difference. **That the writes stop at 4 is MEASURED, by two fleets.**
+`github-provider-kog` (BranchProtection, RDC 0.90.0, a `bypass_pull_request_allowances` difference no
+update could fix) read the controller's outgoing HTTP log: the create, then updates 1-4 one per
+3-minute resync, then three further resyncs with no PUT at all, while their harness read `repeats 5`
+and then `repeats 7` against the same four updates. `openstack-nova-operator-kog` reproduced it
+independently (ComputeQuota, oasgen 1.5.1, a stand-in that made drift report every pass):
+`writes_total=4`, the latch seen, and a control with the object populated gave 0 writes and no latch.
+
+**That `N` is only ever 1 to 4, never 5, has two warrants, and they are kept apart.**
+
+- **From the code:** `N` cannot reach 5 because `driftProgress` has one non-test call site,
+  `restResources.go:995`, below the latch at `:944` (`driftLatched`, `drift.go:163`,
+  `repeats >= maxDriftRepeats`, `drift.go:42`), which returns `ResourceUpToDate: true` at `:989` so no
+  update is queued. That is a proof from the code's structure, not an induction from samples. The
+  check that reaches the ceiling never prints `5 of 5`; the message changes instead. The denominator is
+  printed so a reader can see the count climbing toward something (`drift.go:142-143`), not because `N`
+  can reach it.
+- **From one cluster window:** at oasgen 1.5.1, over a 1260s window (run 46442099418), the progress
+  string read `drift check 1 of 5` at +0s, `2 of 5` at +125s, `3 of 5` at +311s and `4 of 5` at +482s,
+  with no `5 of 5`, and the post-latch message appeared in its place at +669s. That is **measured over
+  one window**; four values in one window do not prove the claim for all windows, and the measurement is
+  consistent with the code claim, not a proof of it. The same arm at 1.5.2 returned identical numbers
+  (4 writes, latch seen, sequence 1 to 4, no ceiling), so nothing in 1.5.2 couples to the drift path,
+  and the measurement holds across those two releases.
+
+**From 5 on the reason is `DriftNotConverging` and the count has no ceiling.** Its detail prints "the
+same difference has been reported on %d consecutive checks" (`drift.go:121-125`), and the number keeps
+climbing — 5, 6, 7 — while writes stay fixed at 4. **That is the checks-versus-writes distinction stated
+by the controller itself.** In the 1.5.1 run above, the first message after the last progress string, at
++669s, read verbatim:
+
+> field quota_set: object is set in the custom resource but empty on the remote; the same difference has
+> been reported on 5 consecutive checks and the update did not resolve it, so it will not be issued again
+> for this difference. The usual cause is a request/response shape divergence in the API description,
+> fixable with responseTransform on the observe verb
+
+while the stand-in vendor's own request log recorded **4 writes**. An operator reading `describe` sees 5
+and an operator counting PATCHes sees 4. The message is also actionable, not only descriptive: it names
+its remedy. Event occurrence counts from that arm are unmeasured: the `count` field was absent on every Event
+object at that runtime, so occurrences were assumed equal to objects, not read, and an absent field
+and a field equal to 1 are different readings. The code comment that records the measurement says
+"4 update PUTs; the message's count read 5 at the latch and 7 two resyncs later, with no further PUTs"
+(`restResources.go:958-959`). **A number above 5 on that string is not a bug.**
+
+**The progress string exists from 1.1.0 and later, and below that its absence is a fact about the version,
+not about the resource.** Counting the literal `drift check %d of %d` in `drift.go` per tag: 1.0.0 has 0
+(6895 bytes), 1.1.0 has 3 (10042 bytes), and 1.2.0 and 1.5.1 read the same 3 and 10042. Everything it
+describes predates it: at 1.0.0 `maxDriftRepeats = 5` is at `drift.go:42`, the repeat counting and the
+latch are at `restResources.go:924` and `:929`, and the reasons `DriftNotConverging` and
+`ResourceNotUpToDate` are set at `restResources.go:951` and `:979`. So on a provider older than 1.1.0 the
+latch and both reasons work while a search for the string returns a zero that reads as "no drift was
+ever detected". **A check that looks for it should report VOID, not zero, on an older provider.** The
+byte sizes are why the boundary is easy to get wrong: `drift.go` stops changing at 1.1.0, so every tag
+from 1.2.0 on reads the same, and a sample that skips 1.1.0 lands on whichever tag it happened to
+test; a boundary claim needs the tag immediately below it.
+
+**The doc can state a bound and must not state a figure.** Updates-issued is, in the code's own words,
+"a DIFFERENT quantity that nothing tracks", and the controller "does not try to report it"
+(`restResources.go:961-964`). A consumer fleet measured `drift-repeats=1` across 131 samples, so the
+distinction only bites when a difference is genuinely stuck.
+
 ## Where there is deliberately NO condition
 
 **Deletion of a CR whose existence is permanently unanswerable reports through an `unstructured-runtime`

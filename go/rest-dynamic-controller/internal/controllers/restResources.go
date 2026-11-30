@@ -955,8 +955,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 				// increments on every observe reporting the same signature -- including the one that
 				// latches, and every one after it, when no update is being issued at all. So "the update
 				// has been issued N times" overstated it by one at the moment of latching and then kept
-				// climbing while the number of updates stayed fixed: github-provider-kog measured 4
-				// update PUTs against a message that said 5, and 7 a little later.
+				// climbing while the number of updates stayed fixed: github-provider-kog measured:
+				// 4 update PUTs; the message's count read 5 at the latch and 7 two resyncs later, with no further PUTs.
 				//
 				// The event a few lines below has always phrased this same number correctly, which is
 				// why only one string changes here. Updates-issued is a DIFFERENT quantity that nothing
