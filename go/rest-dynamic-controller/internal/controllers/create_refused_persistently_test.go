@@ -216,7 +216,7 @@ func TestBothCreatePathsReportTheRefusal(t *testing.T) {
 	// PARSE CONTROL: the file read is the one with the create paths in it. Without this a wrong path
 	// would make the counts below 0 and the assertions would fail for the wrong reason.
 	require.Contains(t, src, "func NewHandler(", "the file read does not look like restResources.go")
-	classifications := strings.Count(src, "createRefusedWithoutCreating(code)")
+	classifications := strings.Count(src, "createNotCommitted(clientInfo.Resource.VerbsDescription,")
 	require.Equal(t, 2, classifications,
 		"the number of create paths that classify a refusal changed. Every one of them needs to RETURN "+
 			"the condition, or it appears on some installs and not others depending on which path sent "+

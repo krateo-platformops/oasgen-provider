@@ -1737,7 +1737,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 			}
 
 			if errors.Is(derr, errDispatchReachedTheVendor) {
-				if code := externalStatusCode(nil, derr); createRefusedWithoutCreating(code) {
+				if code := externalStatusCode(nil, derr); createNotCommitted(clientInfo.Resource.VerbsDescription, string(apiaction.Dispatch), code, derr, mg, log) {
 					log.Debug("Classifying the dispatch error as definitely-not-committed, so the runtime "+
 						"retries directly instead of confirming the negative first", "status", code)
 					return controller.CreateResult{
@@ -1954,7 +1954,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		// A ResultCreator reporting Requested=false already counts as not committed in the runtime, so
 		// the "nothing was sent" cases -- an endpoint refusal, a policy rejection -- are not wrapped here
 		// either. Wrapping them would be a second source of truth for the same fact.
-		if code := externalStatusCode(&response, err); createRefusedWithoutCreating(code) {
+		if code := externalStatusCode(&response, err); createNotCommitted(clientInfo.Resource.VerbsDescription, string(apiaction.Create), code, err, mg, log) {
 			log.Debug("Classifying the create error as definitely-not-committed, so the runtime retries "+
 				"directly instead of confirming the negative first", "status", code)
 			return controller.CreateResult{

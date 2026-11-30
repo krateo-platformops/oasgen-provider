@@ -352,6 +352,12 @@ type JQProgram struct {
 	Entrypoint string `json:"entrypoint,omitempty"`
 }
 
+// ConflictNotCreatedMatcher mirrors the API type of the same name.
+type ConflictNotCreatedMatcher struct {
+	Path   string   `json:"path"`
+	Equals []string `json:"equals"`
+}
+
 type VerbsDescription struct {
 	// Name of the action to perform when this api is called
 	Action string `json:"action"`
@@ -434,6 +440,15 @@ type VerbsDescription struct {
 	// is the RAW body: for get, the whole GET body (e.g. .items|length==0); for findby, the single matched
 	// item (a no-match already yields not-found), e.g. a tombstone .status == "deleted".
 	NotFoundBody *JQProgram `json:"notFoundBody,omitempty"`
+	// ConflictNotCreated lists exact-equality tests against a 409 response body that mean "nothing was
+	// created" (issue 1013). Consulted only on a 409 answered to create or dispatch; nil is today's
+	// behaviour.
+	//
+	// MIRRORS the API type. This is the copy that matters: the controller decodes THIS struct with one
+	// lenient json.Unmarshal, so a field present only on the API type parses, validates, appears in the
+	// CRD and does nothing -- with no test failing. TestConflictNotCreatedSurvivesTheMirror decodes a
+	// real RestDefinition through Get to hold that line.
+	ConflictNotCreated []ConflictNotCreatedMatcher `json:"conflictNotCreated,omitempty"`
 	// Async declares long-running-operation handling for this mutating verb.
 	Async *AsyncConfig `json:"async,omitempty"`
 	// PartialFields names top-level spec fields this verb's body carries as a PARTIAL VIEW of what the
