@@ -16,6 +16,7 @@ import (
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/plumbing/kubeutil/eventrecorder"
+	"github.com/krateo-platformops/plumbing/managementpolicy"
 	"github.com/krateo-platformops/plumbing/ptr"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller/builder"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
@@ -638,6 +639,29 @@ func main() {
 		os.Exit(1)
 	}
 	opts = append(opts, builder.WithExternalCreateRecoveryGracePeriod(createRecoveryGrace))
+
+	// THE DECLARED VERBS (#1012), read the same way and for the same reason: once, at startup, for the one
+	// kind this process serves. The runtime asks the handler on EVERY pass, before its rate-limit gate, so
+	// the answer must be held, not fetched. Without this call the handler declares nothing, the runtime
+	// assumes every verb, and a kind with no update verb gets Update called (a nil return the runtime
+	// reads as success) and a kind with no create verb fails in the client build. Nothing fails, which is
+	// why TestMainHandsTheDeclaredVerbsToTheHandler asserts the call site.
+	//
+	// A definition that cannot be read exits rather than falling back to nil: nil lets the policy alone
+	// authorise a verb the API may not declare. LIMIT: fixed for the life of the process, like the window.
+	declaredVerbs, err := getter.DeclaredVerbs(ctx, swg, gvr)
+	if err != nil {
+		log.Error(err, "Reading the declared verbs from the RestDefinition.")
+		os.Exit(1)
+	}
+	if h, ok := handler.(interface {
+		SetDeclaredVerbs([]managementpolicy.Verb)
+	}); ok {
+		h.SetDeclaredVerbs(declaredVerbs)
+	} else {
+		log.Debug("The handler does not accept declared verbs; the runtime assumes every verb")
+	}
+	log.Info("Declared verbs", "verbs", declaredVerbs, "nilMeansNoVerbInformation", true)
 	log.Info("Create-recovery grace period", "window", createRecoveryGrace, "zeroMeansRuntimeDefault", true)
 
 	controller, err := builder.Build(ctx, builder.Configuration{

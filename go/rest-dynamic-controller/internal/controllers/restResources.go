@@ -11,6 +11,7 @@ import (
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
+	"github.com/krateo-platformops/plumbing/managementpolicy"
 	customcondition "github.com/krateo-platformops/rest-dynamic-controller/internal/controllers/condition"
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/apiaction"
@@ -143,6 +144,9 @@ type handler struct {
 	// when -otel-logs-enabled is off; audit.Emitter is nil-safe by design, so every call site is an
 	// unconditional Emit with no guard.
 	auditEmitter *audit.Emitter
+	// declaredVerbs is the verb set the RestDefinition declares, held for the life of the process (see
+	// DeclaredVerbs). nil is "no verb information".
+	declaredVerbs []managementpolicy.Verb
 }
 
 // SetEventRecorder wires a Kubernetes Event recorder used to emit Events on the
