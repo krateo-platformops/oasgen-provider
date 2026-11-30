@@ -687,7 +687,12 @@ type VerbsDescription struct {
 	//   are compared exactly as before.
 	// Set 'caseFold' only when the vendor documents case-insensitive uniqueness: on a case-sensitive vendor
 	// it can adopt the wrong one of two objects that differ only in case.
-	// This affects identifier matching ONLY, never drift detection.
+	// The fold applies to this findby verb's declared identifier paths only, in two places: findby matching
+	// (both the spec lookup and the status fallback) and the drift comparison. Every other spec field is
+	// still compared exactly. Without the drift half, an adopted resource would read as drifted on the next
+	// Observe under compareScopeFullSpec (the default) and issue an update every pass. Known limitation: the
+	// fold applies at scalar leaf paths only, so an identifier resolving to a string inside an array element
+	// folds in matching but not in drift.
 	// +kubebuilder:validation:Enum=exact;caseFold
 	// +optional
 	IdentifierComparison string `json:"identifierComparison,omitempty"`
