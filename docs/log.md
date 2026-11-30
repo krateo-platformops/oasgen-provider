@@ -26,6 +26,129 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-30 — 1.6.0
+
+**One new opt-in field on the RestDefinition, `conflictNotCreated`, and one message-text fix, both in the
+rest-dynamic-controller and the provider; a consumer pinning a 409-answering vendor should read the first,
+and anyone matching on the `ExistenceAnswerable=False` message text should read the second.** The shipped
+RestDefinition CRD grows from **214,851 to 218,311 bytes** (+3,460), and both copies
+(`helm/oasgen-provider-crds/templates/ogen.krateo.io_restdefinitions.yaml` and
+`go/oasgen-provider/crds/ogen.krateo.io_restdefinitions.yaml`) stay byte-identical (`cmp` clean). The render
+service is unchanged. `retracted-versions.yaml` has no entry for 1.6.0, and this release does not touch the
+1.0.1 retraction; its prune is still in this release as it was in 1.1.0, so read that entry before pinning
+anything above 1.0.0.
+
+Two commits since 1.5.2, one per change.
+
+**Not verified on a cluster.** Nothing in this release is measured on a cluster. #1031 has unit and
+integration CI only. #1030's guard proves that the runtime releases the finalizer **in a fake-client test**,
+not on a real cluster.
+
+### A 409 body can say nothing was created, per verb and by exact match (#1031, relates to #1013)
+
+A new per-verb field, **`conflictNotCreated`**, is a list of `{path, equals}` matchers on a `create` (or
+`dispatch`) verb. `path` is a dotted property path into the vendor's 409 body (such as `.typeKey`) and `equals`
+is a list of **exact** strings; any match is enough. When one matches, the create is classified as refused
+without creating and is retried, instead of stranding at `Ready=False` / `CreateOutcomeUnknown`.
+
+**Absent, nothing changes.** The field's zero value is nil, and a nil list classifies nothing, so a 409 is
+never classified by default. It stays ambiguous exactly as before, because some vendors answer 409 *because
+the resource now exists*.
+
+> **Consumer-facing: an author on a pre-1.6.0 provider gets the field silently PRUNED, not refused.** The
+> shipped CRD contains **0** occurrences of `additionalProperties: false`, so the apiserver drops an unknown
+> `conflictNotCreated` without an error. An author who applies the field to an older provider may believe the
+> knob is active when it is not. Install 1.6.0 (the CRD chart first) before relying on it.
+
+> **Consumer-facing: the wrong 409 value is dangerous.** List only values the vendor documents as "nothing
+> was created". Azure DevOps answers 409 with `FeedNotReleasedException` (nothing created) alongside
+> `FeedNameAlreadyExistsException` and `EnvironmentExistsException` (the resource **EXISTS**), all under the
+> same status and the same top-level `typeKey` of a JSON body (measured on a real Azure DevOps org by a
+> consumer fleet). An author who lists a sibling reclassifies "it exists" as "nothing created", the create is
+> retried, and **a duplicate can result.**
+
+> **Consumer-facing: not covered.** A create delegated through `createApiRef` is **not** covered: the status
+> seen there is the RESTAction's, not the vendor's, so the field has no effect on it. This is documented in the
+> field description and in `docs/api.md`.
+
+**Cause.** A 409 cannot be classified from the status code alone, so the classification had to come from the
+body, and had to be impossible to widen by accident. Three decisions carry the safety, each in code:
+
+- **The 409 gate is in code, not in the schema.** `conflictBodyShowsNotCreated` returns false for any other
+  status before it reads the body (`conflict_not_created.go:44-45`, and again at `:121`), so no declaration can
+  widen this to a 5xx, where the vendor may have committed and lost the acknowledgement.
+- **Matching is exact equality only.** There is no prefix, substring or regex. That is deliberate: the syntax
+  having no way to express a pattern **is** the safety argument, because a pattern that caught
+  `FeedNotReleasedException` would catch its siblings.
+- **Every failure to read is "no match"**, the direction that costs one existence check instead of a duplicate:
+  a body that is not JSON, one truncated at 2048 bytes, a path that does not resolve, a value that is not a
+  string.
+
+The field is capped at 8 entries (`MaxItems=8`), and the rest-dynamic-controller's own getter carries a mirror
+type, held equal to the provider's by a mirror test.
+
+**A gap this change closed along the way.** It adds `logVendorBody(log, "dispatch", mg, err)`
+(`dispatch.go:444`), because **the dispatch path had never logged the vendor body**. An author reading a 409
+needs that body to find the value to list, so the field would have been unusable on `dispatch` without it.
+It also means issue #557's census of verbs that did not log the vendor body was **incomplete**: it named only
+`delete`, and `dispatch` was a second.
+
+### The `ExistenceAnswerable=False` message no longer tells operators to annotate before deleting (#1030, relates to #1027)
+
+The condition message said a stranded CR *"cannot be deleted without first annotating
+`krateo.io/deletion-policy=orphan`"*. **That was false on arrival, and has never been true in any released
+version that emits it.** It now says what happens: the CR strands until someone verifies by hand, **a delete
+still releases the finalizer, and the external resource is kept, not deleted.** A guard test proves the
+release (below).
+
+> **Consumer-facing: the message text changed.** Anyone matching on the old clause, or acting on its advice,
+> should re-check. Two consumer fleets were asked and **neither matches on the old clause**, so no consumer
+> check is known to break; the change is recorded here so anyone else can check. No condition type, reason
+> or status changes, only the `message` string.
+
+**Cause, and exactly when it began.** The clause is in `existenceUnanswerableCondition`
+(`unanswerable_existence.go:155`). Measured per tag, with the `unstructured-runtime` version each tag's
+`go/rest-dynamic-controller/go.mod` pins:
+
+| tag | `cannot be deleted without` | pinned `unstructured-runtime` |
+|---|---|---|
+| 0.83.0 | absent | v1.27.1 |
+| 0.84.0 | absent | v1.27.1 |
+| 0.85.0 | absent | v1.28.1 |
+| 0.85.2 | absent | v1.30.0 |
+| 0.86.0 | **present (first appearance)** | v1.32.1 |
+
+**The clause did not become false through a dependency bump.** In that same 0.86.0,
+`markIfPermanentlyUnanswerable` goes from absent to present (4 lines outside its wiring test) and
+`ExistenceAnswerable` goes from absent to present (13 lines outside `docs/log.md`). The runtime's
+`releaseUnanswerableOnDelete` appears at exactly **v1.32.0** (absent at v1.31.0), but it is gated on
+`IsExistenceUnanswerable(obsErr)` (`worker.go:811-813` at v1.32.0 and v1.32.1), and **nothing produced such an
+error until our own 0.86.0.** So the clause and the marking that falsifies it shipped in **one release, against
+a runtime that already had the release path.** A consumer fleet's measurement of a 300-second wait on 0.84.0
+is consistent with this: 0.84.0 had no marking, so nothing was unanswerable and nothing released.
+
+An earlier account, that a later runtime bump falsified the message, was wrong and was corrected in the pull
+request; this entry carries the measured account.
+
+**The guard.** A new rest-dynamic-controller test (`unanswerable_delete_release_test.go`) drives the **real**
+runtime controller (`New` + `Run` over a fake dynamic client) with our own unanswerable marker, deletes the CR
+with **no** orphan annotation, and asserts that the finalizer is released and `Delete` is not called. A control
+arm with a transient error asserts the finalizer is **kept**, so a harness that releases everything cannot pass.
+The oasgen test now requires the new clause and forbids the old. The guard also catches a later runtime bump
+that removes the release. **It is a fake-client test**: it proves the controller's behaviour against the
+runtime's code, not on a cluster.
+
+A second commit inside the same pull request fixed the guard's own fixture. It hung both tests at exactly
+10.00s under CI's `-tags=unit,integration`, because client-go reads its `KUBE_FEATURE_*` variables once, at the
+first `Enabled()` call in the process, and earlier tests under the integration tag had already built real
+informers, so the `t.Setenv` was silently ignored. The fixture now sets the `WatchListClient` gate through its
+`Set` path, and the setup gate reports the Observe count and elapsed time so "never started" and "too slow"
+are distinguishable from the message alone.
+
+**What this closes in 1.5.2's log.** The open item in the 1.5.2 entry for `docs/restdefinition-conditions.md`
+(the message "still instructs annotating `krateo.io/deletion-policy=orphan`", tracked as #1027) is resolved by
+this change. That entry's text stands as written for 1.5.2.
+
 ## 2026-11-30 — 1.5.2
 
 **One behaviour change, in the rest-dynamic-controller, that a consumer asserting on Ready reasons or event
