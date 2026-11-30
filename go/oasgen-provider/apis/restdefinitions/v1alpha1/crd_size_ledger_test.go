@@ -23,6 +23,12 @@ import (
 // strictness: the CRD has no `additionalProperties: false` anywhere (0 occurrences), so an unknown field
 // is pruned rather than refused -- a separate property this test does not touch.
 //
+// WHICH FIGURE THE PERCENTAGES USE, AND WHY: both are computed from the compact JSON size, not from the
+// YAML size this test asserts. The apiserver's request body is JSON, so the YAML size on disk is not what
+// the 3 MiB cap measures; and kubectl writes the serialised JSON object into last-applied-configuration,
+// not the YAML text, so the same holds for the annotation cap. Recomputing either percentage from the
+// YAML would overstate it by about 55% and measure nothing that is ever sent or stored.
+//
 // CONTEXT FOR THE NUMBER, not part of the assertion. What was established, from where, and WHICH INSTALL
 // PATH each limit governs (a limit that exists upstream is not automatically one on our path):
 //
