@@ -198,8 +198,27 @@ be a bug".
 The `False` condition's message (built at `:161`-`:168`) says a stranded CR "cannot be deleted without
 first annotating krateo.io/deletion-policy=orphan". The reconcile-branch map above says that, with the
 runtime pinned here, a delete of such a CR releases the finalizer without the annotation (measured on
-1.4.0 by the consumer). The message predates that behaviour; it is left as shipped, and this page
-records the disagreement rather than resolving it.
+1.4.0 by the consumer). Tracked as #1027; the Go is left as shipped, and this page records the
+disagreement rather than resolving it.
+
+**The message was TRUE when written and has been stale for the entire 1.x line.** It is not an
+authoring error but a string falsified by a dependency bump, with no edit on either side. Measured in
+the `unstructured-runtime` module cache, with a control (`externalResourceExists` is present in every
+tree searched, so the grep reached each one):
+
+```
+releaseUnanswerableOnDelete in unstructured-runtime:
+  v1.30.0   ABSENT
+  v1.32.0   PRESENT          (also present in v1.35.1 and v1.36.0)
+
+oasgen pins (go/rest-dynamic-controller/go.mod at each tag):
+  1.1.0 -> v1.35.1    1.2.0, 1.3.0 -> v1.36.0    1.4.0, 1.5.0, 1.5.1 -> v1.38.1
+```
+
+The annotate-required behaviour was measured at runtime v1.27.1 (oasgen 0.84.0), per issue 740 (cited, not
+re-read here); every 1.x
+tag pins a runtime past v1.32.0. **A guard over authored text cannot catch this class**, because the
+text did not change: the behaviour under it did.
 
 ## How to regenerate the facts on this page
 
