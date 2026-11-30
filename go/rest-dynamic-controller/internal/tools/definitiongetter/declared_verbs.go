@@ -24,6 +24,14 @@ import (
 // verb as well: it performs the write without an OAS verb for it, and withholding it here would turn a
 // working kind into "UpdateNotDeclared". observeApiRef contributes Observe.
 //
+// WHY THESE ROWS ARE NOT DEAD WEIGHT (they are absent from the issue's four-row table): handler.Update calls
+// cs.For(update) BEFORE it checks UpdateApiRef, and clientSet.oasPathFor falls back to the definition-level
+// c.info.URL when no verb names an oasPath. So for a kind with an updateApiRef and no update verb the client
+// builds, Update reaches the UpdateApiRef branch, and the kind works today. Dropping the row would make the
+// runtime withhold Update (Ready=True/UpdateNotDeclared) from a kind that updates. Same for create and
+// delete. Tests: TestAKindWithAnUpdateApiRefAndNoUpdateVerbStillHasUpdateCalled (end to end) and the
+// *ApiRef rows of TestDeclaredVerbsOfMapsEachAction.
+//
 // THE THREE ANSWERS THE RUNTIME DISTINGUISHES, and which this returns:
 //
 //   - (nil, nil): the resource declares no action and no RESTAction at all, so there is no verb

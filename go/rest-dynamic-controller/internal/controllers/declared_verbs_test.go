@@ -282,6 +282,34 @@ func TestControlTheSameDriftWithUpdateDeclaredCallsUpdateAndRecordsTheEvent(t *t
 	assert.True(t, run.rec.has("UpdatedExternalResource"), "CONTROL: the instrument must be able to see the event")
 }
 
+// THE ROW THE ISSUE'S TABLE DOES NOT HAVE, AND WHY IT IS REQUIRED. A kind with an updateApiRef and NO update
+// verb works today: Update() calls cs.For(update) first, clientSet.oasPathFor falls back to the
+// definition-level c.info.URL when no verb names an oasPath, so the client builds and Update() reaches the
+// UpdateApiRef branch. A set built from verbsDescription alone would omit Update for it, the runtime would
+// set Ready=True/UpdateNotDeclared, and a working kind would silently stop updating.
+func TestAKindWithAnUpdateApiRefAndNoUpdateVerbStillHasUpdateCalled(t *testing.T) {
+	verbs, err := getter.DeclaredVerbsOf(getter.Resource{
+		VerbsDescription: []getter.VerbsDescription{{Action: "get"}, {Action: "create"}, {Action: "delete"}}, // NO update verb
+		UpdateApiRef:     &getter.ApiRef{},
+	})
+	require.NoError(t, err, "SETUP: the fixture must map")
+	h := &handler{}
+	h.SetDeclaredVerbs(verbs)
+	p := &dvProbe{handler: h, observation: drifted}
+
+	run := runController(t, p, func(r *dvRun) bool {
+		c := condOf(r.cr(t), condition.TypeReady)
+		return p.updated.Load() > 0 || (c != nil && c.Reason == managementpolicy.ReasonUpdateNotDeclared)
+	}, 500*time.Millisecond)
+
+	assert.GreaterOrEqual(t, p.updated.Load(), int32(1), "SUBJECT: a kind that updates through updateApiRef must have Update called")
+	assert.True(t, run.rec.has("UpdatedExternalResource"))
+	ready := condOf(run.cr(t), condition.TypeReady)
+	if ready != nil {
+		assert.NotEqual(t, managementpolicy.ReasonUpdateNotDeclared, ready.Reason, "SUBJECT: a working kind was reported UpdateNotDeclared")
+	}
+}
+
 // THE CREATE HALF.
 func TestAKindDeclaringNoCreateVerbNeverHasCreateCalledAndSaysSo(t *testing.T) {
 	p := probeFor(t, absent, true, "get", "update", "delete") // NO create
