@@ -192,15 +192,26 @@ rdc:
 
 The only way to tell them apart is a pair of log lines:
 
-| Line | Field | Meaning |
-|---|---|---|
-| `Starting.` | `createOutcomeUnresolvedAfter` | The **parsed flag**, before resolution. Reads `0s` in all three failure cases above. |
-| the escalation `Info` line (`create outcome escalated`) | `bound` | The **resolved** bound in force. Reads `15m0s` in all three. |
+| Line | Field | Representation | Unset (or any of the three mistakes) | `2m` set and parsed |
+|---|---|---|---|---|
+| `Starting.` | `createOutcomeUnresolvedAfter` | **integer nanoseconds** — the parsed flag, before resolution | `0` | `120000000000` |
+| the escalation `Info` line (`create outcome escalated`) | `bound` | **duration string** — the resolved bound in force | `15m0s` | `2m0s` |
 
-A value that parsed reads the same (e.g. `2m0s`) in **both**. So after setting it, confirm that
-`Starting.` shows the value you set: `0s` there means it was not applied, even though `bound`
-looks sane. `0s` on `Starting.` is correct and expected when you have deliberately not set it;
-it is not a warning.
+The two fields use **different representations**, so they never look alike. Useful
+conversions: `60s` = `60000000000`, `2m` = `120000000000`, `15m` = `900000000000`.
+
+After setting `2m`, `Starting.` must read `120000000000` and the escalation line's `bound` must
+read `2m0s`. A `0` on `Starting.` means the value was not applied, even though `bound` looks
+sane (`15m0s`). `0` on `Starting.` is correct and expected when you have deliberately not set
+it; it is not a warning.
+
+Anyone parsing `Starting.`'s field should expect an **integer**, not a duration string: a parser
+that accepts only Go duration strings will reject `0` and lose the value. (A consumer's
+measurement was voided on exactly this.) The nanosecond form is consistent but incidental: it
+follows from the duration fields on that log call not calling `.String()` (the sibling
+`maxErrorRetryInterval`, `minErrorRetryInterval` and `otelExportInterval` print as `90000000000`,
+`1000000000` and `30000000000`), not from a deliberate format choice. Adding `.String()` there
+would look like a readability improvement and would silently break every such parser.
 
 #### The escalation log line
 
