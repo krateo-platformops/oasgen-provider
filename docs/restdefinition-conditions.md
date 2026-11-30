@@ -66,9 +66,11 @@ which branch `rest-dynamic-controller` and `unstructured-runtime` take.
 escalation call site is reachable**: `:872` requires `Undetermined`, and `:920` returns before `:947`.
 The consequences, all code-derived from that map and then measured as described below:
 
-- **A kind with `ExistenceAnswerable=False` never shows `CreateOutcomeUnresolved` or
-  `DeletionWaitsOnCreateOutcome`**, both of which are produced by the escalation. The converse is the
-  useful diagnostic: observing either reason is positive evidence that the kind was *answerable*.
+- **A CR of a kind whose RestDefinition has `ExistenceAnswerable=False` never shows
+  `CreateOutcomeUnresolved` or `DeletionWaitsOnCreateOutcome`** (reasons on the CR, written by the
+  runtime; `ExistenceAnswerable` is on the RestDefinition), both of which are produced by the
+  escalation. The converse is the useful diagnostic: observing either reason on a CR is positive
+  evidence that the kind was *answerable*.
 - **A stuck create stays at `Ready=False/CreateOutcomeUnknown`** with the permanent message
   ("and never will"), the create-pending marker kept, no create retried and so no duplicate possible.
 - **A delete releases the finalizer without calling the handler's Delete**, and the runtime records one
@@ -131,8 +133,8 @@ rests on that run.
 ## The version boundary: when the prediction did not hold
 
 **On 1.4.0 through 1.5.1, `ExistenceAnswerable=False` predicted the branch except while client-info
-resolution was failing.** In that window a kind with `ExistenceAnswerable=False` could transiently show
-`CreateOutcomeUnresolved`, then revert to `CreateOutcomeUnknown` on the next successful pass. The
+resolution was failing.** In that window a CR whose RestDefinition had `ExistenceAnswerable=False` could
+transiently show `CreateOutcomeUnresolved`, then revert to `CreateOutcomeUnknown` on the next successful pass. The
 consumer's third arm (Milestone) escalated on its first pass because the credential Secret was
 unreadable, and reverted 169 s later.
 
@@ -154,12 +156,14 @@ tag.**
 
 ## What would be a bug
 
-Seeing `CreateOutcomeUnresolved` or `DeletionWaitsOnCreateOutcome` on a kind with
-`ExistenceAnswerable=False` is **reportable, not expected**, outside the credential window above (a
-released version, with the credential Secret unreadable, reverting on a later successful pass). Check
-first that the kind really is `False` *at that moment*, and that the RestDefinition was not edited since
-(the condition is cleared when a document is fixed). If it persists after a successful pass, or appears
-on a build that includes `284a422`, file it with the CR's conditions and the RDC log.
+Seeing `CreateOutcomeUnresolved` or `DeletionWaitsOnCreateOutcome` on a **CR** whose **RestDefinition**
+reports `ExistenceAnswerable=False` is **reportable, not expected**, outside the credential window above
+(a released version, with the credential Secret unreadable, reverting on a later successful pass). The
+two conditions live on different objects: `ExistenceAnswerable` on the RestDefinition, the other two on
+the CR. Check first that the RestDefinition's condition really is `False` *at that moment* (see
+"Reading it across a fleet"), and that the RestDefinition was not edited since (the condition is cleared
+when a document is fixed). If it persists after a successful pass, or appears on a build that includes
+`284a422`, file it with the RestDefinition's conditions, the CR's conditions and the RDC log.
 
 ## Which conditions on a RestDefinition are not ours
 
@@ -189,7 +193,7 @@ kubectl get restdefinitions -A -o jsonpath='{range .items[*]}{.metadata.namespac
 ```
 
 To list only the unanswerable kinds, pipe through `grep ExistenceUnanswerable`. A kind that is
-`False/ExistenceUnanswerable` and has a CR at `Ready=False/CreateOutcomeUnknown` is the stable,
+`False/ExistenceUnanswerable` on its RestDefinition and has a CR at `Ready=False/CreateOutcomeUnknown` is the stable,
 expected shape described above; the same CR at `CreateOutcomeUnresolved` is the case under "What would
 be a bug".
 
