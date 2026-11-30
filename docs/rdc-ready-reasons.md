@@ -178,18 +178,27 @@ call Update; but that is an artefact of the path, not a property of the counter,
 maintains the write count that would make it a guarantee.
 
 **What a reader MAY conclude: an upper bound, and it is `N` itself.** On `drift check 3 of 5` at most
-three updates were issued for this difference. **`N` is only ever 1 to 4, never 5**: `driftProgress` is
-called at `restResources.go:995`, below the latch at `:944` (`driftLatched`, `drift.go:163`,
-`repeats >= maxDriftRepeats`, `drift.go:42`), which returns `ResourceUpToDate: true` at `:989` so no
-update is queued. The check that reaches the ceiling therefore never prints `5 of 5`; the message
-changes instead. The denominator is printed so a reader can see the count climbing toward something
-(`drift.go:142-143`), not because `N` can reach it.
+three updates were issued for this difference. **That the writes stop at 4 is MEASURED, by two fleets.**
+`github-provider-kog` (BranchProtection, RDC 0.90.0, a `bypass_pull_request_allowances` difference no
+update could fix) read the controller's outgoing HTTP log: the create, then updates 1-4 one per
+3-minute resync, then three further resyncs with no PUT at all, while their harness read `repeats 5`
+and then `repeats 7` against the same four updates. `openstack-nova-operator-kog` reproduced it
+independently (ComputeQuota, oasgen 1.5.1, a stand-in that made drift report every pass):
+`writes_total=4`, the latch seen, and a control with the object populated gave 0 writes and no latch.
+
+**That `N` is only ever 1 to 4, never 5, is DERIVED FROM THE CODE and has not been measured.** Neither
+fleet has a capture of a literal `5 of 5`, nor a per-pass record of the progress string at 1 to 4;
+nothing they saw contradicts it. `driftProgress` is called at `restResources.go:995`, below the latch
+at `:944` (`driftLatched`, `drift.go:163`, `repeats >= maxDriftRepeats`, `drift.go:42`), which returns
+`ResourceUpToDate: true` at `:989` so no update is queued. The check that reaches the ceiling therefore
+never prints `5 of 5`; the message changes instead. The denominator is printed so a reader can see the
+count climbing toward something (`drift.go:142-143`), not because `N` can reach it.
 
 **From 5 on the reason is `DriftNotConverging` and the count has no ceiling.** Its detail prints "the
 same difference has been reported on %d consecutive checks" (`drift.go:121-125`), and the number keeps
-climbing — 5, 6, 7 — while writes stay fixed at 4. github-provider-kog measured exactly that: "4
-update PUTs against a message that said 5, and 7 a little later" (`restResources.go:958-959`). **A number
-above 5 on that string is not a bug.**
+climbing — 5, 6, 7 — while writes stay fixed at 4. The code comment that records the measurement says
+"4 update PUTs; the message's count read 5 at the latch and 7 two resyncs later, with no further PUTs"
+(`restResources.go:958-959`). **A number above 5 on that string is not a bug.**
 
 **The doc can state a bound and must not state a figure.** Updates-issued is, in the code's own words,
 "a DIFFERENT quantity that nothing tracks", and the controller "does not try to report it"
