@@ -219,6 +219,13 @@ rdc:
   # instead of hiding as punctuation. The controller also logs it loudly once at startup.
   allowAnyHost: false
 
+  # The GENERATED controllers' log level (#1020). Not env.OASGEN_PROVIDER_DEBUG: that one is the manager's.
+  # A boolean -- true selects debug, there is no finer level. Deliberately NOT set here: unset renders
+  # nothing and the controller keeps its own default (false), so an existing release is byte-identical.
+  # When set it WINS over rdc.env.REST_CONTROLLER_DEBUG. The schema refuses a non-boolean.
+  #
+  # debug: true
+
   # Node-local OTLP endpoint for the C8 audit trail (#253).
   #
   # OFF by default, deliberately. When enabled, the generated controllers get an explicit env block

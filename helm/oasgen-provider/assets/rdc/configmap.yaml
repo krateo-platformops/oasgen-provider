@@ -40,6 +40,25 @@ data:
   REST_CONTROLLER_HEALTH_PROBE_PORT: {{ .Values.rdc.healthProbePort | quote }}
   # home should be set to /tmp or any other writable directory to avoid permission issues with helm https://github.com/helm/helm/issues/8038
   HOME: /tmp
+  {{- /*
+  #1020. The generated controller's log verbosity. REST_CONTROLLER_DEBUG is read by main.go as a BOOLEAN
+  (env.Bool): true selects slog.LevelDebug, anything else Info. There is no finer level.
+
+  RENDERED ONLY WHEN rdc.debug IS SET, and values.yaml deliberately does not set it. With the key absent
+  this stanza renders nothing, so the ConfigMap is byte-identical to what it was before the key existed
+  and the controller keeps its own default (false). A schema/values default here would be materialised
+  into the Installer CR and beat this chart's values.yaml -- so the schema carries a TYPE (boolean), not
+  a default.
+
+  PRECEDENCE, deliberately the opposite of the keys above: the declared key WINS over an rdc.env entry
+  for the same variable. The range below skips REST_CONTROLLER_DEBUG when rdc.debug is set, so exactly
+  one line is emitted -- a duplicated ConfigMap key is a parser-dependent outcome, not a decision.
+  */}}
+  {{- if hasKey .Values.rdc "debug" }}
+  REST_CONTROLLER_DEBUG: {{ .Values.rdc.debug | quote }}
+  {{- end }}
   {{- range $key, $value := .Values.rdc.env }}
+  {{- if not (and (eq $key "REST_CONTROLLER_DEBUG") (hasKey $.Values.rdc "debug")) }}
   {{ $key }}: {{ $value | quote }}
+  {{- end }}
   {{- end }}

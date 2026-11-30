@@ -123,6 +123,7 @@ parameterize every instance:
 |---|---|---|
 | `rdc.image.registry` / `rdc.image.repository` | `ghcr.io` / `krateo-platformops/rest-dynamic-controller` | The RDC image. |
 | `rdc.image.tag` | `""` → the chart `appVersion` | **Derived, not pinned.** Empty means the RDC template resolves the tag from `.Chart.AppVersion` (`assets/rdc/deployment.yaml`), so RDC tracks the chart's own version line automatically. This replaced a hand-maintained pin that had to be bumped by hand every release and silently shipped a chart referencing a never-published image ([#62](https://github.com/krateo-platformops/oasgen-provider/issues/62)). It is load-bearing that oasgen-provider and rest-dynamic-controller release in **lockstep at identical versions** — they ship from one tag, so the derived tag always exists. Set an explicit value only to pin an RDC out of lockstep (it must be ≥ `0.12.0`, when the SA-identity env contract landed). |
+| `rdc.debug` | unset | **Bound, not default:** a boolean with no schema default (a non-boolean such as the string `"true"` is refused at install time). Unset renders nothing and the controller keeps its own default, `false`. When set it renders `REST_CONTROLLER_DEBUG` and **wins** over an `rdc.env.REST_CONTROLLER_DEBUG` entry (that entry is then not rendered). Relates to [#1020](https://github.com/krateo-platformops/oasgen-provider/issues/1020). |
 | `rdc.env.*` | `{}` | Extra env rendered into **every** generated RDC ConfigMap (any `REST_CONTROLLER_*` / `OTEL_*` var below). |
 | `rdc.replicaCount`, `rdc.serviceAccount.*`, `rdc.podSecurityContext`, `rdc.securityContext`, `rdc.service.port`, `rdc.resources`, … | chart scaffolding | Applied to every generated RDC Deployment. |
 
@@ -138,7 +139,7 @@ container args by the rendered Deployment; the rest can be set via `rdc.env.*`:
 
 | Env (flag) | Default | Description |
 |---|---|---|
-| `REST_CONTROLLER_DEBUG` (`--debug`) | `false` | Verbose output. |
+| `REST_CONTROLLER_DEBUG` (`--debug`) | `false` | Verbose output: a boolean, `true` selects debug level (nothing finer). Declared chart key: `rdc.debug` (below). This is the generated controllers' switch; `env.OASGEN_PROVIDER_DEBUG` controls the manager. |
 | `REST_CONTROLLER_PRETTY_JSON_DEBUG` (`--pretty-json-debug`) | `false` | Pretty-print JSON bodies in HTTP debug output. |
 | `REST_CONTROLLER_WORKERS` (`--workers`) | `5` | Worker threads. |
 | `REST_CONTROLLER_RESYNC_INTERVAL` (`--resync-interval`) | `3m` | Interval between resyncs. |

@@ -461,6 +461,10 @@
           "default": false,
           "description": "Disable endpoint-allowlist matching entirely. The unconditional refusals (loopback, link-local, multicast, unspecified) still apply."
         },
+        "debug": {
+          "type": "boolean",
+          "description": "Raise the GENERATED controllers' log level to debug (REST_CONTROLLER_DEBUG). This is a boolean, not a level: true selects debug, there is nothing finer. It is NOT env.OASGEN_PROVIDER_DEBUG, which controls the manager. UNSET BY DEFAULT and deliberately without a schema default: when unset nothing is rendered into the generated ConfigMap and the controller falls back to its own default, false (Info). Only a real boolean is accepted -- the string \"true\" is refused at install time. PRECEDENCE: when set, this key WINS over an rdc.env.REST_CONTROLLER_DEBUG entry, which is then not rendered. See issue 1020."
+        },
         "metrics": {
           "type": "object",
           "additionalProperties": false,
