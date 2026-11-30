@@ -26,6 +26,103 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-11-30 — 1.4.0
+
+**Three changes to the rest-dynamic-controller, and the third changes observable behaviour with nothing
+configured.** The first two make an Event the apiserver would have refused reach the user; the third bumps
+`unstructured-runtime` and wires its new create-outcome bound, which adds two Ready=False reasons and moves
+where a recovered Update is dispatched. Two consumer fleets have registered expectations against those
+reasons, so they are stated plainly below. `retracted-versions.yaml` has no entry for 1.4.0, and this
+release does not touch the 1.0.1 retraction; its prune is still in this release as it was in 1.1.0, so read
+that entry before pinning anything above 1.0.0.
+
+Three commits since 1.3.0, one per change. The provider and the render service are unchanged.
+
+### Every handler Event is clamped at 1024 bytes, and two unbounded notes are budgeted (#1005, issues 967, 1001, 1002)
+
+The apiserver refuses an Event note over **1024 bytes** with a 400 and **no retry**, so the Event is lost
+silently. `unstructured-runtime` v1.36.0 clamped its own `recordEvent` (see 1.2.0), but the handler's roughly
+33 Event sites call `h.eventRecorder.Event` directly and never enter it, and plumbing's `APIRecorder.Event`
+passed `e.Message` through unmodified. The fix has two halves, because neither does both jobs.
+
+- **A clamp wrapper installed inside `handler.SetEventRecorder`**, so every call site is covered by
+  construction and a new one is covered without anyone remembering. It uses **the identical marker text the
+  runtime uses**, so a consumer matches one pattern, and the ellipsis is **U+2026** (bytes `e2 80 a6`), not
+  three ASCII dots. It cuts on a rune boundary and logs the full text once at Warn. It cuts the tail, which
+  is where these messages keep their remedy, hence the second half.
+- **Budgets derived from the rendered fixed text, not a hand-maintained constant.** This is the load-bearing
+  part. `remote_only_keys`'s scaffolding had reached **918 bytes of 1024 through ordinary prose edits with
+  nothing reporting it**, and `prune_announce`'s `pruneEventBudget = 700` was wrong *because* it was
+  hand-maintained: it capped `r.Removed` and left `r.Emptied` uncapped. `prune_announce` now caps both with a
+  hard cap, and `remote_only_keys` caps each branch against the room the rendered scaffolding leaves.
+
+**Seven mutation arms, all killed.** **Measured on a consumer fleet before the fix:** the longest `fields`
+value was **83 bytes**, so **21 of 21 announcements had their Event**. The class was latent rather than
+biting there; the budgets exist so that stays true when a longer value arrives.
+
+> Note (2026-11-30): the clamp was not airtight when #1005 merged. `%!s(MISSING)` expansion of a stray `%` in a
+> message happened inside plumbing's `Eventf`, **after** the budget. The runtime bump in the third section
+> below pulls the plumbing fix, which closes it.
+
+### The unmodelled-keys Event is split into one per hazard (#1010)
+
+One Event covered **two different hazards**, and the file's own comment says *"THE TWO CLASSES DIVERGE
+SHARPLY"*:
+
+- a **whole-sent** field, where whether the vendor drops unsent keys is that endpoint's behaviour;
+- a **partial-declared** field, where unexpressed keys are **replayed** from the vendor's current value, so a
+  value the vendor **masks on read** overwrites the real one and the update succeeds.
+
+`UnmodelledKeysPresent` keeps the whole-sent hazard, unchanged. The partial-declared hazard has a new reason,
+**`UnmodelledKeysReplayed`**, with its own prose, remedy and edge-trigger annotation. **The annotations are
+separate, deliberately:** a shared one would re-announce both hazards whenever either changed.
+
+**Measured headroom after the split: 463 bytes for whole-sent (537 fixed) and 573 for replay (427 fixed).
+Fused, a message with both branches firing left 82**, which is what the old `minBothBranchHeadroom` floor
+was guarding. The `log.Info` shape is **unchanged**, with the same message and the same `kind`, `name` and
+`fields` keys, deliberately, because two consumer fleets match on it. **A consumer that matched the Event
+reason `UnmodelledKeysPresent` for a replayed field will see it under `UnmodelledKeysReplayed` now.**
+
+### `unstructured-runtime` v1.36.0 to v1.38.1, and the `-create-outcome-unresolved-after` knob (#1009)
+
+The bump brings the runtime's create-outcome bound. MVS **also pulled plumbing v1.101.0 to v1.116.0**, about
+fifteen minors, so the bump was audited **per imported package**: **only `kubeutil/event` changed.** That is
+the `Eventf` fix, so a `%` in a message is no longer passed as a format string, and **it is what makes the
+#1005 clamp airtight**.
+
+- **The knob.** Flag **`-create-outcome-unresolved-after`**, env
+  **`REST_CONTROLLER_CREATE_OUTCOME_UNRESOLVED_AFTER`**. **Unset passes zero and the runtime applies its own
+  default, 15m**; the runtime refuses a negative value or one above 24h at startup. RDC deliberately does not
+  hold a copy of the number, following issue 987's grace-period precedent (*"never a guessed number"*), and
+  a test fails on a literal at the call site. The parsed value is on the `Starting.` log line.
+- **D8's `VerbDeclarer` is available in v1.38.1 and deliberately not implemented**, so `CreateNotDeclared`,
+  `UpdateNotDeclared` and `DeleteNotDeclared` cannot occur for RDC.
+
+**Behaviour changes with the knob unset.** These are what consumers who registered expectations should read.
+
+- **`CreateOutcomeUnresolved`** appears on Ready=False once the create-pending marker is older than the bound
+  and the existence check is still erroring. The old *"clears by itself"* promise is gone.
+- **`DeletionWaitsOnCreateOutcome`** appears on Ready=False **on the first deleting pass, at any marker age.**
+  The bound governs only the not-being-deleted branch.
+- **A recovered Create or Update is dispatched as Observe** when the resource turns out to exist (runtime
+  #144, #145). The handler therefore records the id before any Update. **The Observe's drift verdict is now
+  load-bearing: a spec change that Observe finds already converged produces no Update**, where previously
+  the Update ran regardless. The debug line is now
+  `Dispatching the recovered <EventType> as Observe: the resource exists`, and the Create wording is
+  preserved for consumers who grep it.
+
+**Why #144 exists.** A consumer captured a DEBUG trace instead of reporting a symptom: a spec patch
+producing an Update event, the recovery stamping success with no id, then **six client-side refusals over
+31 s** (`unresolved path parameter(s) [repositoryId]`), then adoption only at the next resync **139 s**
+later. The runtime's own comment cites those numbers.
+
+### 1.3.0 verification
+
+1.3.0 was verified on two clouds by two fleets: **32 of 32 RestDefinitions Ready** on one, and **run 104
+PASS with 194 suite passes and 25/25 boot controls** on the other. `status.observedGeneration` was **present
+on all 16 converged kinds** there, and a third fleet read **`0 ALL-ABSENT(12)` across six never-converging
+kinds**, so the stamp's gate was measured in both directions.
+
 ## 2026-11-29 — 1.3.0
 
 **Two behaviour changes, both additive, both from consumer reports.** One splits a render finding code so a
