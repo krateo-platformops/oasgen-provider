@@ -45,7 +45,15 @@
       "writer": "RDC"
     },
     {
-      "reason": "SpecChangeNotApplied",
+      "reason": "SpecChangeNoUpdateVerb",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "SpecChangeOutsideCompareScope",
       "type": "Ready",
       "status": "False",
       "verdict": "failed",

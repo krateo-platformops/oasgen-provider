@@ -204,7 +204,11 @@ func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstruc
 	if len(dropped) == 0 {
 		return nil
 	}
-	c := condition.SpecChangeNotApplied(specChangeMessage(dropped, mg.GetGeneration(), sc.NoUpdate))
+	msg := specChangeMessage(dropped, mg.GetGeneration(), sc.NoUpdate)
+	c := condition.SpecChangeOutsideCompareScope(msg)
+	if sc.NoUpdate {
+		c = condition.SpecChangeNoUpdateVerb(msg)
+	}
 	return &c
 }
 
