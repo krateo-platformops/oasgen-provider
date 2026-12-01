@@ -163,8 +163,14 @@ func driftProgress(prevSig, sig string, repeats int) string {
 // driftConfirmationProgress stands where driftProgress would for the post-write confirmation Observe (#1052).
 // That pass does not advance the count, so it reports where the count stands instead of claiming a check.
 func driftConfirmationProgress(repeats int) string {
-	return fmt.Sprintf("checked after an update was issued and the difference has not converged yet; "+
-		"this check is not counted (drift check %d of %d stands)", repeats, maxDriftRepeats)
+	const lead = "checked after an update was issued and the difference has not converged yet; "
+	if repeats <= 0 {
+		// A first drift stores 0 because the confirmation reads the count without advancing it, and "drift check
+		// 0 of 5 stands" reads as a check that ran and scored zero. This is the common case: the confirmation
+		// fires after every successful write (#1067).
+		return fmt.Sprintf(lead+"this check is not counted; no drift check has been counted yet (0 of %d)", maxDriftRepeats)
+	}
+	return fmt.Sprintf(lead+"this check is not counted (drift check %d of %d stands)", repeats, maxDriftRepeats)
 }
 
 // driftNoUpdateProgress stands where driftProgress would for a kind that declares no update verb (#1046):
