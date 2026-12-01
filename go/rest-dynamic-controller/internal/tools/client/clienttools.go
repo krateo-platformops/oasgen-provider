@@ -46,6 +46,12 @@ type APICallType string
 // value. Escaping them here as well would percent-encode the '%' of the first pass, so a git ref
 // "builder/sock-shop" would leave as "builder%252Fsock-shop" and the upstream API would look up a
 // ref literally named "builder%2Fsock-shop" and 404.
+// tempDirPrefix names the per-call temp directory BuildClient creates and removes. It is a named constant
+// so that a rename is a COMPILE error in the test that counts these directories -- that test previously
+// duplicated the literal, and a mutation showed the duplicate made its own control unable to notice a
+// rename: the control created its probe directory with the same copy it was checking (#1063).
+const tempDirPrefix = "rest-dynamic-controller-"
+
 func buildPath(baseUrl string, path string, parameters map[string]string, query map[string]string) *url.URL {
 	for key, param := range parameters {
 		param = url.PathEscape(param)
@@ -1008,7 +1014,7 @@ func BuildClient(ctx context.Context, kubeclient dynamic.Interface, swaggerPath,
 	//
 	// MkdirTemp gives each call its own directory, so a concurrent call has nothing to delete that is ours.
 	// Keep it that way: any shared parent that gets RemoveAll'd reintroduces exactly this.
-	basePath, err := os.MkdirTemp("", "rest-dynamic-controller-")
+	basePath, err := os.MkdirTemp("", tempDirPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create directory: %w", err)
 	}

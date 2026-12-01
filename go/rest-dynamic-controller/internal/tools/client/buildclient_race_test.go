@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -92,28 +93,67 @@ func TestBuildClientCleansUpItsOwnDirectory(t *testing.T) {
 	if err != nil {
 		t.Skipf("sample OAS not available: %v", err)
 	}
+	// A private TMPDIR makes the reading ours alone, so the absolute count is stable.
+	t.Setenv("TMPDIR", t.TempDir())
+
+	// While the download is in flight BuildClient's directory exists: record how many we see. This is
+	// the control that the prefix matches what BuildClient ACTUALLY creates, not just what we create.
+	var inFlight atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n, cerr := countDirsWithPrefix(os.TempDir(), tempDirPrefix); cerr == nil && int64(n) > inFlight.Load() {
+			inFlight.Store(int64(n))
+		}
 		_, _ = w.Write(oas)
 	}))
 	defer srv.Close()
 
-	before, _ := os.ReadDir(os.TempDir())
-	countOurs := func(entries []os.DirEntry) int {
-		n := 0
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "rest-dynamic-controller-") {
-				n++
-			}
-		}
-		return n
-	}
-	start := countOurs(before)
+	start, err := countDirsWithPrefix(os.TempDir(), tempDirPrefix)
+	require.NoError(t, err, "cannot read the temp directory: a leak check that cannot look must fail, not pass")
+
+	// Positive control for the matcher: a directory with the expected prefix MUST be counted. Without
+	// this, a rename of BuildClient's temp directory leaves both readings at 0 forever.
+	probe, err := os.MkdirTemp("", tempDirPrefix)
+	require.NoError(t, err)
+	withProbe, err := countDirsWithPrefix(os.TempDir(), tempDirPrefix)
+	require.NoError(t, os.Remove(probe))
+	require.NoError(t, err)
+	require.Equal(t, start+1, withProbe,
+		"the matcher did not count a directory with prefix %q that we just created", tempDirPrefix)
 
 	for i := 0; i < 5; i++ {
 		_, _ = BuildClient(context.Background(), dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), srv.URL+"/oas.yaml", "", hostpolicy.Config{})
 	}
 
-	after, _ := os.ReadDir(os.TempDir())
-	assert.Equal(t, start, countOurs(after),
+	require.NotZero(t, inFlight.Load(),
+		"never saw a %q directory while BuildClient was downloading: its temp directory naming changed, "+
+			"so this leak check would be counting nothing", tempDirPrefix)
+
+	after, err := countDirsWithPrefix(os.TempDir(), tempDirPrefix)
+	require.NoError(t, err, "cannot read the temp directory after the calls")
+	assert.Equal(t, start, after,
 		"BuildClient leaked temp directories; a per-call directory must be removed by its own call")
+}
+
+// countDirsWithPrefix returns how many entries of dir start with prefix, or the error from reading dir.
+// Returning the error (rather than counting an empty listing as 0) is what keeps a before/after
+// difference from passing when neither reading happened.
+func countDirsWithPrefix(dir, prefix string) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// The counter must surface an unreadable directory instead of reporting 0.
+func TestCountDirsWithPrefixReportsUnreadableDirectory(t *testing.T) {
+	n, err := countDirsWithPrefix(t.TempDir()+"/does-not-exist", tempDirPrefix)
+	require.Error(t, err)
+	assert.Zero(t, n)
 }
