@@ -160,6 +160,13 @@ func driftProgress(prevSig, sig string, repeats int) string {
 	}
 }
 
+// driftConfirmationProgress stands where driftProgress would for the post-write confirmation Observe (#1052).
+// That pass does not advance the count, so it reports where the count stands instead of claiming a check.
+func driftConfirmationProgress(repeats int) string {
+	return fmt.Sprintf("checked after an update was issued and the difference has not converged yet; "+
+		"this check is not counted (drift check %d of %d stands)", repeats, maxDriftRepeats)
+}
+
 // driftNoUpdateProgress stands where driftProgress would for a kind that declares no update verb (#1046):
 // there is no count and no ceiling because nothing is counted, and no "will be updated" because it will not.
 const driftNoUpdateProgress = "the API declares no update verb, so this difference is reported on every check and no update is issued"
