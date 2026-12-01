@@ -14,6 +14,7 @@ import (
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 	"github.com/krateo-platformops/plumbing/shortid"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/comparison"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
@@ -99,14 +100,25 @@ func (r *dvRecorder) has(reason string) bool {
 type dvProbe struct {
 	*handler
 	observation controller.ExternalObservation
-	observed    atomic.Int32
-	created     atomic.Int32
-	updated     atomic.Int32
-	deleted     atomic.Int32
+	// drift, when set, makes Observe run the REAL handler.observeDrift on the current CR with this
+	// comparison result (#1046): the drift bookkeeping and the latch are then the production code, driven
+	// by the real controller. nil keeps the canned observation above.
+	drift *comparison.ComparisonResult
+	// resync overrides the one-hour resync, so a test can have the runtime observe many times in a second.
+	resync time.Duration
+	// wire hands the controller's fake client to the real handler, which writes through it.
+	wire     func(*dynamicfake.FakeDynamicClient)
+	observed atomic.Int32
+	created  atomic.Int32
+	updated  atomic.Int32
+	deleted  atomic.Int32
 }
 
-func (p *dvProbe) Observe(context.Context, *unstructured.Unstructured) (controller.ExternalObservation, error) {
+func (p *dvProbe) Observe(ctx context.Context, mg *unstructured.Unstructured) (controller.ExternalObservation, error) {
 	p.observed.Add(1)
+	if p.drift != nil {
+		return p.handler.observeDrift(ctx, mg, *p.drift, p.handler.logger)
+	}
 	return p.observation, nil
 }
 func (p *dvProbe) Create(context.Context, *unstructured.Unstructured) error {
@@ -207,7 +219,7 @@ func runControllerSeeded(t *testing.T, p *dvProbe, shape func(*unstructured.Unst
 		Client:            client,
 		GVR:               gvrDV,
 		Namespace:         dvNS,
-		ResyncInterval:    time.Hour,
+		ResyncInterval:    resyncOr(p.resync),
 		Recorder:          rec,
 		ThrottledRecorder: rec,
 		Logger:            logging.NewNopLogger(),
@@ -215,6 +227,9 @@ func runControllerSeeded(t *testing.T, p *dvProbe, shape func(*unstructured.Unst
 		GlobalRateLimiter: workqueue.DefaultTypedControllerRateLimiter[any](),
 	})
 	require.NoError(t, err, "SETUP: the runtime refused the controller options")
+	if p.wire != nil {
+		p.wire(client)
+	}
 	ctrl.SetExternalClient(p)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -431,4 +446,11 @@ func TestControlTheSameDeletionWithDeleteDeclaredCallsDelete(t *testing.T) {
 
 	assert.GreaterOrEqual(t, p.deleted.Load(), int32(1), "CONTROL: a declared delete must be called")
 	assert.False(t, run.rec.has("DeleteNotDeclared"), "CONTROL: DeleteNotDeclared on a kind that declares delete")
+}
+
+func resyncOr(d time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return time.Hour
 }
