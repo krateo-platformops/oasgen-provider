@@ -265,8 +265,8 @@ github.com/krateo-platformops/libopenapi v0.21.9 h1:2qjMmrRc7oyvxoGjx8zDhYQIGTji
 github.com/krateo-platformops/libopenapi v0.21.9/go.mod h1:Gc8oQkjr2InxwumK0zOBtKN9gIlv9L2VmSVIUk2YxcU=
 github.com/krateo-platformops/plumbing v1.102.0 h1:etEp7WVHfIMIMr22zEX7Z2N+RfS3veoukMfGhsp0fE4=
 github.com/krateo-platformops/plumbing v1.102.0/go.mod h1:kQg/K9V+Uq8Eb/5cgbnsChE1c/UxgLrqr9AyDhUGX5o=
-github.com/krateo-platformops/provider-runtime v1.21.1 h1:wx5AbGjTo2naWLQV10ZlGaUEFLD+VSp77Fh9V+rpWAk=
-github.com/krateo-platformops/provider-runtime v1.21.1/go.mod h1:BJ4C2B/61h3BUnRTMz3B3ZspPRfO+NxLYnTpUWs3Pjk=
+github.com/krateo-platformops/provider-runtime v1.27.0 h1:Hk2TKp4Oh6xo/EpXee0+zDJo/AMiU6FU7SngeMsM1+0=
+github.com/krateo-platformops/provider-runtime v1.27.0/go.mod h1:qw0oSo+NSIM/UPKsI9fbuRHSfABagKGsp9jk5Ftr/Ng=
 github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
 github.com/magiconair/properties v1.8.7 h1:IeQXZAiQcpL9mgcAe1Nu6cX9LLw6ExEHKjN0VQdvPDY=
