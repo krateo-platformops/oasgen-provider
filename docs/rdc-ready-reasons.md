@@ -243,14 +243,13 @@ distinction only bites when a difference is genuinely stuck.
 
 ## Where there is deliberately NO condition
 
-**A spec edit the update SENDS but the comparison cannot confirm reports through a Warning EVENT, and
-sets no condition.** The event reason is `SpecChangeUnconfirmable` (action `Observe`), written by this
-controller. It fires once per edit, when a top-level spec field the update body carries was changed and
-the vendor's response does not return that field (a write-only or masked value), so drift on it cannot
-be detected. It is not a Ready reason on purpose: the edit landed and the resource is probably healthy,
-so `Ready` is untouched. Fields the request is addressed by (path parameters of the observe verb), fields
-listed in `requirePresentFields`, and fields declared empty are not reported. When the kind has no update
-verb the same situation is the Ready reason `SpecChangeNoUpdateVerb`, because there the edit was never sent.
+**A spec edit the update SENDS but the comparison cannot confirm has no signal at all.** A top-level spec
+field the update body carries, which the vendor's response does not return (a write-only or masked value),
+produces no condition and no event: drift on it cannot be detected and the edit cannot be confirmed. An
+event for this shape was added in #1069 and removed: it was unreachable on the normal edit path (the
+successful Update records the sent spec, so the next Observe sees no change) and false where it was reachable
+(an edit that was never sent). When the kind has no update verb the situation is the Ready reason
+`SpecChangeNoUpdateVerb`, because there the edit was never sent.
 
 **Deletion of a CR whose existence is permanently unanswerable reports through an `unstructured-runtime`
 Warning EVENT, and sets no condition.**

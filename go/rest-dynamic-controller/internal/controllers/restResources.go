@@ -57,13 +57,6 @@ const (
 	// reasonAbsenceLatched is the same inference, but on the path where NO create follows it and the
 	// resource is reported converged -- see latched_absence.go for why that needs its own signal.
 	reasonAbsenceLatched event.Reason = "AbsenceLatchedWhileCreatePending"
-	// reasonSpecChangeUnconfirmable is a Warning EVENT, deliberately not a Ready reason: a spec field the update
-	// body SENDS was edited and the vendor's response does not return it, so the drift comparison could not look
-	// at it (#1064). The edit landed; the resource is probably healthy; what is missing is the ability to
-	// CONFIRM that field, now or against a later vendor-side revert. A Ready=False here would mark a healthy
-	// resource broken, which is worse for an operator than the gap it reports. Once per edit: the field is
-	// adopted into the applied-spec digest in the same pass, so the next observe sees no change.
-	reasonSpecChangeUnconfirmable event.Reason = "SpecChangeUnconfirmable"
 	// reasonDriftNotConverging says the controller has STOPPED issuing the update for a difference it can
 	// still see, because the same difference came back after every update (#1047). It is the event twin of
 	// the Ready condition's DriftNotConverging reason and shares its name on purpose.
@@ -982,11 +975,7 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 	// BEFORE the resolver-digest bootstrap below and before any in-memory status change: the annotation write
 	// rebinds mg to the apiserver's copy.
 	specScope := h.specChangeScopeFor(ctx, cs, &clientInfo.Resource, comparisonAgreed, mg, observed, observeAction)
-	specCond, unconfirmable := h.assessSpecChange(ctx, mg, specScope, log)
-	if len(unconfirmable) > 0 {
-		h.eventRecorder.Event(mg, event.Warning(reasonSpecChangeUnconfirmable, "Observe", fmt.Errorf("%s",
-			specChangeUnconfirmableMessage(unconfirmable, mg.GetGeneration()))))
-	}
+	specCond := h.assessSpecChange(ctx, mg, specScope, log)
 	if specCond != nil {
 		// Reported and persisted here, WITHOUT the observedGeneration stamp: that stamp asserts convergence
 		// at this generation, and for this population the change was never sent (measured on a cluster as

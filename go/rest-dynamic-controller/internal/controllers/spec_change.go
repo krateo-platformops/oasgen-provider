@@ -129,8 +129,8 @@ type specChangeScope struct {
 	Covered func(field string) bool
 	// Unreturned: the scope WOULD compare this field, but this pass could not look at it -- the vendor's response
 	// does not return it, it is not a required path, not a field the request is addressed by, and not declared
-	// empty (#1064). Always a subset of what Covered refuses. Distinguishes "outside the scope by design"
-	// (silent when carried) from "inside the scope and blind" (reported when carried). nil means no comparison ran.
+	// empty (#1064). Always a subset of what Covered refuses. The evidence VOID withholds verdicts on
+	// exactly these fields. nil means no comparison ran.
 	Unreturned func(field string) bool
 	// EvidenceVoid: the scope has candidate fields and the response returned NONE of them. That is far more likely
 	// a mapping or responseTransform problem (a body whose top-level keys do not line up with the spec, or one a
@@ -152,18 +152,6 @@ func (s specChangeScope) covered(f string) bool { return s.Covered != nil && s.C
 func (s specChangeScope) carried(f string) bool { return s.Carried != nil && s.Carried(f) }
 func (s specChangeScope) unreturned(f string) bool {
 	return s.Unreturned != nil && s.Unreturned(f)
-}
-
-// specChangeUnconfirmableMessage is the event text for a carried field the comparison could not look at. It says
-// what is true -- the edit was sent -- and what is not known, so it reads as a gap and not as a failure.
-func specChangeUnconfirmableMessage(fields []string, generation int64) string {
-	named := make([]string, len(fields))
-	for i, f := range fields {
-		named[i] = "spec." + f
-	}
-	return fmt.Sprintf("%s changed at generation %d and is sent by this kind's update, but the vendor's response "+
-		"does not return it, so drift on it cannot be detected and the change cannot be confirmed. Nothing is "+
-		"failing: the resource is not marked unready", strings.Join(named, ", "), generation)
 }
 
 // specChangeMessage names the field(s) and the remedy, and tells the two causes apart because their remedies
@@ -193,15 +181,13 @@ func specChangeMessage(fields []string, generation int64, noUpdate, fullSpec boo
 		"never compared; revert it or widen compareScope", list, generation, list, verb)
 }
 
-// assessSpecChange is Observe's one call. It returns the condition to report, or nil, and the fields whose edit
-// the update sent but the comparison could not confirm (#1064), which the caller reports as an event.
+// assessSpecChange is Observe's one call. It returns the condition to report, or nil.
 //
 //   - no recorded digest: record the current spec as the baseline and report nothing (adoption).
 //   - nothing differs: nothing to report.
 //   - a differing field the comparison covered (and agreed on): adopted into the record, not reported.
-//   - a differing field an update would carry and the comparison could not look at (the vendor does not return
-//     it): ADOPTED, which is what makes the event it yields once-per-edit, and returned as unconfirmable.
-//   - any other differing field an update would carry: left alone; the update records it.
+//   - any other differing field an update would carry: left alone, neither adopted nor reported; the update
+//     records it. That includes a carried field the vendor does not return: there is no signal for it.
 //   - anything else is dropped: reported.
 //
 // A failed annotation write is logged and not returned: a missed baseline is retried on the next pass, and
@@ -209,20 +195,20 @@ func specChangeMessage(fields []string, generation int64, noUpdate, fullSpec boo
 //
 // THE ANNOTATION WRITE REBINDS mg to the apiserver's copy, so callers must have persisted any in-memory
 // status change first, and must call this before making new ones.
-func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstructured, sc specChangeScope, log logging.Logger) (*metav1.Condition, []string) {
+func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstructured, sc specChangeScope, log logging.Logger) *metav1.Condition {
 	now := specFieldDigests(mg)
 	rec, ok := recordedSpecDigests(mg)
 	if !ok {
 		if err := h.patchAnnotations(ctx, mg, map[string]interface{}{annotationAppliedSpecDigest: encodeSpecDigests(now)}); err != nil {
 			log.Error(err, "Recording the applied-spec baseline; it will be retried on the next pass")
 		}
-		return nil, nil
+		return nil
 	}
 	changed := changedSpecFields(rec, now)
 	if len(changed) == 0 {
-		return nil, nil
+		return nil
 	}
-	var dropped, unconfirmable []string
+	var dropped []string
 	adopted := maps.Clone(rec)
 	voided := 0
 	for _, f := range changed {
@@ -234,15 +220,6 @@ func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstruc
 		}
 		switch {
 		case sc.covered(f):
-			if v, present := now[f]; present {
-				adopted[f] = v
-			} else {
-				delete(adopted, f)
-			}
-		case sc.carried(f) && sc.unreturned(f):
-			// SENT, and the comparison cannot look at it. Adopted so the next observe is silent: the update
-			// records the same digest, and an unadopted field would re-fire this on every resync (#1053's lesson).
-			unconfirmable = append(unconfirmable, f)
 			if v, present := now[f]; present {
 				adopted[f] = v
 			} else {
@@ -267,14 +244,14 @@ func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstruc
 		}
 	}
 	if len(dropped) == 0 {
-		return nil, unconfirmable
+		return nil
 	}
 	msg := specChangeMessage(dropped, mg.GetGeneration(), sc.NoUpdate, sc.FullSpec)
 	c := condition.SpecChangeOutsideCompareScope(msg)
 	if sc.NoUpdate {
 		c = condition.SpecChangeNoUpdateVerb(msg)
 	}
-	return &c, unconfirmable
+	return &c
 }
 
 // recordAppliedSpec records what a write that SENT the spec carried. carried nil means the whole spec (a
