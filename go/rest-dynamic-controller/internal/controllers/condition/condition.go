@@ -20,6 +20,15 @@ const (
 	// issued, enough times in a row that the update is evidently not able to fix it. The controller stops
 	// issuing that update; the resource stays NOT ready, with the field named.
 	ReasonDriftNotConverging string = "DriftNotConverging"
+	// ReasonSpecChangeNotApplied is set when a spec field was edited after the spec was last applied and
+	// this kind has no way to apply the edit: it declares no update verb, or the edited field is outside
+	// its compareScope and outside what its update body carries. Nothing was sent to the vendor and no
+	// comparison looks at the field, so without this the CR reads Ready=True/Available (#1050).
+	//
+	// THIS LITERAL IS A CROSS-REPO CONTRACT. A consumer rollup maps it to `failed` and pins THIS constant's
+	// value, so it is exported rather than copied. It clears when the spec is reverted to what was last
+	// applied, which is why the table row is not terminal.
+	ReasonSpecChangeNotApplied string = "SpecChangeNotApplied"
 	// ReasonCreateRefusedPersistently is set when a create has been refused long enough that the
 	// refusal is evidently not transient. It reports; it does not change the retry behaviour, which the
 	// runtime already bounds. See CreateRefusedPersistently for why those are separate.
@@ -225,6 +234,20 @@ func DriftNotConverging(field, detail string) metav1.Condition {
 		LastTransitionTime: metav1.Now(),
 		Reason:             ReasonDriftNotConverging,
 		Message:            msg,
+	}
+}
+
+// SpecChangeNotApplied returns the Ready=False condition for a spec edit this kind cannot apply (#1050).
+//
+// The message is the only guidance an operator gets when the composition goes red, so the caller builds it
+// to name the changed field(s) AND the remedy, and distinguishes the two causes (see specChangeMessage).
+func SpecChangeNotApplied(message string) metav1.Condition {
+	return metav1.Condition{
+		Type:               condition.TypeReady,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonSpecChangeNotApplied,
+		Message:            message,
 	}
 }
 

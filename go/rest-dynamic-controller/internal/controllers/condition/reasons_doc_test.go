@@ -27,6 +27,7 @@ func TestEveryReasonAppearsInTheDoc(t *testing.T) {
 		ReasonPending,
 		ReasonUpdating,
 		ReasonDriftNotConverging,
+		ReasonSpecChangeNotApplied,
 		ReasonCreateRefusedPersistently,
 		ReasonCreateUnreachable,
 		ReasonAuthorizationDenied,

@@ -775,6 +775,9 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		}
 	}
 
+	// Whether the drift comparison below ran AND agreed this pass; read by the spec-change check (#1050), which
+	// must not credit a comparison that never looked.
+	comparisonAgreed := false
 	if b != nil {
 		// No write guard needed here -- this path writes status unconditionally below for the populated
 		// fields -- but the change check still matters, so the timestamp marks the transition rather than
@@ -931,6 +934,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		if !res.IsEqual {
 			return h.observeDrift(ctx, mg, res, log)
 		}
+		comparisonAgreed = true
 		// The comparison agrees, so any recorded non-convergence is stale.
 		if cerr := h.clearLatchedAbsence(ctx, mg); cerr != nil {
 			log.Debug("Could not clear the latched-absence count", "error", cerr)
@@ -941,6 +945,44 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		if cerr := h.clearDriftRepeats(ctx, mg); cerr != nil {
 			return controller.ExternalObservation{}, cerr
 		}
+	}
+	return h.finishObservation(ctx, mg, cs, clientInfo, comparisonAgreed, log)
+}
+
+// finishObservation is the tail of Observe: everything after the drift comparison agreed (or never ran).
+// EXTRACTED UNCHANGED so the spec-change check and the observedGeneration stamp it gates can be driven by a
+// test without standing up an OAS document and a vendor (the same reason observeDrift is a method).
+func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstructured, cs *clientSet, clientInfo *getter.Info, comparisonAgreed bool, log logging.Logger) (controller.ExternalObservation, error) {
+	var err error
+	// A SPEC EDIT THIS KIND CANNOT APPLY IS ALSO INVISIBLE TO THE COMPARISON (#1050).
+	//
+	// "The comparison agreed" is true here for a field it never looked at, so reaching this line does not mean
+	// the CR's spec was applied. See spec_change.go for the digest this compares and for the limitation that an
+	// edit dropped before the digest existed is invisible.
+	//
+	// BEFORE the resolver-digest bootstrap below and before any in-memory status change: the annotation write
+	// rebinds mg to the apiserver's copy.
+	specScope := h.specChangeScopeFor(ctx, cs, &clientInfo.Resource, comparisonAgreed)
+	if specCond := h.assessSpecChange(ctx, mg, specScope, log); specCond != nil {
+		// Reported and persisted here, WITHOUT the observedGeneration stamp: that stamp asserts convergence
+		// at this generation, and for this population the change was never sent (measured on a cluster as
+		// generation=2, observedGeneration=2 after a dropped edit).
+		//
+		// ResourceUpToDate=true: there is nothing an update could do. The runtime writes UpdateNotDeclared
+		// only for !upToDate, so it does not overwrite this.
+		if serr := unstructuredtools.SetConditions(mg, *specCond); serr != nil {
+			log.Error(serr, "Setting condition")
+			return controller.ExternalObservation{}, serr
+		}
+		if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
+			Pluralizer:    h.pluralizer,
+			DynamicClient: h.dynamicClient,
+		}); uerr != nil {
+			log.Error(uerr, "Updating status")
+			return controller.ExternalObservation{}, uerr
+		}
+		log.Info("A spec edit this kind cannot apply", "kind", mg.GetKind(), "message", specCond.Message)
+		return controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
 	}
 	// SECRET ROTATION IS DRIFT THE CONTENT COMPARISON CANNOT SEE (#598).
 	//
@@ -2036,6 +2078,10 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		return h.createReachedTheVendor(mg, err, log)
 	}
 
+	// The create sent the spec: record its digest as the applied baseline (#1050). After the status write,
+	// because the annotation patch rebinds mg.
+	h.recordAppliedSpec(ctx, mg, nil, log)
+
 	h.eventRecorder.Event(mg, event.Normal(reasonCreated, "Create", fmt.Sprintf("Created external resource: %s", mg.GetName())))
 	return controller.CreateResult{Requested: true, RecheckAfter: recheckAfter(pathCreateRequested, nil)}, nil
 }
@@ -2087,6 +2133,8 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 			h.eventRecorder.Event(mg, event.Warning(reasonUpdated, "Update", err))
 			return err
 		}
+		// The RESTAction forwards the whole spec, so the whole spec is what was applied (#1050).
+		h.recordAppliedSpec(ctx, mg, nil, log)
 		h.eventRecorder.Event(mg, event.Normal(reasonUpdated, "Update", fmt.Sprintf("Invoked update RESTAction for: %s", mg.GetName())))
 		return nil
 	}
@@ -2325,6 +2373,13 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		h.eventRecorder.Event(mg, event.Warning(reasonUpdated, "Update", err))
 		return err
 	}
+
+	// Record what this update SENT (#1050), after the status write because the annotation patch rebinds mg.
+	// Recorded for a pending update too, unlike the resolver digest above: that digest guards a difference
+	// that must survive until the write lands, whereas this records that the spec was SENT, and Observe
+	// ignores a carried field until then. Fields the update body cannot carry keep their old digest, so an
+	// edit to one of those stays visible.
+	h.recordAppliedSpec(ctx, mg, h.updateCarriedField(ctx, cs, &clientInfo.Resource), log)
 
 	log.Debug("Custom resource values updated", "kind", mg.GetKind())
 
