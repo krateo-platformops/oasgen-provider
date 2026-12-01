@@ -16,6 +16,7 @@ V="${1:?usage: sweep.sh <version>}"
 PREV="${2:-}"                      # the outgoing version, as the positive control
 IMPOSSIBLE="9.99.9"
 REG="ghcr.io/krateo-platformops"
+OWNER="krateo-platformops"; REPO="oasgen-provider"
 CHARTS=(charts/oasgen-provider charts/oasgen-provider-crds charts/controller-render-service)
 # Charts that ship NO image: 4 files, 0 templates containing `image:`, 0 Deployments. They have no
 # appVersion to set, so requiring one is a FALSE POSITIVE -- which the first run of the link check
@@ -40,6 +41,81 @@ print((','.join(ps) or 'NONE')+'  attestations='+str(sum(1 for m in ms if m.get(
 "; }
 
 if [ -z "$PREV" ]; then echo "FATAL: pass the OUTGOING version as arg 2; it is the positive control"; exit 2; fi
+
+# ====================================================================================================
+# TWO ARMS THE REGISTRY CANNOT SEE, placed BEFORE the sweep deliberately: the sweep exits 0 early when
+# fewer than five artifacts are published, so an arm added after it would be silently skipped on exactly
+# the runs where something is wrong. An arm that never runs must not look like a pass.
+#
+# Neither is a registry question. The registry says an artifact EXISTS; these say the commit it was built
+# from was green, and that the workflows which build it actually did work. 0.91.0 is why: its release-oci
+# run reported conclusion=success with ZERO jobs (startup_failure), so nothing was packaged, nothing was
+# pushed, and no row below would have been wrong -- they would simply all have read 0 and been blamed on
+# timing.
+#
+# A startup_failure yields jobs=0 AND zero check runs, which through the check-runs API is
+# INDISTINGUISHABLE from "no checks configured". So both arms require a NON-ZERO count before any
+# "nothing failed" verdict means anything. Raised by the nova session, who nearly cut a verification tag
+# on that reading.
+# ====================================================================================================
+ci_ok=1
+echo "TAG COMMIT CI (not a registry question -- the registry cannot tell you the commit was green):"
+tagsha() {   # an ANNOTATED tag needs one more hop: ref -> tag object -> commit
+  local t o ty
+  o=$(gh api "repos/$OWNER/$REPO/git/ref/tags/$1" --jq '.object.sha' 2>/dev/null) || return 1
+  ty=$(gh api "repos/$OWNER/$REPO/git/ref/tags/$1" --jq '.object.type' 2>/dev/null)
+  if [ "$ty" = tag ]; then gh api "repos/$OWNER/$REPO/git/tags/$o" --jq '.object.sha' 2>/dev/null; else printf '%s' "$o"; fi
+}
+checkruns() {
+  local sha=$1 tot fail pend
+  tot=$(gh api "repos/$OWNER/$REPO/commits/$sha/check-runs" --jq '.check_runs|length' 2>/dev/null)
+  fail=$(gh api "repos/$OWNER/$REPO/commits/$sha/check-runs" --jq '[.check_runs[]|select(.conclusion=="failure")|.name]|join(", ")' 2>/dev/null)
+  pend=$(gh api "repos/$OWNER/$REPO/commits/$sha/check-runs" --jq '[.check_runs[]|select(.status!="completed")|.name]|join(", ")' 2>/dev/null)
+  printf '%s|%s|%s' "${tot:-0}" "$fail" "$pend"
+}
+for ver in "$V" "$PREV"; do
+  sha=$(tagsha "$ver")
+  if [ -z "$sha" ]; then
+    printf "  %-10s UNREADABLE: no tag ref. This is a broken instrument, NOT evidence the release is fine.\n" "$ver"
+    ci_ok=0; continue
+  fi
+  IFS='|' read -r tot fail pend <<EOF2
+$(checkruns "$sha")
+EOF2
+  printf "  %-10s %s  check-runs=%s failed=[%s] not-completed=[%s]\n" "$ver" "${sha:0:8}" "$tot" "$fail" "$pend"
+  # A ZERO count is the startup_failure shape, and it passes "nothing failed" trivially.
+  { [ "${tot:-0}" -gt 0 ] && [ -z "$fail" ] && [ -z "$pend" ]; } || ci_ok=0
+done
+# $PREV is the POSITIVE CONTROL: it is an older, known-good release, so if its row is not clean the
+# query itself is wrong and the row for $V above cannot be read either.
+echo "  (the $PREV row is the positive control: a released tag whose CI must read clean)"
+
+runs_ok=1
+echo "RELEASE RUNS (conclusion AND job count -- 0.91.0 reported success with 0 jobs):"
+# --limit 200, not a default: measured 0 matches at limit 40 and 3 at limit 200 for a tag 90 minutes
+# old, once other PR activity pushed the release runs out of the window. A limit is a silent horizon.
+allruns=$(gh run list --limit 200 --json name,status,conclusion,headBranch,databaseId \
+            --jq '.[] | "\(.headBranch)\t\(.databaseId)\t\(.name)\t\(.status)\t\(.conclusion // "-")"' 2>/dev/null)
+for ver in "$V" "$PREV"; do
+  rows=$(printf '%s\n' "$allruns" | awk -F'\t' -v v="$ver" '$1==v')
+  cnt=$(printf '%s\n' "$rows" | grep -c . || true)
+  if [ "${cnt:-0}" -eq 0 ]; then
+    printf "  %-10s NO RUN MATCHED -- the limit may not reach back far enough, or the tag never ran.\n" "$ver"
+    printf "  %-10s This is an unreadable instrument, NOT evidence that the release is fine.\n" ""
+    runs_ok=0; continue
+  fi
+  printf "  %-10s %s run(s)\n" "$ver" "$cnt"
+  while IFS=$'\t' read -r _ rid rname rstatus rconc; do
+    [ -z "$rid" ] && continue
+    njobs=$(gh run view "$rid" --json jobs --jq '.jobs|length' 2>/dev/null)
+    printf "    %-16s %s/%s  jobs=%s\n" "$rname" "$rstatus" "$rconc" "${njobs:-0}"
+    # A conclusion of success with ZERO jobs is the 0.91.0 defect, and it is the one this arm exists for.
+    { [ "$rstatus" = completed ] && [ "$rconc" = success ] && [ "${njobs:-0}" -gt 0 ]; } || runs_ok=0
+  done <<EOF3
+$rows
+EOF3
+done
+echo "  (the $PREV rows are the positive control: if they are absent the limit is the problem, not the release)"
 
 echo "CONTROLS, one pair per path shape:"
 CP=$(chart_has "${CHARTS[0]}" "$PREV"); CN=$(chart_has "${CHARTS[0]}" "$IMPOSSIBLE")
@@ -122,7 +198,8 @@ if [ "$n" = "5" ] && [ "$link_ok" = "1" ]; then
   for i in "${IMAGES[@]}"; do printf "  %-26s %s\n" "$i" "$(img_plat "$i" "$V")"; done
   printf "  %-26s %s\n" "CONTROL @$PREV" "$(img_plat "${IMAGES[0]}" "$PREV")"
   printf "  %-26s %s\n" "CONTROL @$IMPOSSIBLE" "$(img_plat "${IMAGES[0]}" "$IMPOSSIBLE")"
-  echo "VERDICT: GREEN 5/5"
+  if [ "$ci_ok" = "1" ] && [ "$runs_ok" = "1" ]; then echo "VERDICT: GREEN 5/5 + tag CI clean + release runs did work"
+    else echo "VERDICT: artifacts 5/5 BUT ci_ok=$ci_ok runs_ok=$runs_ok -- see the two arms above"; fi
 else
   if [ "$link_ok" = "2" ]; then echo "VERDICT: LINK CONTROL FAILED -- measures nothing"
   elif [ "$link_ok" = "0" ]; then echo "VERDICT: a chart points at the WRONG image version"
