@@ -2741,6 +2741,17 @@ func (h *handler) observeDrift(ctx context.Context, mg *unstructured.Unstructure
 	// to Observe when !May(Update) (worker.go, "Dispatching as Observe").
 	noUpdate := h.updateNotDeclared()
 
+	// THE POST-WRITE CONFIRMATION IS NOT A DRIFT CHECK (#1052).
+	//
+	// After a successful Update the runtime queues ONE Observe to see whether the vendor converged. It
+	// dispatches nothing from that pass, but it still calls this handler, and counting it charged every
+	// update two of maxDriftRepeats instead of one: the latch fired after 2 updates in about 5 minutes
+	// against a budget drift.go sizes as a 15-minute settling window, and a vendor that drops writes during
+	// that window was left stuck. The pass reports the observation but records NOTHING -- no count, no
+	// signature -- and never latches (a latch needs a count that has just been advanced). It reads the
+	// stored count, read-only, so the message still says where the budget stands.
+	confirmation := !noUpdate && controller.IsPostWriteObserve(ctx)
+
 	var sig, prevSig string
 	var repeats int
 	if !noUpdate {
@@ -2748,14 +2759,18 @@ func (h *handler) observeDrift(ctx context.Context, mg *unstructured.Unstructure
 		// Read BEFORE recording: recordDriftRepeat overwrites it, and the exposure below needs to
 		// tell a restarted count from a first report.
 		prevSig = mg.GetAnnotations()[annotationDriftSignature]
-		var rerr error
-		repeats, rerr = h.recordDriftRepeat(ctx, mg, sig)
-		if rerr != nil {
-			return controller.ExternalObservation{}, rerr
+		if confirmation {
+			repeats = driftRepeats(mg, sig)
+		} else {
+			var rerr error
+			repeats, rerr = h.recordDriftRepeat(ctx, mg, sig)
+			if rerr != nil {
+				return controller.ExternalObservation{}, rerr
+			}
 		}
 	}
 
-	if !noUpdate && driftLatched(repeats) {
+	if !noUpdate && !confirmation && driftLatched(repeats) {
 		// The same difference, this many times running, means the update issued for it is not
 		// resolving it -- so issuing it again only repeats a write that has already been shown
 		// not to work. Reported as not-Ready with the field named, and NOT as drift, because
@@ -2807,6 +2822,9 @@ func (h *handler) observeDrift(ctx context.Context, mg *unstructured.Unstructure
 	cond := condition.Unavailable()
 	cond.Reason = reasonResourceNotUpToDate
 	progress := driftProgress(prevSig, sig, repeats)
+	if confirmation {
+		progress = driftConfirmationProgress(repeats)
+	}
 	if noUpdate {
 		progress = driftNoUpdateProgress
 	}
