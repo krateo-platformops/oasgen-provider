@@ -52,6 +52,13 @@ const (
 	// reasonAbsenceLatched is the same inference, but on the path where NO create follows it and the
 	// resource is reported converged -- see latched_absence.go for why that needs its own signal.
 	reasonAbsenceLatched event.Reason = "AbsenceLatchedWhileCreatePending"
+	// reasonDriftNotConverging says the controller has STOPPED issuing the update for a difference it can
+	// still see, because the same difference came back after every update (#1047). It is the event twin of
+	// the Ready condition's DriftNotConverging reason and shares its name on purpose.
+	//
+	// It was emitted as reasonUpdated, which a successful update also uses: a consumer filtering by reason
+	// could not tell "I updated it" from "I have stopped updating it", which are opposite facts.
+	reasonDriftNotConverging event.Reason = "DriftNotConverging"
 
 	// reasonUnmodelledKeys says the vendor holds keys this CR does not express. It does NOT say what an
 	// update would do to them, because that is the vendor endpoint's behaviour and this controller cannot
@@ -2796,8 +2803,18 @@ func (h *handler) observeDrift(ctx context.Context, mg *unstructured.Unstructure
 			log.Error(serr, "Setting condition")
 			return controller.ExternalObservation{}, serr
 		}
-		h.eventRecorder.Event(mg, event.Warning(reasonUpdated, "Update", fmt.Errorf(
-			"%s", driftNotConvergingEvent(mg.GetName(), field, repeats))))
+		// ONE EVENT PER LATCH, NOT ONE PER OBSERVE (#1053). A latched resource is observed every resync for
+		// life, and the message embeds the running count, so each repeat would differ and the apiserver
+		// could never aggregate them. recordDriftRepeat has already persisted the count for this signature,
+		// and it advances by one per observe, so it passes through maxDriftRepeats exactly once per
+		// signature: that observe is the latch, every later one is a repeat of it. A new signature (another
+		// generation or field) restarts the count and so emits again. The bookkeeping is the one the latch
+		// already depends on, so there is nothing further to read or write that could fail the reconcile
+		// over an event. The condition above is set on every observe and keeps the running count.
+		if repeats == maxDriftRepeats {
+			h.eventRecorder.Event(mg, event.Warning(reasonDriftNotConverging, "Update", fmt.Errorf(
+				"%s", driftNotConvergingEvent(mg.GetName(), field, repeats))))
+		}
 		log.Info("Drift is not converging; no longer issuing the update for it",
 			"kind", mg.GetKind(), "field", field, "checks", repeats)
 		// Persisted here, not left to the caller. The runtime RE-FETCHES the object as soon as
