@@ -100,8 +100,11 @@ while settling was left stuck. The confirmation pass now reports the observation
 count, no signature, and it never latches.
 
 > **Consumer-facing: a perpetual-drift resource now latches LATER than on 1.8.0** — roughly twice as many
-> resyncs, about 15 minutes instead of about 5. `maxDriftRepeats` is unchanged at 5; raising it was the
-> workaround this avoids. **The latch always lands on a scheduled observe, never on a post-write one.**
+> resyncs, because each update spends one of the budget instead of two. **This restores the pre-v1.41.0
+> timing, which a consumer fleet measured on 1.7.0 at 653 s: five checks, the first at +16 s, then roughly
+> 3-minute resyncs.** The "15-minute settling window" in `drift.go`'s comment is the budget's design size,
+> not a measured latch time. `maxDriftRepeats` is unchanged at 5; raising it was the workaround this
+> avoids. **The latch always lands on a scheduled observe, never on a post-write one.**
 
 ### A kind with no `delete` verb is told what deleting it actually does (#1060, unstructured-runtime v1.43.1)
 
