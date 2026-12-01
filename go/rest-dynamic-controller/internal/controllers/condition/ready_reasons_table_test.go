@@ -98,6 +98,7 @@ func rdcConstructors() map[string][]metav1.Condition {
 		"Updating":                       {Updating()},
 		"CreateRefusedPersistently":      {CreateRefusedPersistently(time.Minute, 400, "x")},
 		"DriftNotConverging":             {DriftNotConverging("f", "x")},
+		"SpecChangeNotApplied":           {SpecChangeNotApplied("x")},
 		"CreateUnreachable":              {CreateUnreachable("x")},
 		"CreateFailed":                   {CreateFailed("x")},
 		"UpdateFailed":                   {UpdateFailed("x")},
@@ -418,6 +419,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	}{
 		"Ready/DriftNotConverging":       {"failed", true},
 		"Ready/UpdateNotDeclared":        {"healthy", true},
+		"Ready/SpecChangeNotApplied":     {"failed", false},
 		"Ready/CreateNotDeclared":        {"failed", true},
 		"Ready/NoCreateVerbDeclared":     {"failed", true},
 		"Ready/ResourceNotUpToDate":      {"converging", false},
