@@ -56,6 +56,14 @@ func newSCEnv(t *testing.T, k scKind, spec map[string]interface{}, annotations m
 	t.Helper()
 	mg := driftMG(1, annotations)
 	require.NoError(t, unstructured.SetNestedMap(mg.Object, spec, "spec"))
+	// Seeded so assertSyncedNotFailed has something to read: see its comment. The runtime owns Synced,
+	// not this handler, so a fixture that never sets it makes "Synced is untouched" true by construction.
+	require.NoError(t, unstructuredtools.SetConditions(mg, metav1.Condition{
+		Type:               rtcondition.TypeSynced,
+		Status:             metav1.ConditionTrue,
+		LastTransitionTime: metav1.Now(),
+		Reason:             "ReconcileSuccess",
+	}), "SETUP: seeding Synced")
 	h, dyn := driftHandler(t, mg)
 	h.eventRecorder = event.NewNopRecorder()
 	h.logger = logging.NewNopLogger()
@@ -150,7 +158,7 @@ func (e *scEnv) observedGeneration() int64 {
 var noUpdateKind = scKind{actions: []string{"get", "create", "delete"}, compareScope: compareScopeIdentifiersAndStatus, identifiers: []string{"name"}}
 
 // SUBJECT A: no update verb, spec edited after create.
-func TestSpecEditOnAKindWithNoUpdateVerbReportsSpecChangeNotApplied(t *testing.T) {
+func TestSpecEditOnAKindWithNoUpdateVerbReportsSpecChangeNoUpdateVerb(t *testing.T) {
 	e := newSCEnv(t, noUpdateKind, map[string]interface{}{"name": "n", "retention": "30d"}, nil)
 	e.create()
 	e.observe()
@@ -162,8 +170,10 @@ func TestSpecEditOnAKindWithNoUpdateVerbReportsSpecChangeNotApplied(t *testing.T
 
 	ready := e.ready()
 	require.NotNil(t, ready, "SETUP: no Ready condition persisted")
-	assert.Equal(t, customcondition.ReasonSpecChangeNotApplied, ready.Reason, "SUBJECT: reason; message=%q", ready.Message)
+	assert.Equal(t, customcondition.ReasonSpecChangeNoUpdateVerb, ready.Reason, "SUBJECT: reason; message=%q", ready.Message)
+	assert.Equal(t, "SpecChangeNoUpdateVerb", ready.Reason, "the wire literal is a cross-repo contract")
 	assert.Equal(t, metav1.ConditionFalse, ready.Status)
+	assertSyncedNotFailed(t, e)
 	assert.Contains(t, ready.Message, "spec.retention", "the message must name the changed field")
 	assert.Contains(t, ready.Message, "declares no update verb")
 	assert.Contains(t, ready.Message, "revert the change or declare one in the RestDefinition")
@@ -187,11 +197,73 @@ func TestSpecEditOutsideCompareScopeAndUpdateBodyReportsTheCompareScopeRemedy(t 
 
 	ready := e.ready()
 	require.NotNil(t, ready)
-	assert.Equal(t, customcondition.ReasonSpecChangeNotApplied, ready.Reason, "SUBJECT: reason; message=%q", ready.Message)
+	assert.Equal(t, customcondition.ReasonSpecChangeOutsideCompareScope, ready.Reason, "SUBJECT: reason; message=%q", ready.Message)
+	assert.Equal(t, "SpecChangeOutsideCompareScope", ready.Reason, "the wire literal is a cross-repo contract")
+	assert.Equal(t, metav1.ConditionFalse, ready.Status)
+	assertSyncedNotFailed(t, e)
 	assert.Contains(t, ready.Message, "spec.retention")
 	assert.Contains(t, ready.Message, "is outside this kind's compareScope, so the change is never compared; revert it or widen compareScope")
 	assert.NotContains(t, ready.Message, "no update verb", "an update IS declared; the remedies differ")
 	assert.Equal(t, int64(1), e.observedGeneration(), "SUBJECT: the stamp must be withheld")
+}
+
+// Several dropped fields: the message pluralises, names every field spec.-prefixed and comma-joined, and each
+// cause still picks its own reason.
+func TestSpecChangeNamesEveryDroppedFieldAndPluralises(t *testing.T) {
+	spec := map[string]interface{}{"name": "n", "retention": "30d", "tier": "gold"}
+	edit := func(e *scEnv) {
+		e.edit("retention", "90d", 2)
+		e.edit("tier", "silver", 3)
+		e.observe()
+	}
+
+	e := newSCEnv(t, noUpdateKind, spec, nil)
+	e.create()
+	e.observe()
+	edit(e)
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.Equal(t, customcondition.ReasonSpecChangeNoUpdateVerb, ready.Reason, "message=%q", ready.Message)
+	assert.Contains(t, ready.Message, "spec.retention, spec.tier changed at generation 3")
+	assertSyncedNotFailed(t, e)
+
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: compareScopeIdentifiersAndStatus,
+		identifiers: []string{"name"}, updateBody: []string{"name"}}
+	e2 := newSCEnv(t, k, spec, nil)
+	e2.create()
+	e2.observe()
+	edit(e2)
+	ready = e2.ready()
+	require.NotNil(t, ready)
+	assert.Equal(t, customcondition.ReasonSpecChangeOutsideCompareScope, ready.Reason, "message=%q", ready.Message)
+	assert.Contains(t, ready.Message, "spec.retention, spec.tier changed at generation 3; spec.retention, spec.tier are outside this kind's compareScope")
+	assertSyncedNotFailed(t, e2)
+}
+
+// isSpecChangeReason is true for either of the two #1050 reasons.
+func isSpecChangeReason(r string) bool {
+	return r == customcondition.ReasonSpecChangeNoUpdateVerb || r == customcondition.ReasonSpecChangeOutsideCompareScope
+}
+
+// assertSyncedNotFailed: the reconcile succeeded, so this path must not turn Synced into a failure. It reads the
+// stored object, so a Synced=False written anywhere on the way would show.
+// assertSyncedNotFailed pins the asymmetry this condition exists for: a dropped spec edit is reported on
+// Ready, and Synced keeps saying the reconcile succeeded, because it did -- nothing failed.
+//
+// THE PRECONDITION IS ASSERTED, NOT ASSUMED. newSCEnv seeds Synced=True, so the loop below always has a
+// condition to inspect. Without that seed this helper iterated a CR that carries no Synced condition at
+// all: the body never ran, every caller passed, and a path that set Synced=False would not have been
+// caught. A guard that cannot fail reports success, so the "found" requirement is the load-bearing line.
+func assertSyncedNotFailed(t *testing.T, e *scEnv) {
+	t.Helper()
+	found := false
+	for _, c := range unstructuredtools.GetConditions(e.cr()) {
+		if c.Type == rtcondition.TypeSynced {
+			found = true
+			assert.NotEqual(t, metav1.ConditionFalse, c.Status, "Synced must not be failed by a spec change: %+v", c)
+		}
+	}
+	require.True(t, found, "SETUP: no Synced condition on the CR, so this assertion proved nothing")
 }
 
 // CLEARS ON REVERT: the case no generation comparison can detect.
@@ -201,14 +273,14 @@ func TestRevertingTheSpecClearsTheConditionAndTheStampAdvancesAgain(t *testing.T
 	e.observe()
 	e.edit("retention", "90d", 2)
 	e.observe()
-	require.Equal(t, customcondition.ReasonSpecChangeNotApplied, e.ready().Reason, "SETUP: the condition must exist before it can clear")
+	require.Equal(t, customcondition.ReasonSpecChangeNoUpdateVerb, e.ready().Reason, "SETUP: the condition must exist before it can clear")
 
 	e.edit("retention", "30d", 3) // generation 3, spec identical to what was applied
 	e.observe()
 
 	ready := e.ready()
 	require.NotNil(t, ready)
-	assert.NotEqual(t, customcondition.ReasonSpecChangeNotApplied, ready.Reason, "SUBJECT: the condition survived a revert")
+	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: the condition survived a revert")
 	assert.Equal(t, rtcondition.Available().Reason, ready.Reason)
 	assert.Equal(t, metav1.ConditionTrue, ready.Status)
 	assert.Equal(t, int64(3), e.observedGeneration(), "SUBJECT: observedGeneration must advance again once the spec matches what was applied")
@@ -229,14 +301,14 @@ func TestControlAKindThatCanApplyTheChangeIsNotReported(t *testing.T) {
 	e.observe()
 	ready := e.ready()
 	require.NotNil(t, ready)
-	assert.NotEqual(t, customcondition.ReasonSpecChangeNotApplied, ready.Reason,
+	assert.False(t, isSpecChangeReason(ready.Reason),
 		"CONTROL: a kind whose update body carries the field was reported as dropping it; message=%q", ready.Message)
 	assert.Equal(t, int64(2), e.observedGeneration(), "CONTROL: observedGeneration must be stamped exactly as before")
 
 	// The update goes out and records what it sent; the next observe is still silent.
 	e.h.recordAppliedSpec(context.Background(), e.cr(), e.h.updateCarriedField(context.Background(), e.cs, &e.info.Resource), e.h.logger)
 	e.observe()
-	assert.NotEqual(t, customcondition.ReasonSpecChangeNotApplied, e.ready().Reason, "CONTROL: after the update recorded")
+	assert.False(t, isSpecChangeReason(e.ready().Reason), "CONTROL: after the update recorded")
 	assert.Equal(t, int64(2), e.observedGeneration())
 	assert.NotContains(t, e.cr().GetAnnotations()[annotationAppliedSpecDigest], "90d")
 }
@@ -248,7 +320,7 @@ func TestControlACompareCoveredFieldIsNotReported(t *testing.T) {
 	e.observe()
 	e.edit("name", "n2", 2) // `name` is an identifier: compared, so the comparison (agreeing) answered for it
 	e.observe()
-	assert.NotEqual(t, customcondition.ReasonSpecChangeNotApplied, e.ready().Reason, "CONTROL: a covered field must not be reported")
+	assert.False(t, isSpecChangeReason(e.ready().Reason), "CONTROL: a covered field must not be reported")
 	assert.Equal(t, int64(2), e.observedGeneration())
 }
 
@@ -277,7 +349,7 @@ func TestACRWithNoRecordedDigestRecordsABaselineInsteadOfReporting(t *testing.T)
 
 	ready := e.ready()
 	require.NotNil(t, ready)
-	assert.NotEqual(t, customcondition.ReasonSpecChangeNotApplied, ready.Reason, "SUBJECT: the first observe after upgrade reported a change")
+	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: the first observe after upgrade reported a change")
 	assert.Equal(t, int64(1), e.observedGeneration(), "SUBJECT: and must stamp as before")
 	rec, ok := recordedSpecDigests(e.cr())
 	require.True(t, ok, "SUBJECT: the first observe must record the baseline")
@@ -286,7 +358,7 @@ func TestACRWithNoRecordedDigestRecordsABaselineInsteadOfReporting(t *testing.T)
 	// The baseline is live: an edit AFTER it is detected. (An edit dropped BEFORE the upgrade is the stated limitation.)
 	e.edit("retention", "120d", 2)
 	e.observe()
-	assert.Equal(t, customcondition.ReasonSpecChangeNotApplied, e.ready().Reason, "the baseline must make later edits detectable")
+	assert.Equal(t, customcondition.ReasonSpecChangeNoUpdateVerb, e.ready().Reason, "the baseline must make later edits detectable")
 }
 
 func TestTheDigestIsStableAndNamesOnlyTopLevelFields(t *testing.T) {
