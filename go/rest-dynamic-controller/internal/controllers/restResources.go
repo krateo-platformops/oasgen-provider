@@ -52,6 +52,13 @@ const (
 	// reasonAbsenceLatched is the same inference, but on the path where NO create follows it and the
 	// resource is reported converged -- see latched_absence.go for why that needs its own signal.
 	reasonAbsenceLatched event.Reason = "AbsenceLatchedWhileCreatePending"
+	// reasonSpecChangeUnconfirmable is a Warning EVENT, deliberately not a Ready reason: a spec field the update
+	// body SENDS was edited and the vendor's response does not return it, so the drift comparison could not look
+	// at it (#1064). The edit landed; the resource is probably healthy; what is missing is the ability to
+	// CONFIRM that field, now or against a later vendor-side revert. A Ready=False here would mark a healthy
+	// resource broken, which is worse for an operator than the gap it reports. Once per edit: the field is
+	// adopted into the applied-spec digest in the same pass, so the next observe sees no change.
+	reasonSpecChangeUnconfirmable event.Reason = "SpecChangeUnconfirmable"
 	// reasonDriftNotConverging says the controller has STOPPED issuing the update for a difference it can
 	// still see, because the same difference came back after every update (#1047). It is the event twin of
 	// the Ready condition's DriftNotConverging reason and shares its name on purpose.
@@ -953,13 +960,13 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			return controller.ExternalObservation{}, cerr
 		}
 	}
-	return h.finishObservation(ctx, mg, cs, clientInfo, comparisonAgreed, log)
+	return h.finishObservation(ctx, mg, cs, clientInfo, comparisonAgreed, b, observeAction, log)
 }
 
 // finishObservation is the tail of Observe: everything after the drift comparison agreed (or never ran).
 // EXTRACTED UNCHANGED so the spec-change check and the observedGeneration stamp it gates can be driven by a
 // test without standing up an OAS document and a vendor (the same reason observeDrift is a method).
-func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstructured, cs *clientSet, clientInfo *getter.Info, comparisonAgreed bool, log logging.Logger) (controller.ExternalObservation, error) {
+func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstructured, cs *clientSet, clientInfo *getter.Info, comparisonAgreed bool, observed map[string]interface{}, observeAction string, log logging.Logger) (controller.ExternalObservation, error) {
 	var err error
 	// A SPEC EDIT THIS KIND CANNOT APPLY IS ALSO INVISIBLE TO THE COMPARISON (#1050).
 	//
@@ -969,8 +976,13 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 	//
 	// BEFORE the resolver-digest bootstrap below and before any in-memory status change: the annotation write
 	// rebinds mg to the apiserver's copy.
-	specScope := h.specChangeScopeFor(ctx, cs, &clientInfo.Resource, comparisonAgreed)
-	if specCond := h.assessSpecChange(ctx, mg, specScope, log); specCond != nil {
+	specScope := h.specChangeScopeFor(ctx, cs, &clientInfo.Resource, comparisonAgreed, mg, observed, observeAction)
+	specCond, unconfirmable := h.assessSpecChange(ctx, mg, specScope, log)
+	if len(unconfirmable) > 0 {
+		h.eventRecorder.Event(mg, event.Warning(reasonSpecChangeUnconfirmable, "Observe", fmt.Errorf("%s",
+			specChangeUnconfirmableMessage(unconfirmable, mg.GetGeneration()))))
+	}
+	if specCond != nil {
 		// Reported and persisted here, WITHOUT the observedGeneration stamp: that stamp asserts convergence
 		// at this generation, and for this population the change was never sent (measured on a cluster as
 		// generation=2, observedGeneration=2 after a dropped edit).

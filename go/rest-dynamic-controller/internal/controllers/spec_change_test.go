@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/pb33f/libopenapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,6 +40,10 @@ type scEnv struct {
 	dyn  *fake.FakeDynamicClient
 	cs   *clientSet
 	info *getter.Info
+	// response is the body the observe is told the vendor returned (#1064). It defaults to the identifiers, so
+	// the pre-#1064 tests keep meaning what they meant.
+	response map[string]interface{}
+	events   *recordingEvents
 }
 
 type scKind struct {
@@ -50,6 +53,11 @@ type scKind struct {
 	identifiers  []string
 	// updateBody are the top-level properties of the update verb's request body.
 	updateBody []string
+	// getParam, when set, makes the get verb `GET /w/{getParam}`: the observe request is addressed by that path
+	// parameter, which a spec field of the same name fills.
+	getParam string
+	// requirePresent are the RestDefinition's requirePresentFields.
+	requirePresent []string
 }
 
 func newSCEnv(t *testing.T, k scKind, spec map[string]interface{}, annotations map[string]string) *scEnv {
@@ -65,12 +73,17 @@ func newSCEnv(t *testing.T, k scKind, spec map[string]interface{}, annotations m
 		Reason:             "ReconcileSuccess",
 	}), "SETUP: seeding Synced")
 	h, dyn := driftHandler(t, mg)
-	h.eventRecorder = event.NewNopRecorder()
+	evs := &recordingEvents{}
+	h.eventRecorder = evs
 	h.logger = logging.NewNopLogger()
 
-	res := getter.Resource{CompareScope: k.compareScope, Identifiers: k.identifiers}
+	res := getter.Resource{CompareScope: k.compareScope, Identifiers: k.identifiers, RequirePresentFields: k.requirePresent}
 	for _, a := range k.actions {
-		res.VerbsDescription = append(res.VerbsDescription, getter.VerbsDescription{Action: a, Method: "PUT", Path: "/w"})
+		vd := getter.VerbsDescription{Action: a, Method: "PUT", Path: "/w"}
+		if a == "get" && k.getParam != "" {
+			vd = getter.VerbsDescription{Action: a, Method: "GET", Path: "/w/{" + k.getParam + "}"}
+		}
+		res.VerbsDescription = append(res.VerbsDescription, vd)
 	}
 	verbs, err := getter.DeclaredVerbsOf(res)
 	require.NoError(t, err, "SETUP: the fixture's verbsDescription must map")
@@ -79,6 +92,11 @@ func newSCEnv(t *testing.T, k scKind, spec map[string]interface{}, annotations m
 	props := ""
 	for _, p := range k.updateBody {
 		props += fmt.Sprintf("                %s: {type: string}\n", p)
+	}
+	getDoc := ""
+	if k.getParam != "" {
+		getDoc = "  /w/{" + k.getParam + "}:\n    get:\n      parameters:\n        - {name: " + k.getParam +
+			", in: path, required: true, schema: {type: string}}\n      responses: {\"200\": {description: ok}}\n"
 	}
 	doc, err := libopenapi.NewDocument([]byte(`
 openapi: 3.0.3
@@ -94,7 +112,7 @@ paths:
               properties:
 ` + props + `
       responses: {"200": {description: ok}}
-`))
+` + getDoc))
 	require.NoError(t, err)
 	model, errs := doc.BuildV3Model()
 	require.Empty(t, errs)
@@ -102,7 +120,11 @@ paths:
 	cs := newClientSetWithClients(info, map[string]restclient.UnstructuredClientInterface{
 		"doc": &restclient.UnstructuredClient{DocScheme: model},
 	})
-	return &scEnv{t: t, h: h, dyn: dyn, cs: cs, info: info}
+	resp := map[string]interface{}{}
+	for _, id := range k.identifiers {
+		resp[id] = "x"
+	}
+	return &scEnv{t: t, h: h, dyn: dyn, cs: cs, info: info, response: resp, events: evs}
 }
 
 func (e *scEnv) cr() *unstructured.Unstructured {
@@ -133,7 +155,7 @@ func (e *scEnv) edit(field, value string, generation int64) {
 
 func (e *scEnv) observe() controllerObs {
 	e.t.Helper()
-	obs, err := e.h.finishObservation(context.Background(), e.cr(), e.cs, e.info, true, e.h.logger)
+	obs, err := e.h.finishObservation(context.Background(), e.cr(), e.cs, e.info, true, e.response, "get", e.h.logger)
 	require.NoError(e.t, err)
 	return controllerObs{ResourceExists: obs.ResourceExists, ResourceUpToDate: obs.ResourceUpToDate}
 }
@@ -410,4 +432,277 @@ func TestTheSpecChangeMachineryIsWiredIntoCreateUpdateAndObserve(t *testing.T) {
 	assert.Less(t, pos["finishObservation.assessSpecChange"], pos["finishObservation.SetObservedGeneration"],
 		"the check must run before the stamp, so a reported state returns without stamping")
 	assert.True(t, strings.HasPrefix(annotationAppliedSpecDigest, "krateo.io/"))
+}
+
+// infoCapture records Info lines; every other level is a no-op.
+type infoCapture struct {
+	logging.Logger
+	lines *[]string
+}
+
+func (c infoCapture) Info(msg string, kv ...any) { *c.lines = append(*c.lines, msg) }
+
+// ---- #1064: covered must mean "the comparison looked at it".
+
+// unconfirmableEvents returns the SpecChangeUnconfirmable events recorded so far.
+func (e *scEnv) unconfirmableEvents() []string {
+	var out []string
+	for _, ev := range e.events.all() {
+		if ev.Reason == reasonSpecChangeUnconfirmable {
+			out = append(out, ev.Message)
+		}
+	}
+	return out
+}
+
+// THE CASE THAT WAS IMPOSSIBLE: a no-update kind on the DEFAULT scope. covered was unconditionally true there,
+// so SpecChangeNoUpdateVerb's only reporting path was unreachable.
+func TestFullSpecNoUpdateKindReportsAnEditToAFieldTheVendorDoesNotReturn(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "delete"}, compareScope: "", identifiers: []string{"name"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d"}, nil)
+	e.response = map[string]interface{}{"name": "n"} // retention is NOT returned
+	e.create()
+	e.observe()
+
+	e.edit("retention", "90d", 2)
+	obs := e.observe()
+
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.Equal(t, customcondition.ReasonSpecChangeNoUpdateVerb, ready.Reason, "SUBJECT (#1064): message=%q", ready.Message)
+	assert.Equal(t, metav1.ConditionFalse, ready.Status)
+	assert.Contains(t, ready.Message, "spec.retention")
+	assert.True(t, obs.ResourceUpToDate)
+	assert.Equal(t, int64(1), e.observedGeneration(), "the stamp must be withheld")
+	assert.Empty(t, e.unconfirmableEvents(), "a no-update kind never sent the edit: that is the Ready reason, not the weaker event")
+}
+
+// NEGATIVE CONTROL: the same kind and edit, but the vendor DOES return the field, so it is compared and the
+// comparison (which agreed) answered for it. Without this, "report everything" would pass the test above.
+func TestFullSpecFieldTheVendorReturnsStaysSilent(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "delete"}, compareScope: "", identifiers: []string{"name"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d"}, nil)
+	e.response = map[string]interface{}{"name": "n", "retention": "90d"}
+	e.create()
+	e.observe()
+
+	e.edit("retention", "90d", 2)
+	e.observe()
+
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.False(t, isSpecChangeReason(ready.Reason), "CONTROL: a compared field was reported; message=%q", ready.Message)
+	assert.Equal(t, int64(2), e.observedGeneration())
+	assert.Empty(t, e.unconfirmableEvents())
+	rec, _ := recordedSpecDigests(e.cr())
+	assert.Equal(t, specFieldDigests(e.cr())["retention"], rec["retention"], "CONTROL: the compared field must be adopted")
+}
+
+// updatable: the update body SENDS the field and the response does not return it. Weaker signal: an event,
+// never Ready=False -- the edit landed.
+func TestUpdatableCarriedFieldAbsentFromTheResponseEmitsTheWeakerSignalAndStaysReady(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: compareScopeUpdatable,
+		identifiers: []string{"name"}, updateBody: []string{"name", "token"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "token": "a"}, nil)
+	e.response = map[string]interface{}{"name": "n"} // token is write-only: never returned
+	e.create()
+	e.observe()
+	require.Empty(t, e.unconfirmableEvents(), "SETUP: no edit yet")
+
+	e.edit("token", "b", 2)
+	obs := e.observe()
+
+	evs := e.unconfirmableEvents()
+	require.Len(t, evs, 1, "SUBJECT: one SpecChangeUnconfirmable event for the edit")
+	assert.Contains(t, evs[0], "spec.token")
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.Equal(t, metav1.ConditionTrue, ready.Status, "the edit landed; Ready must NOT go False; reason=%q", ready.Reason)
+	assert.False(t, isSpecChangeReason(ready.Reason))
+	assert.True(t, obs.ResourceUpToDate)
+	assert.Equal(t, int64(2), e.observedGeneration(), "stamped as before: nothing is withheld")
+
+	// ONCE PER EDIT, not once per resync (#1053).
+	for i := 0; i < 3; i++ {
+		e.observe()
+	}
+	assert.Len(t, e.unconfirmableEvents(), 1, "SUBJECT: the signal must latch, not repeat on every observe")
+}
+
+// ADDRESS FIELDS: the request is built from the field, so it cannot drift undetectably. Reporting it would be
+// noise on a structurally safe field (FeedPermission.subjectDescriptor and three more, in the consumer census).
+func TestARequestAddressFieldAbsentFromTheResponseReportsNothing(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: compareScopeUpdatable,
+		identifiers: []string{"name"}, updateBody: []string{"name", "subjectDescriptor"}, getParam: "subjectDescriptor"}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "subjectDescriptor": "a"}, nil)
+	e.response = map[string]interface{}{"name": "n"} // the GET never echoes the descriptor it was addressed by
+	e.create()
+	e.observe()
+
+	e.edit("subjectDescriptor", "b", 2)
+	e.observe()
+
+	assert.Empty(t, e.unconfirmableEvents(), "SUBJECT: an address field was reported as unconfirmable")
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.False(t, isSpecChangeReason(ready.Reason), "message=%q", ready.Message)
+
+	// CONTROL (same fixture, so the arm above is not silent merely because the pipeline is): a field that is
+	// carried, absent, and NOT in the request address does report.
+	k.updateBody = []string{"name", "subjectDescriptor", "token"}
+	e2 := newSCEnv(t, k, map[string]interface{}{"name": "n", "subjectDescriptor": "a", "token": "a"}, nil)
+	e2.response = map[string]interface{}{"name": "n"}
+	e2.create()
+	e2.observe()
+	e2.edit("token", "b", 2)
+	e2.observe()
+	assert.Len(t, e2.unconfirmableEvents(), 1, "CONTROL: a non-address absent field must report on this very fixture")
+}
+
+// requirePresentFields: its absence is drift by construction, so the comparer DOES look at it.
+func TestARequiredPathAbsentFromTheResponseCountsAsCovered(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "delete"}, compareScope: "", identifiers: []string{"name"},
+		requirePresent: []string{"retention"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d"}, nil)
+	e.response = map[string]interface{}{"name": "n"}
+	e.create()
+	e.observe()
+
+	e.edit("retention", "90d", 2)
+	e.observe()
+
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: a required path was reported; message=%q", ready.Message)
+	assert.Empty(t, e.unconfirmableEvents())
+	rec, _ := recordedSpecDigests(e.cr())
+	assert.Equal(t, specFieldDigests(e.cr())["retention"], rec["retention"], "adopted")
+
+	// CONTROL: the same edit without the declaration reports, so the arm above is the declaration's doing.
+	k.requirePresent = nil
+	e2 := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d"}, nil)
+	e2.response = map[string]interface{}{"name": "n"}
+	e2.create()
+	e2.observe()
+	e2.edit("retention", "90d", 2)
+	e2.observe()
+	assert.Equal(t, customcondition.ReasonSpecChangeNoUpdateVerb, e2.ready().Reason, "CONTROL")
+}
+
+// A vendor that omits a key BECAUSE IT IS EMPTY agrees with a declared empty value (the comparer's own rule).
+func TestAFieldDeclaredEmptyAndOmittedByTheVendorIsNotReported(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "delete"}, compareScope: "", identifiers: []string{"name"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "tags": "x"}, nil)
+	e.response = map[string]interface{}{"name": "n"}
+	e.create()
+	e.observe()
+
+	e.edit("tags", "", 2)
+	e.observe()
+
+	assert.False(t, isSpecChangeReason(e.ready().Reason), "SUBJECT: an emptied field the vendor omits was reported")
+	assert.Empty(t, e.unconfirmableEvents())
+}
+
+// THE VOID. A response that shares NO top-level key with the spec is a mapping or transform problem, not N
+// dropped edits. Reporting on it would turn every changed field red at once on a kind that looks fine.
+func TestAResponseReturningNoCandidateFieldIsAVoidInstrumentNotAReport(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: "", identifiers: []string{"name"},
+		updateBody: []string{"token"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d", "token": "a"}, nil)
+	e.response = map[string]interface{}{"data": map[string]interface{}{"name": "n"}} // nothing lines up
+	var lines []string
+	e.h.logger = infoCapture{Logger: logging.NewNopLogger(), lines: &lines}
+	e.create()
+	e.observe()
+
+	e.edit("retention", "90d", 2) // not carried: would be SpecChangeOutsideCompareScope
+	e.edit("token", "b", 3)       // carried: would be a SpecChangeUnconfirmable event
+	e.observe()
+
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: reported on an unreadable response; message=%q", ready.Message)
+	assert.Empty(t, e.unconfirmableEvents(), "SUBJECT: event emitted on an unreadable response")
+	found := false
+	for _, l := range lines {
+		found = found || strings.Contains(l, "unreadable instrument, NOT evidence")
+	}
+	assert.True(t, found, "SUBJECT: the VOID must say so in the log; lines=%v", lines)
+	rec, _ := recordedSpecDigests(e.cr())
+	assert.NotEqual(t, specFieldDigests(e.cr())["retention"], rec["retention"], "the digest must be left alone so the next pass re-evaluates")
+
+	// And it recovers: once the response is readable the withheld edit reports.
+	e.response = map[string]interface{}{"name": "n"}
+	e.observe()
+	assert.True(t, isSpecChangeReason(e.ready().Reason), "the withheld verdict must come back when the evidence is usable")
+}
+
+// THE VOID'S OTHER BRANCH, and the one that stops it being a blanket escape. Under identifiersAndStatus a
+// field outside the scope BY DESIGN is reported without consulting the response at all: the scope already
+// says the comparison never looks at it. So that verdict does not rest on the response's silence and must
+// survive the VOID. A guard written as "void -> skip everything" would silence it, which is why this test
+// exists next to the fullSpec one rather than being assumed from it.
+func TestTheVoidDoesNotSilenceAVerdictThatDoesNotRestOnTheResponse(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: compareScopeIdentifiersAndStatus,
+		identifiers: []string{"name"}, updateBody: []string{"token"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d", "token": "a"}, nil)
+	e.response = map[string]interface{}{"data": map[string]interface{}{"name": "n"}} // VOID: nothing lines up
+	var lines []string
+	e.h.logger = infoCapture{Logger: logging.NewNopLogger(), lines: &lines}
+	e.create()
+	e.observe()
+
+	// `retention` is outside identifiers+status, so it is not a candidate and not `unreturned`.
+	e.edit("retention", "90d", 2)
+	e.observe()
+
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.Equal(t, customcondition.ReasonSpecChangeOutsideCompareScope, ready.Reason,
+		"SUBJECT: the VOID silenced a verdict that never consulted the response; message=%q", ready.Message)
+
+	// SETUP CONTROL: the evidence really was void on this pass, or the subject above proves nothing -- it
+	// would just be the ordinary reporting path with a readable response.
+	found := false
+	for _, l := range lines {
+		found = found || strings.Contains(l, "unreadable instrument, NOT evidence")
+	}
+	require.True(t, found, "SETUP: the evidence was NOT void, so this test did not exercise the guard; lines=%v", lines)
+}
+
+// CONTROL that keeps the VOID honest: one candidate field IS returned, so the evidence is usable and the other
+// changed fields report as before.
+func TestAResponseReturningOneCandidateFieldStillReports(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: "", identifiers: []string{"name"},
+		updateBody: []string{"token"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d", "token": "a"}, nil)
+	e.response = map[string]interface{}{"name": "n"} // ONE candidate returned
+	e.create()
+	e.observe()
+
+	e.edit("retention", "90d", 2)
+	e.edit("token", "b", 3)
+	e.observe()
+
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.Equal(t, customcondition.ReasonSpecChangeOutsideCompareScope, ready.Reason, "CONTROL: message=%q", ready.Message)
+	assert.Len(t, e.unconfirmableEvents(), 1, "CONTROL")
+}
+
+// The exact text of the fullSpec remedy for a field that is neither returned nor sent.
+func TestFullSpecUnsentUnreturnedFieldMessage(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: "", identifiers: []string{"name"},
+		updateBody: []string{"name"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "region": "eu"}, nil)
+	e.response = map[string]interface{}{"name": "n"}
+	e.create()
+	e.observe()
+	e.edit("region", "us", 2)
+	e.observe()
+	assert.Equal(t, "spec.region changed at generation 2; spec.region is neither returned by the vendor's response nor sent "+
+		"by this kind's update, so the change is never compared and never applied; revert it, or -- if the vendor's "+
+		"update accepts this field -- declare it in the update body", e.ready().Message)
+	assert.Equal(t, customcondition.ReasonSpecChangeOutsideCompareScope, e.ready().Reason)
 }

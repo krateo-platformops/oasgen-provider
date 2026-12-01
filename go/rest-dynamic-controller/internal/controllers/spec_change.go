@@ -42,6 +42,7 @@ import (
 
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/controllers/condition"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/apiaction"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/comparison"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/pathparsing"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
@@ -126,6 +127,21 @@ type specChangeScope struct {
 	// Covered: the drift comparison looked at this field and agreed with the vendor, so an edit to it is not
 	// dropped. nil means no comparison ran this pass, so nothing is covered.
 	Covered func(field string) bool
+	// Unreturned: the scope WOULD compare this field, but this pass could not look at it -- the vendor's response
+	// does not return it, it is not a required path, not a field the request is addressed by, and not declared
+	// empty (#1064). Always a subset of what Covered refuses. Distinguishes "outside the scope by design"
+	// (silent when carried) from "inside the scope and blind" (reported when carried). nil means no comparison ran.
+	Unreturned func(field string) bool
+	// EvidenceVoid: the scope has candidate fields and the response returned NONE of them. That is far more likely
+	// a mapping or responseTransform problem (a body whose top-level keys do not line up with the spec, or one a
+	// transform emptied) than N independent dropped edits, so every verdict that rests on "the response does not
+	// return it" is VOID this pass: an unreadable instrument, NOT evidence about the resource (#1064).
+	EvidenceVoid bool
+	// Candidates is how many spec fields the scope would compare; reported when the evidence is void.
+	Candidates int
+	// FullSpec: the kind compares the whole spec, so "outside compareScope" would be the wrong remedy for a
+	// field that is simply never returned.
+	FullSpec bool
 	// Carried: an update would send this field, so an edit to it is applied by the update the runtime
 	// dispatches on a spec change and recorded by it. Not the observe's business to report; reporting it would
 	// flag a healthy kind in the window between the edit and its update.
@@ -134,10 +150,25 @@ type specChangeScope struct {
 
 func (s specChangeScope) covered(f string) bool { return s.Covered != nil && s.Covered(f) }
 func (s specChangeScope) carried(f string) bool { return s.Carried != nil && s.Carried(f) }
+func (s specChangeScope) unreturned(f string) bool {
+	return s.Unreturned != nil && s.Unreturned(f)
+}
+
+// specChangeUnconfirmableMessage is the event text for a carried field the comparison could not look at. It says
+// what is true -- the edit was sent -- and what is not known, so it reads as a gap and not as a failure.
+func specChangeUnconfirmableMessage(fields []string, generation int64) string {
+	named := make([]string, len(fields))
+	for i, f := range fields {
+		named[i] = "spec." + f
+	}
+	return fmt.Sprintf("%s changed at generation %d and is sent by this kind's update, but the vendor's response "+
+		"does not return it, so drift on it cannot be detected and the change cannot be confirmed. Nothing is "+
+		"failing: the resource is not marked unready", strings.Join(named, ", "), generation)
+}
 
 // specChangeMessage names the field(s) and the remedy, and tells the two causes apart because their remedies
 // differ: no update verb at all versus a field the comparison never looks at.
-func specChangeMessage(fields []string, generation int64, noUpdate bool) string {
+func specChangeMessage(fields []string, generation int64, noUpdate, fullSpec bool) string {
 	named := make([]string, len(fields))
 	for i, f := range fields {
 		named[i] = "spec." + f
@@ -151,16 +182,26 @@ func specChangeMessage(fields []string, generation int64, noUpdate bool) string 
 	if len(fields) > 1 {
 		verb = "are"
 	}
+	if fullSpec {
+		// compareScope already covers the whole spec, so widening it is not a remedy. The field is not returned
+		// by the vendor and not sent by the update, so nothing ever looks at it or applies it (#1064).
+		return fmt.Sprintf("%s changed at generation %d; %s %s neither returned by the vendor's response nor sent by "+
+			"this kind's update, so the change is never compared and never applied; revert it, or -- if the vendor's "+
+			"update accepts this field -- declare it in the update body", list, generation, list, verb)
+	}
 	return fmt.Sprintf("%s changed at generation %d; %s %s outside this kind's compareScope, so the change is "+
 		"never compared; revert it or widen compareScope", list, generation, list, verb)
 }
 
-// assessSpecChange is Observe's one call. It returns the condition to report, or nil.
+// assessSpecChange is Observe's one call. It returns the condition to report, or nil, and the fields whose edit
+// the update sent but the comparison could not confirm (#1064), which the caller reports as an event.
 //
 //   - no recorded digest: record the current spec as the baseline and report nothing (adoption).
 //   - nothing differs: nothing to report.
 //   - a differing field the comparison covered (and agreed on): adopted into the record, not reported.
-//   - a differing field an update would carry: left alone; the update records it.
+//   - a differing field an update would carry and the comparison could not look at (the vendor does not return
+//     it): ADOPTED, which is what makes the event it yields once-per-edit, and returned as unconfirmable.
+//   - any other differing field an update would carry: left alone; the update records it.
 //   - anything else is dropped: reported.
 //
 // A failed annotation write is logged and not returned: a missed baseline is retried on the next pass, and
@@ -168,24 +209,40 @@ func specChangeMessage(fields []string, generation int64, noUpdate bool) string 
 //
 // THE ANNOTATION WRITE REBINDS mg to the apiserver's copy, so callers must have persisted any in-memory
 // status change first, and must call this before making new ones.
-func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstructured, sc specChangeScope, log logging.Logger) *metav1.Condition {
+func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstructured, sc specChangeScope, log logging.Logger) (*metav1.Condition, []string) {
 	now := specFieldDigests(mg)
 	rec, ok := recordedSpecDigests(mg)
 	if !ok {
 		if err := h.patchAnnotations(ctx, mg, map[string]interface{}{annotationAppliedSpecDigest: encodeSpecDigests(now)}); err != nil {
 			log.Error(err, "Recording the applied-spec baseline; it will be retried on the next pass")
 		}
-		return nil
+		return nil, nil
 	}
 	changed := changedSpecFields(rec, now)
 	if len(changed) == 0 {
-		return nil
+		return nil, nil
 	}
-	var dropped []string
+	var dropped, unconfirmable []string
 	adopted := maps.Clone(rec)
+	voided := 0
 	for _, f := range changed {
+		// VOID: a verdict that rests on the response's silence is withheld, and the digest is left alone so the
+		// next pass re-evaluates once the response is readable again.
+		if sc.EvidenceVoid && sc.unreturned(f) {
+			voided++
+			continue
+		}
 		switch {
 		case sc.covered(f):
+			if v, present := now[f]; present {
+				adopted[f] = v
+			} else {
+				delete(adopted, f)
+			}
+		case sc.carried(f) && sc.unreturned(f):
+			// SENT, and the comparison cannot look at it. Adopted so the next observe is silent: the update
+			// records the same digest, and an unadopted field would re-fire this on every resync (#1053's lesson).
+			unconfirmable = append(unconfirmable, f)
 			if v, present := now[f]; present {
 				adopted[f] = v
 			} else {
@@ -196,20 +253,26 @@ func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstruc
 			dropped = append(dropped, f)
 		}
 	}
+	if sc.EvidenceVoid {
+		log.Info("The observed response returned none of the spec fields this kind compares, so a spec edit cannot be "+
+			"judged this pass; this is an unreadable instrument, NOT evidence that the resource is fine -- check "+
+			"responseTransform and the response fieldMapping",
+			"kind", mg.GetKind(), "name", mg.GetName(), "candidateFields", sc.Candidates, "withheld", voided)
+	}
 	if enc := encodeSpecDigests(adopted); enc != mg.GetAnnotations()[annotationAppliedSpecDigest] {
 		if err := h.patchAnnotations(ctx, mg, map[string]interface{}{annotationAppliedSpecDigest: enc}); err != nil {
 			log.Error(err, "Recording the covered spec change")
 		}
 	}
 	if len(dropped) == 0 {
-		return nil
+		return nil, unconfirmable
 	}
-	msg := specChangeMessage(dropped, mg.GetGeneration(), sc.NoUpdate)
+	msg := specChangeMessage(dropped, mg.GetGeneration(), sc.NoUpdate, sc.FullSpec)
 	c := condition.SpecChangeOutsideCompareScope(msg)
 	if sc.NoUpdate {
 		c = condition.SpecChangeNoUpdateVerb(msg)
 	}
-	return &c
+	return &c, unconfirmable
 }
 
 // recordAppliedSpec records what a write that SENT the spec carried. carried nil means the whole spec (a
@@ -302,8 +365,28 @@ func (h *handler) updateCarriedField(ctx context.Context, cs *clientSet, res *ge
 	return func(string) bool { return false }
 }
 
-// compareCoveredField builds "does the drift comparison look at this top-level field" for the kind's scope.
-func compareCoveredField(res *getter.Resource, carried func(string) bool) func(string) bool {
+// compareEvidence is what the comparison could actually look at in this pass (#1064).
+type compareEvidence struct {
+	// Observed is the response body the comparer walked (after normalization). The comparer SKIPS a spec key the
+	// body does not return, so a key absent here was not compared.
+	Observed map[string]interface{}
+	// Spec is the CR's spec, to tell a key the vendor omitted because it is EMPTY from one it dropped.
+	Spec map[string]interface{}
+	// Address says whether the observe request is built from this top-level field (a path parameter of the
+	// observe verb). Such a field cannot drift undetectably: a drifted value addresses another object, or none.
+	Address func(string) bool
+}
+
+// compareCoveredField builds, for the kind's scope, "did the drift comparison look at this top-level field"
+// (covered) and "would the scope have compared it, but could not" (unreturned).
+//
+//	covered(f) = candidate(f) AND (returned(f) OR required(f) OR address(f) OR empty(f))
+//
+// The comparer skips a spec key the observed object does not return, with requirePresentFields as the one
+// opt-in exception (#886), so a scope's candidate set alone overstates what was compared on EVERY scope (#1064).
+// This changes what covered CLAIMS, not what the comparer does.
+func compareCoveredField(res *getter.Resource, carried func(string) bool, ev compareEvidence) (covered, unreturned func(string) bool, candidates int, void bool) {
+	var candidate func(string) bool
 	switch res.CompareScope {
 	case compareScopeIdentifiersAndStatus:
 		set := map[string]bool{}
@@ -313,13 +396,93 @@ func compareCoveredField(res *getter.Resource, carried func(string) bool) func(s
 		for _, p := range res.AdditionalStatusFields {
 			set[topLevelSpecField(p)] = true
 		}
-		return func(f string) bool { return set[f] }
+		candidate = func(f string) bool { return set[f] }
 	case compareScopeUpdatable:
 		// The comparison is projected onto the update body's paths, which is what carried computes.
-		return carried
+		candidate = carried
 	default:
-		return func(string) bool { return true }
+		candidate = func(string) bool { return true }
 	}
+	required := map[string]bool{}
+	for _, p := range res.RequirePresentFields {
+		required[topLevelSpecField(p)] = true
+	}
+	looked := func(f string) bool {
+		if _, ok := ev.Observed[f]; ok {
+			return true
+		}
+		if required[f] {
+			return true // absence is drift by construction, so the comparer does look
+		}
+		if ev.Address != nil && ev.Address(f) {
+			return true
+		}
+		// A key the vendor omits because it is EMPTY agrees with a declared empty value; a field removed from
+		// the spec is the same state. Same predicate as the comparer's.
+		if v, ok := ev.Spec[f]; !ok || comparison.DeclaredValueIsEmpty(v) {
+			return true
+		}
+		return false
+	}
+	covered = func(f string) bool { return candidate(f) && looked(f) }
+	unreturned = func(f string) bool { return candidate(f) && !looked(f) }
+	// THE EVIDENCE GUARD. Of the spec's fields the scope would compare, did the response return any?
+	returnedAny := false
+	for f := range ev.Spec {
+		if !candidate(f) {
+			continue
+		}
+		candidates++
+		if _, ok := ev.Observed[f]; ok {
+			returnedAny = true
+		}
+	}
+	return covered, unreturned, candidates, candidates > 0 && !returnedAny
+}
+
+// requestAddressFields returns the top-level spec fields the observe request is built from: the observe verb's
+// path parameters (a spec field of the same name fills them, builder.processFields) and every inPath mapping's
+// inCustomResource. Query, header and cookie parameters are deliberately NOT included: they select a
+// representation or carry a credential, not the object, so a drifted one does not address another object.
+//
+// UNKNOWN READS AS "EVERYTHING IS AN ADDRESS", so a document that cannot be introspected silences the new
+// report rather than inventing one -- the same failure direction as updateCarriedField.
+func (h *handler) requestAddressFields(ctx context.Context, cs *clientSet, res *getter.Resource, observeAction string) func(string) bool {
+	all := func(string) bool { return true }
+	for i := range res.VerbsDescription {
+		v := &res.VerbsDescription[i]
+		if !strings.EqualFold(v.Action, observeAction) {
+			continue
+		}
+		cli, err := cs.For(ctx, observeAction)
+		if err != nil {
+			return all
+		}
+		params, _, _, _, err := cli.RequestedParams(v.Method, v.Path)
+		if err != nil {
+			return all
+		}
+		set := map[string]bool{}
+		for name := range params {
+			set[name] = true
+		}
+		for _, m := range v.RequestFieldMapping {
+			if m.InPath != "" {
+				if f := topLevelSpecField(m.InCustomResource); f != "" {
+					set[f] = true
+				}
+			}
+		}
+		for _, m := range v.FieldMapping {
+			if m.InPath != "" {
+				if f := topLevelSpecField(m.InCustomResource); f != "" {
+					set[f] = true
+				}
+			}
+		}
+		return func(f string) bool { return set[f] }
+	}
+	return func(string) bool { return false }
 }
 
 // specChangeScopeFor assembles the scope for one observe. comparisonRan is false when this pass never reached
@@ -327,7 +490,7 @@ func compareCoveredField(res *getter.Resource, carried func(string) bool) func(s
 //
 // A kind whose runtime declared verb set omits update withholds Update whatever the RestDefinition's
 // verbsDescription says, so nothing is carried there.
-func (h *handler) specChangeScopeFor(ctx context.Context, cs *clientSet, res *getter.Resource, comparisonRan bool) specChangeScope {
+func (h *handler) specChangeScopeFor(ctx context.Context, cs *clientSet, res *getter.Resource, comparisonRan bool, mg *unstructured.Unstructured, observed map[string]interface{}, observeAction string) specChangeScope {
 	noUpdate := h.updateNotDeclared() || !declaresUpdate(res)
 	sc := specChangeScope{NoUpdate: noUpdate}
 	carried := func(string) bool { return false }
@@ -336,7 +499,13 @@ func (h *handler) specChangeScopeFor(ctx context.Context, cs *clientSet, res *ge
 		sc.Carried = carried
 	}
 	if comparisonRan {
-		sc.Covered = compareCoveredField(res, carried)
+		spec, _, _ := unstructured.NestedMap(mg.Object, "spec")
+		sc.Covered, sc.Unreturned, sc.Candidates, sc.EvidenceVoid = compareCoveredField(res, carried, compareEvidence{
+			Observed: observed,
+			Spec:     spec,
+			Address:  h.requestAddressFields(ctx, cs, res, observeAction),
+		})
+		sc.FullSpec = res.CompareScope != compareScopeIdentifiersAndStatus && res.CompareScope != compareScopeUpdatable
 	}
 	return sc
 }

@@ -380,6 +380,11 @@ func declaredValueIsEmpty(value any) bool {
 	}
 }
 
+// DeclaredValueIsEmpty is declaredValueIsEmpty for a caller outside this package that must agree with the
+// comparer about which absences are agreement (#1064). It is a wrapper and not a second copy so the two cannot
+// disagree about what "empty" means.
+func DeclaredValueIsEmpty(value any) bool { return declaredValueIsEmpty(value) }
+
 // comparableKeyCount returns how many of mg's keys at this path the request could actually have
 // carried -- that is, all of them except resolver sources.
 // everyComparableKeyListedAndEmpty reports whether EVERY key of mg that the comparison would consider
