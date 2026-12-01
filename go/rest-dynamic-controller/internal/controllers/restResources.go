@@ -929,93 +929,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			}
 		}
 		if !res.IsEqual {
-			field := res.Reason.FieldPath()
-			// The VALUES go to the log; the condition gets the field and the kind of difference. A
-			// condition is readable by anyone who can get the resource, and the response side of a
-			// comparison is not otherwise visible there, so putting observed values in it would publish
-			// them -- and an array or object value would publish a lot of them.
-			log.Debug("External resource not up-to-date", "kind", mg.GetKind(), "field", field, "reason", res.String())
-
-			sig := driftSignature(mg, res)
-			// Read BEFORE recording: recordDriftRepeat overwrites it, and the exposure below needs to
-			// tell a restarted count from a first report.
-			prevSig := mg.GetAnnotations()[annotationDriftSignature]
-			repeats, rerr := h.recordDriftRepeat(ctx, mg, sig)
-			if rerr != nil {
-				return controller.ExternalObservation{}, rerr
-			}
-
-			if driftLatched(repeats) {
-				// The same difference, this many times running, means the update issued for it is not
-				// resolving it -- so issuing it again only repeats a write that has already been shown
-				// not to work. Reported as not-Ready with the field named, and NOT as drift, because
-				// reporting drift is what makes the reconciler call Update.
-				//
-				// This is the only place the controller declines to act on a difference it can see. It
-				// is recoverable without operator action on the CR: observe still runs every poll, and
-				// a different difference, or an edited spec (generation), produces a new signature and
-				// a fresh attempt.
-				// COUNTS CHECKS, NOT UPDATES, because that is what `repeats` is. recordDriftRepeat
-				// increments on every observe reporting the same signature -- including the one that
-				// latches, and every one after it, when no update is being issued at all. So "the update
-				// has been issued N times" overstated it by one at the moment of latching and then kept
-				// climbing while the number of updates stayed fixed: github-provider-kog measured:
-				// 4 update PUTs; the message's count read 5 at the latch and 7 two resyncs later, with no further PUTs.
-				//
-				// The event a few lines below has always phrased this same number correctly, which is
-				// why only one string changes here. Updates-issued is a DIFFERENT quantity that nothing
-				// tracks, so this does not try to report it -- after latching it is a constant and would
-				// need its own bookkeeping to state honestly.
-				detail := driftNotConvergingDetail(res.Reason.Reason, repeats)
-				if serr := unstructuredtools.SetConditions(mg, customcondition.DriftNotConverging(field, detail)); serr != nil {
-					log.Error(serr, "Setting condition")
-					return controller.ExternalObservation{}, serr
-				}
-				h.eventRecorder.Event(mg, event.Warning(reasonUpdated, "Update", fmt.Errorf(
-					"%s", driftNotConvergingEvent(mg.GetName(), field, repeats))))
-				log.Info("Drift is not converging; no longer issuing the update for it",
-					"kind", mg.GetKind(), "field", field, "checks", repeats)
-				// Persisted here, not left to the caller. The runtime RE-FETCHES the object as soon as
-				// Observe returns, so a condition that is only set in memory is discarded whichever
-				// branch it then takes -- which is the other half of why the drift reason never reached
-				// a CR (#213).
-				if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-					Pluralizer:    h.pluralizer,
-					DynamicClient: h.dynamicClient,
-				}); uerr != nil {
-					log.Error(uerr, "Updating status")
-					return controller.ExternalObservation{}, uerr
-				}
-				// exists=true, upToDate=true so no Update is queued. Not a claim that the resource
-				// matches its spec -- the Ready condition just persisted says it does not.
-				return controller.ExternalObservation{
-					ResourceExists:   true,
-					ResourceUpToDate: true,
-				}, nil
-			}
-
-			cond := condition.Unavailable()
-			cond.Reason = reasonResourceNotUpToDate
-			cond.Message = driftNotUpToDateMessage(field, res.Reason.Reason, driftProgress(prevSig, sig, repeats))
-			if serr := unstructuredtools.SetConditions(mg, cond); serr != nil {
-				log.Error(serr, "Setting condition")
-				return controller.ExternalObservation{}, serr
-			}
-			// Persisted here, because the caller does not: the runtime answers !ResourceUpToDate by
-			// queueing an Update and returning, with no status write on that path. Without this the
-			// reason was computed, set on an in-memory object and dropped, so a resource looping here
-			// showed only whatever the Update leg last wrote (#213).
-			if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-				Pluralizer:    h.pluralizer,
-				DynamicClient: h.dynamicClient,
-			}); uerr != nil {
-				log.Error(uerr, "Updating status")
-				return controller.ExternalObservation{}, uerr
-			}
-			return controller.ExternalObservation{
-				ResourceExists:   true,
-				ResourceUpToDate: false,
-			}, nil
+			return h.observeDrift(ctx, mg, res, log)
 		}
 		// The comparison agrees, so any recorded non-convergence is stale.
 		if cerr := h.clearLatchedAbsence(ctx, mg); cerr != nil {
@@ -2740,4 +2654,125 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 		log.Warn("secretRef RBAC teardown failed, continuing", "error", derr)
 	}
 	return nil
+}
+
+// observeDrift answers an observe whose comparison found a difference: it records the drift bookkeeping,
+// applies the latch, sets and persists the Ready condition, and returns the observation.
+//
+// EXTRACTED from Observe unchanged (bar the update-not-declared skip below) so the latch can be driven by a
+// test through the real unstructured-runtime controller without standing up an OAS document and a vendor.
+func (h *handler) observeDrift(ctx context.Context, mg *unstructured.Unstructured, res comparison.ComparisonResult, log logging.Logger) (controller.ExternalObservation, error) {
+	field := res.Reason.FieldPath()
+	// The VALUES go to the log; the condition gets the field and the kind of difference. A
+	// condition is readable by anyone who can get the resource, and the response side of a
+	// comparison is not otherwise visible there, so putting observed values in it would publish
+	// them -- and an array or object value would publish a lot of them.
+	log.Debug("External resource not up-to-date", "kind", mg.GetKind(), "field", field, "reason", res.String())
+
+	// A KIND THAT CANNOT UPDATE HAS NOTHING FOR THE LATCH TO STOP (#1046).
+	//
+	// The latch below exists to stop issuing futile updates. With no update verb declared the runtime
+	// issues none (it withholds Update on the declared verb set, #1044), so the counter and the latch are
+	// meaningless work -- and worse than meaningless: the latch returns ResourceUpToDate=true, which is
+	// the one input that stops the runtime writing Ready=True/UpdateNotDeclared
+	// (updateWithheld := exists && !upToDate && !May(Update)). So after maxDriftRepeats checks the
+	// handler's DriftNotConverging stood alone, and a kind that cannot update BY DESIGN went from
+	// healthy to failed about eleven minutes in, permanently.
+	//
+	// Skipped entirely: nothing is counted, no signature or repeat annotation is written, no latch. The
+	// drift is reported honestly (ResourceUpToDate=false) and the runtime's UpdateNotDeclared stands for
+	// as long as the drift does. The unlatched path never dispatches an Update for such a kind: the
+	// runtime's follow-up is gated on !updateWithheld, and an informer-sourced Update event is rewritten
+	// to Observe when !May(Update) (worker.go, "Dispatching as Observe").
+	noUpdate := h.updateNotDeclared()
+
+	var sig, prevSig string
+	var repeats int
+	if !noUpdate {
+		sig = driftSignature(mg, res)
+		// Read BEFORE recording: recordDriftRepeat overwrites it, and the exposure below needs to
+		// tell a restarted count from a first report.
+		prevSig = mg.GetAnnotations()[annotationDriftSignature]
+		var rerr error
+		repeats, rerr = h.recordDriftRepeat(ctx, mg, sig)
+		if rerr != nil {
+			return controller.ExternalObservation{}, rerr
+		}
+	}
+
+	if !noUpdate && driftLatched(repeats) {
+		// The same difference, this many times running, means the update issued for it is not
+		// resolving it -- so issuing it again only repeats a write that has already been shown
+		// not to work. Reported as not-Ready with the field named, and NOT as drift, because
+		// reporting drift is what makes the reconciler call Update.
+		//
+		// This is the only place the controller declines to act on a difference it can see. It
+		// is recoverable without operator action on the CR: observe still runs every poll, and
+		// a different difference, or an edited spec (generation), produces a new signature and
+		// a fresh attempt.
+		// COUNTS CHECKS, NOT UPDATES, because that is what `repeats` is. recordDriftRepeat
+		// increments on every observe reporting the same signature -- including the one that
+		// latches, and every one after it, when no update is being issued at all. So "the update
+		// has been issued N times" overstated it by one at the moment of latching and then kept
+		// climbing while the number of updates stayed fixed: github-provider-kog measured:
+		// 4 update PUTs; the message's count read 5 at the latch and 7 two resyncs later, with no further PUTs.
+		//
+		// The event a few lines below has always phrased this same number correctly, which is
+		// why only one string changes here. Updates-issued is a DIFFERENT quantity that nothing
+		// tracks, so this does not try to report it -- after latching it is a constant and would
+		// need its own bookkeeping to state honestly.
+		detail := driftNotConvergingDetail(res.Reason.Reason, repeats)
+		if serr := unstructuredtools.SetConditions(mg, customcondition.DriftNotConverging(field, detail)); serr != nil {
+			log.Error(serr, "Setting condition")
+			return controller.ExternalObservation{}, serr
+		}
+		h.eventRecorder.Event(mg, event.Warning(reasonUpdated, "Update", fmt.Errorf(
+			"%s", driftNotConvergingEvent(mg.GetName(), field, repeats))))
+		log.Info("Drift is not converging; no longer issuing the update for it",
+			"kind", mg.GetKind(), "field", field, "checks", repeats)
+		// Persisted here, not left to the caller. The runtime RE-FETCHES the object as soon as
+		// Observe returns, so a condition that is only set in memory is discarded whichever
+		// branch it then takes -- which is the other half of why the drift reason never reached
+		// a CR (#213).
+		if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
+			Pluralizer:    h.pluralizer,
+			DynamicClient: h.dynamicClient,
+		}); uerr != nil {
+			log.Error(uerr, "Updating status")
+			return controller.ExternalObservation{}, uerr
+		}
+		// exists=true, upToDate=true so no Update is queued. Not a claim that the resource
+		// matches its spec -- the Ready condition just persisted says it does not.
+		return controller.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: true,
+		}, nil
+	}
+
+	cond := condition.Unavailable()
+	cond.Reason = reasonResourceNotUpToDate
+	progress := driftProgress(prevSig, sig, repeats)
+	if noUpdate {
+		progress = driftNoUpdateProgress
+	}
+	cond.Message = driftNotUpToDateMessage(field, res.Reason.Reason, progress)
+	if serr := unstructuredtools.SetConditions(mg, cond); serr != nil {
+		log.Error(serr, "Setting condition")
+		return controller.ExternalObservation{}, serr
+	}
+	// Persisted here, because the caller does not: the runtime answers !ResourceUpToDate by
+	// queueing an Update and returning, with no status write on that path. Without this the
+	// reason was computed, set on an in-memory object and dropped, so a resource looping here
+	// showed only whatever the Update leg last wrote (#213).
+	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
+		Pluralizer:    h.pluralizer,
+		DynamicClient: h.dynamicClient,
+	}); uerr != nil {
+		log.Error(uerr, "Updating status")
+		return controller.ExternalObservation{}, uerr
+	}
+	return controller.ExternalObservation{
+		ResourceExists:   true,
+		ResourceUpToDate: false,
+	}, nil
 }

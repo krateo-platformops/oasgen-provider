@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/krateo-platformops/plumbing/managementpolicy"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/comparison"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -157,6 +158,25 @@ func driftProgress(prevSig, sig string, repeats int) string {
 	default:
 		return fmt.Sprintf("drift check %d of %d; the same difference as the previous check", repeats, maxDriftRepeats)
 	}
+}
+
+// driftNoUpdateProgress stands where driftProgress would for a kind that declares no update verb (#1046):
+// there is no count and no ceiling because nothing is counted, and no "will be updated" because it will not.
+const driftNoUpdateProgress = "the API declares no update verb, so this difference is reported on every check and no update is issued"
+
+// updateNotDeclared reports whether this kind's RestDefinition declares no update verb, from the set read at
+// startup (see DeclaredVerbs). nil, "no verb information", is NOT "declares nothing": it keeps the latch,
+// matching the runtime, which only reports UpdateNotDeclared when it was told the set.
+func (h *handler) updateNotDeclared() bool {
+	if h.declaredVerbs == nil {
+		return false
+	}
+	for _, v := range h.declaredVerbs {
+		if v == managementpolicy.Update {
+			return false
+		}
+	}
+	return true
 }
 
 // driftLatched is the latch decision, named so a test can pin it independently of the exposure strings.
