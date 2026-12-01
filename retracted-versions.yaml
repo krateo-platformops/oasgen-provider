@@ -344,11 +344,19 @@ retracted:
       issued 2, both discarded by the vendor, and latched at +300 s with the resource STUCK. The 1.8.0
       measurement was taken on 1.8.0-rc.2, whose Go code is byte-identical to the 1.8.0 tag -- the same
       fleet verified that `rc.2..09d09943` touches 0 non-test Go files.
-      AND A REAL VENDOR REACHES THAT WINDOW. A second fleet timed a RepositoryPermission on 1.8.0 whose
-      first PATCH the vendor had not applied 66 s later: the post-write confirmation found it unconverged
-      and dispatched nothing, nothing ran until the next resync, and the resync had to send the update a
-      SECOND time before it converged, 76 s after the first write. Two writes is inside the halved budget;
-      a vendor needing three is not.
+      WHO IS ACTUALLY EXPOSED, and it is NOT a slow vendor. An earlier version of this entry said a second
+      fleet had timed a real vendor needing two writes. THAT ATTRIBUTION IS WITHDRAWN: the fleet traced
+      their own timeline back to the suite that produced it and found the drift was INJECTED out of band by
+      their harness, not vendor latency. They corrected it unprompted. Their measured non-injected figures
+      are the opposite: 29 of 29 post-write confirmations on one run and 31 of 31 on another found the
+      resource already up to date within the 5 s delay.
+      So ordinary write latency does not reach this window, and the exposed population is narrower and more
+      specific: a resource whose difference PERSISTS. The confirmation counts a drift check only when it
+      finds a difference, so a resource that converges promptly is unaffected -- while a resource with
+      persistent drift has the confirmation find the difference EVERY time, which is precisely how the
+      budget gets spent at double rate. That is the population `maxDriftRepeats` exists to protect, and it
+      is the population the A/B above measured: same stimulus on both versions, 4 writes and convergence on
+      1.7.0 against 2 writes and a latch on the 1.8.0 code.
       FIXED IN 1.8.1 by issue 1057: the confirmation pass reports the observation and records nothing -- no
       count, no signature -- and never latches. `maxDriftRepeats` is unchanged at 5, so the fix restores
       the original window rather than widening it. The visible consequence is that a perpetual-drift
