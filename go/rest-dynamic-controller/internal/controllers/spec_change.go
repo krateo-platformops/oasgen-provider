@@ -253,7 +253,9 @@ func (h *handler) assessSpecChange(ctx context.Context, mg *unstructured.Unstruc
 			dropped = append(dropped, f)
 		}
 	}
-	if sc.EvidenceVoid {
+	// A void pass that withheld NOTHING has nothing to warn about, and this message asks an operator to act:
+	// an address-only kind is void on every pass (its fields are never echoed) yet every one is looked at.
+	if sc.EvidenceVoid && voided > 0 {
 		log.Info("The observed response returned none of the spec fields this kind compares, so a spec edit cannot be "+
 			"judged this pass; this is an unreadable instrument, NOT evidence that the resource is fine -- check "+
 			"responseTransform and the response fieldMapping",
@@ -427,6 +429,11 @@ func compareCoveredField(res *getter.Resource, carried func(string) bool, ev com
 	covered = func(f string) bool { return candidate(f) && looked(f) }
 	unreturned = func(f string) bool { return candidate(f) && !looked(f) }
 	// THE EVIDENCE GUARD. Of the spec's fields the scope would compare, did the response return any?
+	// This asks about the RESPONSE, so it consults ev.Observed and nothing else: looked(f) also admits address,
+	// required and empty, which are properties of the FIELD and hold on a wholly broken response, so using
+	// looked here would make VOID unreachable for any kind with one required or declared-empty candidate.
+	// An address-only kind (every candidate a path parameter of its get) is therefore VOID, honestly; what it
+	// withholds is nothing, and assessSpecChange gates its log on that.
 	returnedAny := false
 	for f := range ev.Spec {
 		if !candidate(f) {
