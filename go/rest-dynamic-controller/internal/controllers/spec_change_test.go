@@ -54,10 +54,20 @@ type scKind struct {
 	// updateBody are the top-level properties of the update verb's request body.
 	updateBody []string
 	// getParam, when set, makes the get verb `GET /w/{getParam}`: the observe request is addressed by that path
-	// parameter, which a spec field of the same name fills.
+	// parameter, which a spec field of the same name fills. Comma-separated names give several path parameters
+	// (`GET /w/{a}/{b}`), the shape of a kind whose whole spec addresses its get.
 	getParam string
 	// requirePresent are the RestDefinition's requirePresentFields.
 	requirePresent []string
+}
+
+// getPath is the get verb's path: one `{param}` segment per comma-separated getParam name.
+func (k scKind) getPath() string {
+	p := "/w"
+	for _, n := range strings.Split(k.getParam, ",") {
+		p += "/{" + n + "}"
+	}
+	return p
 }
 
 func newSCEnv(t *testing.T, k scKind, spec map[string]interface{}, annotations map[string]string) *scEnv {
@@ -81,7 +91,7 @@ func newSCEnv(t *testing.T, k scKind, spec map[string]interface{}, annotations m
 	for _, a := range k.actions {
 		vd := getter.VerbsDescription{Action: a, Method: "PUT", Path: "/w"}
 		if a == "get" && k.getParam != "" {
-			vd = getter.VerbsDescription{Action: a, Method: "GET", Path: "/w/{" + k.getParam + "}"}
+			vd = getter.VerbsDescription{Action: a, Method: "GET", Path: k.getPath()}
 		}
 		res.VerbsDescription = append(res.VerbsDescription, vd)
 	}
@@ -95,8 +105,11 @@ func newSCEnv(t *testing.T, k scKind, spec map[string]interface{}, annotations m
 	}
 	getDoc := ""
 	if k.getParam != "" {
-		getDoc = "  /w/{" + k.getParam + "}:\n    get:\n      parameters:\n        - {name: " + k.getParam +
-			", in: path, required: true, schema: {type: string}}\n      responses: {\"200\": {description: ok}}\n"
+		getDoc = "  " + k.getPath() + ":\n    get:\n      parameters:\n"
+		for _, n := range strings.Split(k.getParam, ",") {
+			getDoc += "        - {name: " + n + ", in: path, required: true, schema: {type: string}}\n"
+		}
+		getDoc += "      responses: {\"200\": {description: ok}}\n"
 	}
 	doc, err := libopenapi.NewDocument([]byte(`
 openapi: 3.0.3
@@ -663,12 +676,16 @@ func TestTheVoidDoesNotSilenceAVerdictThatDoesNotRestOnTheResponse(t *testing.T)
 		"SUBJECT: the VOID silenced a verdict that never consulted the response; message=%q", ready.Message)
 
 	// SETUP CONTROL: the evidence really was void on this pass, or the subject above proves nothing -- it
-	// would just be the ordinary reporting path with a readable response.
-	found := false
+	// would just be the ordinary reporting path with a readable response. Asserted on the return value, NOT on
+	// the log: the log is gated on something being withheld, and nothing is here (`retention` is not a candidate).
+	_, _, _, void := compareCoveredField(&getter.Resource{CompareScope: compareScopeIdentifiersAndStatus, Identifiers: []string{"name"}},
+		func(f string) bool { return f == "token" },
+		compareEvidence{Spec: map[string]interface{}{"name": "n", "retention": "90d", "token": "a"},
+			Observed: map[string]interface{}{"data": map[string]interface{}{"name": "n"}}})
+	require.True(t, void, "SETUP: the evidence was NOT void, so this test did not exercise the guard")
 	for _, l := range lines {
-		found = found || strings.Contains(l, "unreadable instrument, NOT evidence")
+		assert.NotContains(t, l, "unreadable instrument, NOT evidence", "nothing was withheld, so there is nothing to warn about")
 	}
-	require.True(t, found, "SETUP: the evidence was NOT void, so this test did not exercise the guard; lines=%v", lines)
 }
 
 // CONTROL that keeps the VOID honest: one candidate field IS returned, so the evidence is usable and the other
@@ -689,6 +706,92 @@ func TestAResponseReturningOneCandidateFieldStillReports(t *testing.T) {
 	require.NotNil(t, ready)
 	assert.Equal(t, customcondition.ReasonSpecChangeOutsideCompareScope, ready.Reason, "CONTROL: message=%q", ready.Message)
 	assert.Len(t, e.unconfirmableEvents(), 1, "CONTROL")
+}
+
+// AN ADDRESS-ONLY KIND IS NOT A VOID. Every candidate field is a path parameter of the get (the fleet's
+// Workflow: owner, repo, workflow_id), so none is ever echoed back, yet every one is legitimately looked at.
+// The guard still says VOID (the response returned none of them); the log is gated on something being
+// WITHHELD, and an address-only kind withholds nothing.
+func TestAnAddressOnlyKindIsVoidButHasNothingToWarnAbout(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: "", identifiers: []string{"workflow_id"},
+		updateBody: []string{"owner", "repo", "workflow_id"}, getParam: "owner,repo,workflow_id"}
+	e := newSCEnv(t, k, map[string]interface{}{"owner": "o", "repo": "r", "workflow_id": "1"}, nil)
+	e.response = map[string]interface{}{"name": "ci"} // returns none of the spec keys
+	var lines []string
+	e.h.logger = infoCapture{Logger: logging.NewNopLogger(), lines: &lines}
+	e.create()
+	e.observe()
+
+	e.edit("repo", "r2", 2)
+	e.observe()
+
+	for _, l := range lines {
+		assert.NotContains(t, l, "unreadable instrument, NOT evidence", "SUBJECT: cry-wolf VOID on an address-only kind")
+	}
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: reported; message=%q", ready.Message)
+	assert.Empty(t, e.unconfirmableEvents(), "SUBJECT: event emitted")
+
+	// SETUP CONTROL: the fixture really is address-only. Every spec field is covered, none is returned, and
+	// the guard saw all three candidates.
+	ev := compareEvidence{
+		Spec:     map[string]interface{}{"owner": "o", "repo": "r2", "workflow_id": "1"},
+		Observed: map[string]interface{}{"name": "ci"},
+		Address:  func(f string) bool { return f == "owner" || f == "repo" || f == "workflow_id" },
+	}
+	res := &getter.Resource{CompareScope: ""}
+	covered, unreturned, candidates, void := compareCoveredField(res, func(string) bool { return true }, ev)
+	require.Equal(t, 3, candidates, "SETUP: three candidates")
+	for f := range ev.Spec {
+		require.True(t, covered(f), "SETUP: %s must read as covered", f)
+		require.False(t, unreturned(f), "SETUP: %s must not be unreturned", f)
+		_, returned := ev.Observed[f]
+		require.False(t, returned, "SETUP: %s must not be returned", f)
+	}
+	assert.True(t, void, "SETUP: the response returned none of the candidates, so the state is void; the log gate, not the state, is under test")
+}
+
+// THE CASE THAT REFUTED "count looked as evidence": an unreadable response on a kind with one
+// requirePresentFields candidate. looked() is true for the required field on ANY response, so a guard built on
+// it could never be void here and every other field would report at once. It must stay VOID, withhold the
+// others, and say so.
+func TestAnUnreadableResponseOnAKindWithARequiredFieldIsStillVoid(t *testing.T) {
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: "", identifiers: []string{"name"},
+		updateBody: []string{"token"}, requirePresent: []string{"retention"}}
+	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d", "token": "a", "region": "eu"}, nil)
+	e.response = map[string]interface{}{"data": map[string]interface{}{"name": "n"}} // nothing lines up
+	var lines []string
+	e.h.logger = infoCapture{Logger: logging.NewNopLogger(), lines: &lines}
+	e.create()
+	e.observe()
+
+	e.edit("token", "b", 2)   // carried, unreturned: would be a SpecChangeUnconfirmable event
+	e.edit("region", "us", 3) // neither: would be SpecChangeOutsideCompareScope
+	e.observe()
+
+	ready := e.ready()
+	require.NotNil(t, ready)
+	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: reported on an unreadable response; message=%q", ready.Message)
+	assert.Empty(t, e.unconfirmableEvents(), "SUBJECT: event emitted on an unreadable response")
+	found := false
+	for _, l := range lines {
+		found = found || strings.Contains(l, "unreadable instrument, NOT evidence")
+	}
+	assert.True(t, found, "SUBJECT: the VOID must say so in the log; lines=%v", lines)
+	rec, _ := recordedSpecDigests(e.cr())
+	assert.NotEqual(t, specFieldDigests(e.cr())["region"], rec["region"], "the withheld digest must be left alone")
+
+	// SETUP CONTROL: the required field really is a candidate that looked() admits, and the guard is void.
+	ev := compareEvidence{
+		Spec:     map[string]interface{}{"name": "n", "retention": "30d", "token": "b", "region": "us"},
+		Observed: map[string]interface{}{"data": map[string]interface{}{"name": "n"}},
+	}
+	covered, unreturned, _, void := compareCoveredField(&getter.Resource{CompareScope: "", RequirePresentFields: []string{"retention"}},
+		func(f string) bool { return f == "token" }, ev)
+	require.True(t, covered("retention"), "SETUP: the required field must be covered, or this is not the shape that refuted looked()")
+	require.True(t, unreturned("region") && unreturned("token"), "SETUP: the other fields are unreturned")
+	require.True(t, void, "SETUP: the guard must be void")
 }
 
 // The exact text of the fullSpec remedy for a field that is neither returned nor sent.
