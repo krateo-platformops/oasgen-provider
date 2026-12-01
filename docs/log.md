@@ -33,14 +33,16 @@ no `delete` verb now says so, and the controller publishes a 38-row table of its
 issues ship with it: one can leave a custom resource stuck against a vendor that drops writes while settling,
 one makes a no-`update` kind quieter rather than clearer, and two are long-standing event-stream defects.**
 This release moves `unstructured-runtime` from v1.39.0 to **v1.41.0**, which carries the verb gate the headline
-change depends on. The render service is unchanged.
+change depends on. The shipped RestDefinition CRD **grew from 218,311 to 219,152 bytes (+841)** in all three
+copies, caused by #1041's addition to the `IdentifierComparison` property description (a property description is
+part of the CRD); the figure is pinned by `TestShippedCRDSizeLedger`. The render service is unchanged.
 
 Eight commits since 1.7.0. Two have a consumer-observable effect (#1044, and #1048 as the fix to a defect in
 it), one is the dependency bump, one improves a failure message, and the rest are a table with a test, two tests
 and a documentation fix. The release candidates `1.8.0-rc.1` and `1.8.0-rc.2` exist because a consumer fleet
 found a defect in #1044 on a pre-release (issue 1046); #1048 fixed it and #1051 pinned it before this tag.
 
-### A kind with no `update` verb no longer claims an update it did not send (#1044, issue 1012)
+### A kind with no `update` verb no longer claims an update it did not send (#1044, closing issue 1012)
 
 Before this change a kind declaring **no `update` verb** had its `Update` return nil, which the runtime read as
 success: `Synced=True`, a log line claiming "Successfully requested update of external resource", and a Normal
