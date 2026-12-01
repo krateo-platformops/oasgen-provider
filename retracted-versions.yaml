@@ -325,6 +325,44 @@
 # event-stream census held by a third session. Neither end of this file would have found it.
 
 retracted:
+  - version: "1.8.0"
+    charts:
+      - oasgen-provider
+      - oasgen-provider-crds
+      - controller-render-service
+    use: "1.8.1"
+    reason: >-
+      THE DRIFT SETTLING BUDGET IS HALVED, SO A VENDOR THAT NEEDS MORE THAN ABOUT TWO WRITES TO CONVERGE
+      IS LATCHED AND STOPS BEING UPDATED. 1.8.0 moved unstructured-runtime to v1.41.0, which schedules one
+      confirmation Observe 5 s after every successful write (#155). That pass reached the drift bookkeeping
+      and was COUNTED, so every update charged two of `maxDriftRepeats` instead of one. The budget is sized
+      at 5 checks for a settling window; spent at double rate it is exhausted after about two updates, and
+      a resource whose vendor has not converged by then is latched: the controller stops issuing the update
+      for that difference, by design, on the assumption the write is not resolving it.
+      MEASURED, as an A/B, and attributed. A consumer fleet ran the same perpetual-drift kind on both
+      versions: 1.7.0 issued 4 PATCHes and the 4th landed, reaching Available at +654 s; the 1.8.0 code
+      issued 2, both discarded by the vendor, and latched at +300 s with the resource STUCK. The 1.8.0
+      measurement was taken on 1.8.0-rc.2, whose Go code is byte-identical to the 1.8.0 tag -- the same
+      fleet verified that `rc.2..09d09943` touches 0 non-test Go files.
+      AND A REAL VENDOR REACHES THAT WINDOW. A second fleet timed a RepositoryPermission on 1.8.0 whose
+      first PATCH the vendor had not applied 66 s later: the post-write confirmation found it unconverged
+      and dispatched nothing, nothing ran until the next resync, and the resync had to send the update a
+      SECOND time before it converged, 76 s after the first write. Two writes is inside the halved budget;
+      a vendor needing three is not.
+      FIXED IN 1.8.1 by issue 1057: the confirmation pass reports the observation and records nothing -- no
+      count, no signature -- and never latches. `maxDriftRepeats` is unchanged at 5, so the fix restores
+      the original window rather than widening it. The visible consequence is that a perpetual-drift
+      resource now latches LATER than on 1.8.0, which is the intended behaviour and is documented in
+      1.8.1's log section.
+      WHAT THIS ENTRY IS NOT ABOUT, recorded because the obvious reading is the wrong one. 1.8.1's tag
+      message calls 1.8.0's dropped spec edit a SILENT failure -- Ready=True/Available with
+      observedGeneration matching and Synced=True in 243 of 243 samples while the edit never reached the
+      vendor -- and that is NOT the ground for this retraction. That defect (issue 1050) is OLDER than
+      1.8.0 and 1.8.1 only NARROWS it: issue 1064 establishes that the new condition cannot fire on the
+      DEFAULT `compareScope`, where every field counts as compared and a changed field is recorded as
+      applied. Retracting 1.8.0 on that ground would tell a pinning session that 1.8.1 fixes it, which for
+      most kinds is false. The silent dropped edit is a reason to prefer an explicit `compareScope`, not a
+      reason to move off 1.8.0.
   - version: "1.0.1"
     charts:
       - oasgen-provider
