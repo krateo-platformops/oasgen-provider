@@ -26,6 +26,87 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-01 — 1.8.0
+
+**A kind that declares no `update` verb no longer reports a successful update that was never sent, a kind with
+no `delete` verb now says so, and the controller publishes a 38-row table of its condition reasons. Four known
+issues ship with it: one can leave a custom resource stuck against a vendor that drops writes while settling,
+one makes a no-`update` kind quieter rather than clearer, and two are long-standing event-stream defects.**
+This release moves `unstructured-runtime` from v1.39.0 to **v1.41.0**, which carries the verb gate the headline
+change depends on. The shipped RestDefinition CRD **grew from 218,311 to 219,152 bytes (+841)** in all three
+copies, caused by #1041's addition to the `IdentifierComparison` property description (a property description is
+part of the CRD); the figure is pinned by `TestShippedCRDSizeLedger`. The render service is unchanged.
+
+Eight commits since 1.7.0. Two have a consumer-observable effect (#1044, and #1048 as the fix to a defect in
+it), one is the dependency bump, one improves a failure message, and the rest are a table with a test, two tests
+and a documentation fix. The release candidates `1.8.0-rc.1` and `1.8.0-rc.2` exist because a consumer fleet
+found a defect in #1044 on a pre-release (issue 1046); #1048 fixed it and #1051 pinned it before this tag.
+
+### A kind with no `update` verb no longer claims an update it did not send (#1044, closing issue 1012)
+
+Before this change a kind declaring **no `update` verb** had its `Update` return nil, which the runtime read as
+success: `Synced=True`, a log line claiming "Successfully requested update of external resource", and a Normal
+`UpdatedExternalResource` event, **while nothing was sent to the vendor.** The rest-dynamic-controller now
+declares the RestDefinition's verbs to the runtime (`VerbDeclarer`), and the runtime's gate rewrites the Update
+event to an Observe, so the handler is never entered.
+
+> **Consumer-facing: the false event and the false log line are gone.** Measured on a cluster, the false event
+> and the false log line go from 1 to 0, with the same spec-changed event firing on both versions as the
+> control. A kind with no `delete` verb now gets a `DeleteNotDeclared` Warning. **That is new reporting only:**
+> the external resource was already kept and the finalizer already released, and neither changes.
+
+> **Consumer-facing: what this does NOT fix.** A no-`update` kind whose `compareScope` excludes an edited field
+> still reports `Ready=True` / `Available` after an edit that was never sent, and now with no event at all.
+> That is issue 1050, below.
+
+### The drift latch skips a kind that declares no update verb (#1048, relates to #1046)
+
+The #1044 gate left the drift latch counting updates that can never happen on such a kind. #1048 skips the
+latch for a kind with no `update` verb, and #1051 asserts `UpdateNotDeclared` over the Ready history rather
+than one final read. This is the defect a consumer fleet found on a pre-release.
+
+### Every condition reason is published as a table (#1045)
+
+`go/rest-dynamic-controller/docs/ready-reasons.json` (with a rendered `ready-reasons.md`) lists **38 reasons**,
+and a staleness test fails when the controller and the table disagree, so a downstream consumer can pin
+verdicts instead of parsing messages.
+
+### Smaller changes
+
+- **#1042 (issue 1006):** a failed create's HTTP status is carried into the `CreateOutcome` message.
+- **#1043:** `unstructured-runtime` v1.39.0 to v1.41.0. See issue 1052 below for what that bump changes.
+- **#1041:** `identifierComparison` `caseFold` postpones a rename, it does not prevent it (documentation only).
+- **#1054:** a test pins the owner annotation's literal and its presence on every generated CRD.
+
+> **Known issue (2026-12-01, issue 1052): the post-write confirmation Observe counts as a drift check, so the
+> latch fires sooner.** `unstructured-runtime` v1.41.0's confirmation Observe after a write counts as a drift
+> check, so the latch fires after **2 updates in about 5 minutes instead of 4 in about 15**, against a budget
+> `drift.go` documents as a 15-minute settling window. Measured as an A/B on a cluster against a vendor that
+> discards writes arriving within 330 s: 1.7.0 issued 4 PATCHes and the 4th landed, `Ready=True` / `Available`
+> at +654 s; 1.8.0-rc.2 issued 2, both discarded, and latched at +300 s, and the custom resource **stayed
+> stuck** until a human edits the spec. **Bounded:** a vendor that settles by itself recovers (latched at
+> +300 s, `Available` at +662 s, drift annotations cleared), so the harm needs a vendor that **drops** writes
+> while settling.
+
+> **Known issue (2026-12-01, issue 1050): a no-`update` kind can drop an edit with nothing saying so.** A kind
+> with no `update` verb whose `compareScope` excludes an edited field reports `Ready=True` / `Available` after
+> a spec edit that was never sent. 1.7.0 at least emitted a (false) event; 1.8.0 emits nothing, so this case is
+> **quieter, not clearer**. Measured over 43 samples. `observedGeneration` also advances to the new generation,
+> asserting convergence at a generation whose change was dropped.
+
+> **Known issue (2026-12-01, issue 1053): the drift latch's Warning re-fires on every observe.** Its running
+> count defeats event aggregation. **Not new in 1.8.0:** measured as `checks - 4` on 1.7.0 and on 1.8.0-rc.2
+> alike. Issue 1052 only makes the stream start sooner.
+
+> **Known issue (2026-12-01, issue 1047): that Warning's reason is `ResourceUpdated`.** It is the same reason a
+> **successful** update uses, across 8 emission sites with four distinct meanings. Also long-standing, not
+> introduced by this release.
+
+> **Runtime verification (2026-12-01):** three consumer fleets validated the pre-releases on clusters before
+> this tag. The update-declared path, the no-update path, the no-delete path and a composition-nested child were
+> each exercised, with controls. The #1046 defect in this release's own headline change was found by one of
+> those arms on a pre-release and fixed before the tag.
+
 ## 2026-11-30 — 1.7.0
 
 **A dependency bump that raises the number of Normal events a consumer sees, one behaviour change on Update
