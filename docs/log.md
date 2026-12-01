@@ -26,6 +26,123 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-01 — 1.8.1
+
+**A spec edit this controller cannot apply is now reported instead of passing as success, the drift latch
+reports once under a reason of its own rather than borrowing the one a successful update uses, and a kind
+that declares no `delete` verb is told the truth about what deleting it does.** Cut the same day as 1.8.0
+because the first of those is a silent failure: a consumer fleet measured a dropped edit on 1.8.0 reading
+`Ready=True` / `Available` with `observedGeneration` matching the edited generation and `Synced=True` in
+**every one of 243 samples**, while the change was never sent to the vendor.
+
+This release moves `unstructured-runtime` from **v1.41.0 to v1.43.1**. The published table of condition reasons **grows from 38 rows to 40**: one for the dropped-edit condition, and one more because its single reason was split in two before it ever shipped. **The oasgen-provider side is
+untouched: 0 files changed under `go/oasgen-provider` since 1.8.0**, so the shipped RestDefinition CRD stays
+at 219,152 bytes and the render service is unchanged. Every change is in the rest-dynamic-controller.
+
+Five commits since 1.8.0. Four have a consumer-observable effect; one is the dependency bump.
+
+### A spec edit the kind cannot apply is reported, not passed off as success (#1055 and #1061, relates to issue 1050)
+
+A spec field edited after the spec was last applied, on a kind that **cannot** send it, used to be invisible.
+The controller now records a digest of the applied spec at each successful write and compares it on observe,
+so the report does not depend on `ResourceUpToDate` — which is what made the failure unreachable before, since
+a field outside `compareScope` leaves the resource up to date by definition.
+
+> **Consumer-facing: two new `Ready=False` reasons, one per remedy.** A kind that declares no `update` verb
+> gets **`SpecChangeNoUpdateVerb`**; a field outside the kind's `compareScope` gets
+> **`SpecChangeOutsideCompareScope`**. Both messages name the `spec.`-prefixed field(s) and the generation.
+> **`Synced` is deliberately untouched** and keeps reporting success, because the reconcile did succeed —
+> nothing failed. That asymmetry is the point: a view keyed on `Synced` sees nothing wrong.
+
+> **Consumer-facing: this makes the drop VISIBLE, it does not make the edit APPLY.** Under a `compareScope`
+> that excludes the field, the edit is still never compared and still never sent. The remedy is in the
+> message: declare an update verb, or widen `compareScope`, or revert.
+
+> **Known limitation, deliberate: an edit dropped BEFORE this upgrade is not detected.** The first observe
+> that finds no recorded digest treats the current spec as applied and reports nothing, because the
+> alternative is reporting every pre-existing resource as changed on upgrade. **So the absence of this
+> condition does not mean an edit was applied** for anything edited before 1.8.1; it appears as soon as the
+> spec is touched again.
+
+**The two reasons were one reason (`SpecChangeNotApplied`) for the few hours between #1055 and #1061, and it
+was never released.** It is absent at the 1.8.0 tag, so no running controller ever emitted it. A consumer had
+already shipped a mapping for the single name, which made their arm inert rather than wrong — splitting it
+before the first tag that emits it is the only moment that costs nobody a second mapping round.
+
+### The drift latch reports once, under its own reason (#1059, closing issues 1047 and 1053)
+
+The latch's Warning used `ResourceUpdated` — **the reason a successful update also uses**, so a consumer
+filtering by reason could not tell "I updated it" from "I have stopped updating it". And the event was
+emitted unconditionally, so a latched resource produced one Warning **per resync, for life**; because the
+message embeds a running count, every body differed and the apiserver could never aggregate them.
+
+> **Consumer-facing: the event reason moves from `ResourceUpdated` to `DriftNotConverging`, and the event
+> fires once per latch instead of once per observe.** It re-arms on a genuine change — a new generation or a
+> different field. **Anything filtering `ResourceUpdated` to catch the latch stops matching.** Checked before
+> writing this: `ResourceUpdated` has **0** references in core-provider's three modules, in frontend and
+> portal, and in observability's rules and dashboards, each with a found control.
+
+> **`ResourceUpdated` does not disappear.** It has 9 emission sites and keeps the other 8, which include
+> successful updates **and several failure Warnings** — so a consumer still cannot read that reason as "I
+> updated it". That is wider than issue 1047 was filed and is left open deliberately.
+
+> **The Ready condition is unchanged** — `DriftNotConverging` is still set on every observe and still carries
+> the running count. **That is the channel to alert on**, and it is why the event's cadence could be reduced
+> safely: a rate-based rule on the event would otherwise have gone quiet on exactly the stuck resources it
+> was meant to catch.
+
+### A post-write confirmation no longer spends the drift budget (#1057, relates to issue 1052)
+
+After a successful update the runtime queues one Observe to see whether the vendor converged. Counting it
+charged **two** of `maxDriftRepeats` per update instead of one, so the latch fired after about 2 updates in
+roughly 5 minutes against a budget sized for a 15-minute settling window — and a vendor that drops writes
+while settling was left stuck. The confirmation pass now reports the observation and records nothing: no
+count, no signature, and it never latches.
+
+> **Consumer-facing: a perpetual-drift resource now latches LATER than on 1.8.0** — roughly twice as many
+> resyncs, because each update spends one of the budget instead of two. **This restores the pre-v1.41.0
+> timing, which a consumer fleet measured on 1.7.0 at 653 s: five checks, the first at +16 s, then roughly
+> 3-minute resyncs.** The "15-minute settling window" in `drift.go`'s comment is the budget's design size,
+> not a measured latch time. `maxDriftRepeats` is unchanged at 5; raising it was the workaround this
+> avoids. **The latch always lands on a scheduled observe, never on a post-write one.**
+
+### A kind with no `delete` verb is told what deleting it actually does (#1060, unstructured-runtime v1.43.1)
+
+`errCreateIncomplete` promised that "reconciliation and deletion both wait for it". For a kind whose
+management decision does not allow `Delete` that is false: the verb gate returns **before** the create-outcome
+wait, so the delete releases the finalizer immediately and keeps the external resource. A consumer fleet
+measured it on a `PullRequest` kind, which declares no delete because GitHub cannot delete a pull request —
+the delete returned in **0.3 s** with a `DeleteNotDeclared` Warning and **0** `DeletionWaitsOnCreateOutcome`
+events or log lines, where 1.7.0 held it. Their stuck-CR runbook had been written from the old sentence.
+
+> **Consumer-facing: three messages change, for no-`delete` kinds only.** `errCreateIncomplete`,
+> `errCreatePendingUndetermined` and the `CreateOutcomeUnresolved` message gain a clause saying deletion
+> releases immediately and keeps the external resource. **Delete-allowed objects get all three
+> byte-identical**, so existing assertions on that path are unaffected. The behaviour it describes was already
+> true in v1.41.0; this is a message catching up to it, not a behaviour change.
+
+**Audited across the whole span v1.41.0 → v1.43.1, not just the bump's own PR: the `event.Reason` constant
+set is identical** — none added, removed or renamed — and the timing constants are identical (5 s post-write
+confirmation, 1 h cap, 24 h escalation bound). v1.42.0's `ExistenceAbsenceUnconfirmable` has **0** non-test
+references here and is inert.
+
+### Known issues shipping with 1.8.1
+
+- **Issue 1058 — the stuck-CR event truncates at 1024 bytes, and the clause cut is the one #1042 added.**
+  Measured by a consumer fleet: 4 of 4 `CannotInitializeManagedResource` events exactly 1024 bytes ending
+  `[truncated 73 bytes]`, against 0 truncated events on 1.7.0. The runtime's clamp keeps the apiserver from
+  refusing the event, so nothing is lost at the API — what is lost is the tail, which is where the newest and
+  most specific clause sits.
+- **Issue 724 — the stuck-latch Warning's remedy advice is wrong for a kind whose findby can never match.**
+  The cadence is correct (one event per latch); the advice is not.
+- **Issue 1047 is only partly closed**, as noted above: `ResourceUpdated` still carries both successes and
+  failures across its remaining 8 sites.
+- **Issue 1049 — the deprecation migration** is unblocked upstream but not yet taken; nothing is broken today.
+
+**Verification:** the five artifacts and the tag's check-runs are verified at the tag, as for 1.8.0. **Artifact
+contents are NOT verified by that process** — a separate binary probe with the previous tag as the control arm
+is what establishes a fix is in the shipped image, and its result is recorded separately.
+
 ## 2026-12-01 — 1.8.0
 
 **A kind that declares no `update` verb no longer reports a successful update that was never sent, a kind with
