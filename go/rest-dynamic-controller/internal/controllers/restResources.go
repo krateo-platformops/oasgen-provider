@@ -42,6 +42,11 @@ var _ controller.ExternalClient = (*handler)(nil)
 // Event reasons emitted on the reconciled dynamic CR.
 const (
 	reasonCreated event.Reason = "ResourceCreated"
+	// reasonUpdated is the reason of a FAILED update, and only that: every emission under it is a Warning
+	// (an update that errored, or a verb the controller stopped issuing because the API or the endpoint
+	// policy refused it). A SUCCESSFUL update is reported by the runtime, as "UpdatedExternalResource", after
+	// Update returns nil -- on the direct-HTTP and the updateApiRef paths alike -- so this controller emits no
+	// Normal event for it. It used to, which put two events for one fact on the CR (#1066, #1047).
 	reasonUpdated event.Reason = "ResourceUpdated"
 	reasonDeleted event.Reason = "ResourceDeleted"
 	// reasonAbsenceInferred reports that Observe concluded the external resource does not exist from a
@@ -2154,7 +2159,6 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		}
 		// The RESTAction forwards the whole spec, so the whole spec is what was applied (#1050).
 		h.recordAppliedSpec(ctx, mg, nil, log)
-		h.eventRecorder.Event(mg, event.Normal(reasonUpdated, "Update", fmt.Sprintf("Invoked update RESTAction for: %s", mg.GetName())))
 		return nil
 	}
 
@@ -2402,7 +2406,6 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 
 	log.Debug("Custom resource values updated", "kind", mg.GetKind())
 
-	h.eventRecorder.Event(mg, event.Normal(reasonUpdated, "Update", fmt.Sprintf("Updated external resource: %s", mg.GetName())))
 	return nil
 }
 
