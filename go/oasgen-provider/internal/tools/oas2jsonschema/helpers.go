@@ -97,6 +97,14 @@ func prepareSchemaForCRDWithVisited(
 		}
 	}
 
+	// A union's members are prepared like any nested schema (a member may itself use allOf), but nothing
+	// is merged into the parent: crdgen reads the members as they are (issue 563).
+	for _, member := range append(append([]*Schema{}, schema.OneOf...), schema.AnyOf...) {
+		if err := prepareSchemaForCRDWithVisited(ctx, member, guard, visited, depth+1); err != nil {
+			return fmt.Errorf("failed to process oneOf/anyOf member: %w", err)
+		}
+	}
+
 	// Process AllOf schemas and merge properties for object types
 	if len(schema.AllOf) > 0 {
 		// Create temporary slices to hold merged properties, required fields and enum values
@@ -351,6 +359,26 @@ func schemaToMapWithVisited(
 		}
 		if len(allOfList) > 0 {
 			m["allOf"] = allOfList
+		}
+	}
+
+	// oneOf / anyOf (issue 563), present only on a schema with no type of its own.
+	for _, u := range []struct {
+		key     string
+		members []*Schema
+	}{{"oneOf", schema.OneOf}, {"anyOf", schema.AnyOf}} {
+		list := make([]interface{}, 0, len(u.members))
+		for i, member := range u.members {
+			memberMap, err := schemaToMapWithVisited(ctx, member, guard, visited, depth+1)
+			if err != nil {
+				return nil, fmt.Errorf("failed to convert %s member %d: %w", u.key, i, err)
+			}
+			if memberMap != nil {
+				list = append(list, memberMap)
+			}
+		}
+		if len(list) > 0 {
+			m[u.key] = list
 		}
 	}
 

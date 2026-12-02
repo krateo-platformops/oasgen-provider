@@ -272,11 +272,18 @@ type LookupMatch struct {
 // Potentially, this struct could be modified to include more fields in the future.
 // It is the domainSchema defined in this domain (oas2jsonschema).
 type Schema struct {
-	Type                 []string // OAS 3.1 allows multiple types (e.g., ["string", "null"])
-	Description          string
-	Properties           []Property // Using a slice to preserve order of properties (TODO: consider using a map)
-	Items                *Schema    // For array types, this defines the schema of items in the array
-	AllOf                []*Schema
+	Type        []string // OAS 3.1 allows multiple types (e.g., ["string", "null"])
+	Description string
+	Properties  []Property // Using a slice to preserve order of properties (TODO: consider using a map)
+	Items       *Schema    // For array types, this defines the schema of items in the array
+	AllOf       []*Schema
+	// OneOf and AnyOf carry a composition keyword on a schema that declares NO type of its own
+	// (issue 563), and only then -- see convertLibopenapiSchemaWithVisited for why a typed parent is left
+	// alone. They are passed through to crdgen UNMERGED: crdgen owns the decision of what a structural
+	// schema can say about a union (a divergent union becomes an untyped any-value, an integer|string
+	// pair becomes x-kubernetes-int-or-string) and it is the one that warns.
+	OneOf                []*Schema
+	AnyOf                []*Schema
 	Required             []string
 	Default              interface{} // Default value for the schema
 	Enum                 []interface{}
@@ -609,6 +616,18 @@ func (s *Schema) deepCopyRec(visited map[*Schema]*Schema) *Schema {
 		newSchema.AllOf = make([]*Schema, len(s.AllOf))
 		for i, allOfSchema := range s.AllOf {
 			newSchema.AllOf[i] = allOfSchema.deepCopyRec(visited)
+		}
+	}
+	if s.OneOf != nil {
+		newSchema.OneOf = make([]*Schema, len(s.OneOf))
+		for i, m := range s.OneOf {
+			newSchema.OneOf[i] = m.deepCopyRec(visited)
+		}
+	}
+	if s.AnyOf != nil {
+		newSchema.AnyOf = make([]*Schema, len(s.AnyOf))
+		for i, m := range s.AnyOf {
+			newSchema.AnyOf[i] = m.deepCopyRec(visited)
 		}
 	}
 
