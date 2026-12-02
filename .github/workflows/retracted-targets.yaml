@@ -1,0 +1,39 @@
+# Fails a pull request where retracted-versions.yaml prescribes a `use:` target that is itself
+# retracted somewhere else in the same file.
+#
+# WHY A WORKFLOW AND NOT A NOTE. Both entries in such a pair read correctly on their own: the defect
+# exists only in their relationship, so no reviewer of either diff would see it. Found as a gap by
+# aruba-provider-kog on 2026-12-02, who ran the comparison by hand and got an empty intersection -- a
+# clean result that nothing would have kept clean.
+#
+# `pip install pyyaml` rather than stdlib-only, unlike readme-pin: this check must PARSE the document.
+# The file's `use:` values are a measured mix of quoted and bare scalars (9 and 5 at the time of
+# writing), so a pattern over raw text disagrees with the file's content and would agree with the right
+# answer for the wrong reason.
+#
+# Exit 2 is VOID -- unreadable, unparseable, or ZERO entries -- and fails the job like a conflict,
+# because an existence check over an empty set reports clean.
+name: retracted-targets
+
+on:
+  pull_request:
+    paths:
+      - "retracted-versions.yaml"
+      - "hack/retracted-targets-are-not-retracted.py"
+      - ".github/workflows/retracted-targets.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "retracted-versions.yaml"
+      - "hack/retracted-targets-are-not-retracted.py"
+
+permissions:
+  contents: read
+
+jobs:
+  retracted-targets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pyyaml
+      - run: python3 -I hack/retracted-targets-are-not-retracted.py
