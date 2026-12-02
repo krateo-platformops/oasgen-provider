@@ -160,6 +160,27 @@
 # remedy, the `use:` field, is a prediction about an artifact that lives OUTSIDE this file, in a registry,
 # whose state nothing here records -- so it can go stale without any line of the file changing.
 #
+# RE-RUN 2026-12-02, AND THE TARGET SET HAD GROWN WITHOUT THIS SECTION SAYING SO. The file now has 12
+# entries and EIGHT distinct targets: 1.8.0's retraction added `use: "1.8.1"` after the 2026-11-29 probe,
+# so that probe's "11 entries, SEVEN targets" had quietly stopped describing the file. Nothing was wrong
+# with the older run; it was simply true of a smaller file, which is the failure mode this whole section
+# exists to name. A count written into prose does not follow the list it counts.
+#
+#   0.54.1  0.73.0  0.78.0  0.83.1  0.84.0  0.91.1  1.0.0  1.8.1     all EIGHT PULL
+#   99.99.99, the impossible version used as the negative control     absent (correct)
+#
+# Probed with one `helm show chart` per version, written out longhand and NOT in a loop -- the 2026-11-29
+# run's first attempt had a loop bug that ran seven versions as one invocation, and the same shape bit a
+# different check in this repo on 2026-12-02.
+#
+# THIS RE-RUN IS WEAKER THAN THE ONE IT REFRESHES, and that matters more than the newer date: it is
+# SINGLE-SOURCED. The 2026-11-29 result was double-sourced -- a consumer fleet independently enumerated
+# the registry's tag list and pulled three of the seven -- and an enumeration the probe did not produce is
+# what shows a rewrite fixed the arm rather than merely the count. Nobody has re-enumerated for this run.
+# So read the 8-of-8 above as one instrument agreeing with itself three days later, not as corroboration.
+#
+# The original run, for provenance:
+#
 # On 2026-11-29 every distinct `use:` target named across the 11 entries was probed as a published chart:
 # 0.54.1, 0.73.0, 0.78.0, 0.83.1, 0.84.0, 0.91.1 and 1.0.0 (SEVEN targets). All seven PULL; 99.99.99, an
 # impossible version used as the negative control, is absent. The probe was `helm show chart` against the
