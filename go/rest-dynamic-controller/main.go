@@ -503,6 +503,24 @@ func main() {
 		// consumer rather than a correctness fix, and it is exactly the half of 744 that survived: the
 		// schema_version half turned out not to be a defect at all (the stamp predates our pin, pinned in
 		// CI by TestEmitAuditCarriesTheSchemaVersion).
+		//
+		// "THE ROWS ARRIVED CORRECTLY" IS NOW A MEASUREMENT RATHER THAN THIS COMMENT'S ASSERTION.
+		// Measured end to end by acmp on the demo cluster, 2026-12-02 08:06-08:08Z, rdc 0.90.0 on
+		// github-provider-kog-label-controller: one rest.write record for the create (POST, 201) and one
+		// for the delete (DELETE, 204), both in krateo_audit with event.name=audit, server.address
+		// host-only, joined to snowplow's records on (uid, generation) -- create gen 1, delete gen 2, the
+		// controller's write after snowplow's each time.
+		//
+		// WHY THIS NOTE EXISTS AT ALL. The clause above asserted a verification nobody had run, in a
+		// comment, which reads as verified to every later reader. When observability reported ZERO
+		// krateo_audit rows from any rdc, I had nothing to weigh it against and offered to delete the
+		// clause. The zero turned out to be correct AND compatible with the clause: demo's rdc fleet had
+		// only just gained OTEL_LOGS_ENABLED, and emitAudit fires only on an external write, so no write
+		// had happened yet. An absence with a legitimate cause, not a contradiction.
+		//
+		// So the lesson is not that the clause was wrong. It is that an unattributed, undated claim in a
+		// comment cannot be defended or refuted when something disagrees with it -- and the fix is a run
+		// anyone can re-check, not stronger wording.
 		h.SetAuditEmitter(audit.New(logglobal.GetLoggerProvider().Logger(auditScopeName)))
 	}
 
