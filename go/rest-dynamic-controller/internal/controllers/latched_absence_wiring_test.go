@@ -38,7 +38,8 @@ import (
 //	SUBJECT Observe persisted the latch count (it is written only by the call under test, so it is the
 //	        subject's output, not setup) and recorded exactly one AbsenceLatched Warning.
 func TestObserveReportsALatchedInferredAbsence(t *testing.T) {
-	var lists int32
+	var lists, empties int32
+	const body = `[]`
 	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oas.yaml":
@@ -54,7 +55,10 @@ paths:
 		case "/w":
 			atomic.AddInt32(&lists, 1)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `[]`)
+			if body == `[]` {
+				atomic.AddInt32(&empties, 1)
+			}
+			_, _ = io.WriteString(w, body)
 		default:
 			http.NotFound(w, r)
 		}
@@ -104,7 +108,10 @@ paths:
 	// The count is deliberately NOT a setup assertion: it is written by the very call under test, so with
 	// that call deleted it would fail as "SETUP" and misname the cause.
 	require.Equal(t, int32(maxLatchedAbsenceRepeats), atomic.LoadInt32(&lists),
-		"SETUP: the vendor must have served one empty findby list per observe")
+		"SETUP: the vendor must have served one findby response per observe")
+	require.Equal(t, atomic.LoadInt32(&lists), atomic.LoadInt32(&empties),
+		"SETUP: the vendor's findby responses were not all EMPTY, so the resource was FOUND and there is no "+
+			"absence to latch; the fixture is wrong, not the call site")
 
 	// SUBJECT 1: Observe counted the latches (its own patch, never seeded here).
 	require.Equal(t, strconv.Itoa(maxLatchedAbsenceRepeats), e.cr().GetAnnotations()[annotationLatchedAbsenceRepeats],
