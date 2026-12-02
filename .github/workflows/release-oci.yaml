@@ -113,4 +113,10 @@ jobs:
       # 0.91.0 and succeeded on the first. It is pinned to a SHA now (#909), so that cannot recur
       # here -- at the cost that a fix in the reusable no longer arrives on its own, and the pin has
       # to be moved deliberately.
+      #
+      # THAT COST CAME DUE ON 2026-12-02 AND IS WORTH THE MEASUREMENT: the pin had not moved since
+      # 2026-11-23 and main was 63 commits ahead. The move to 3.5.1 found the `dry_run` change above --
+      # a default that would have turned every rc dispatch into a silent rehearsal -- which is a
+      # contract change the @main pin would have delivered unannounced, and a SHA pin delivered under
+      # review instead. The comment above predicted the cost; this is its size.
       index_channel: none
