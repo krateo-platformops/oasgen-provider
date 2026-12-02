@@ -64,6 +64,31 @@ IMAGES=(oasgen-provider rest-dynamic-controller)
 echo "ARM 0 -- every package name is VISIBLE (a 403 is a VOID, never an absence)"
 name_status() { curl -s -o /dev/null -w "%{http_code}" \
           "https://ghcr.io/token?service=ghcr.io&scope=repository:krateo-platformops/$1:pull"; }
+
+# THE FALSIFIER RUNS FIRST, AND NOTHING IS PROBED UNTIL IT PASSES.
+#
+# Raised by installer, via aruba-provider-kog: a falsifier that runs LAST is not a precondition. The first
+# version of this arm probed all five names, PRINTED "200 exists" for each, and only then asked whether the
+# instrument could say no. The exit code was gated correctly, but five apparent results were already on
+# screen and in the log -- and a reader, or a grep for "exists", cannot tell those from real ones. If the
+# token endpoint answered 200 for everything (a proxy, a captive portal, an auth change), the output was
+# indistinguishable from a healthy run right up to the last line.
+#
+# So: establish that a name we invented is NOT visible, refuse outright if it is, and only then ask about
+# the real five.
+#
+# WHAT THIS CONTROL DOES NOT ESTABLISH: it shows one invented name is not visible. It does NOT license
+# reading any other 403 as absence, because a published package with visibility=private answers
+# identically (krateo-zendesk-kog/plugin, measured).
+ctl_name="charts/this-package-cannot-exist-$$"
+ctl=$(name_status "$ctl_name")
+printf "  %-40s %s  FALSIFIER, must be 403 (runs before any real probe)\n" "$ctl_name" "$ctl"
+if [ "$ctl" != "403" ]; then
+  echo "  VOID: the falsifier did not return 403, so this instrument cannot say no." >&2
+  echo "  NOTHING WAS PROBED. Any 200 it reported would be unreadable, so none was requested." >&2
+  exit 2
+fi
+
 void=0; checked=0
 for pkg in "${CHARTS[@]}" "${IMAGES[@]}"; do
   st=$(name_status "$pkg"); checked=$((checked+1))
@@ -73,17 +98,6 @@ for pkg in "${CHARTS[@]}" "${IMAGES[@]}"; do
     *)   printf "  %-40s %s  VOID: unexpected status\n" "$pkg" "$st"; void=$((void+1)) ;;
   esac
 done
-# The negative control. Without it, a token endpoint that answered 200 for everything -- a proxy, a
-# captive portal, an auth change -- would make every name above read "exists" and this arm would pass
-# while seeing nothing. 403 here is the arm proving it can say no. NOTE what this control does and does
-# not establish: it shows a name we invented is not visible. It does NOT license reading any other 403 as
-# absence, because a private package answers identically.
-ctl=$(name_status "charts/this-package-cannot-exist-$$")
-printf "  %-40s %s  control: must be 403\n" "charts/this-package-cannot-exist-$$" "$ctl"
-if [ "$ctl" != "403" ]; then
-  echo "  VOID: the negative control did not return 403, so a 200 above proves nothing." >&2
-  exit 2
-fi
 if [ "${checked:-0}" -eq 0 ] || [ "$void" -gt 0 ]; then
   echo "  REFUSING TO SWEEP: $void of $checked package names are not visible to this caller." >&2
   echo "  A 403 does NOT say the name is wrong -- it says absent or private, and anonymously those" >&2
@@ -93,7 +107,7 @@ if [ "${checked:-0}" -eq 0 ] || [ "$void" -gt 0 ]; then
   echo "  Either way a 0 from an unseen package is indistinguishable from an unpublished version." >&2
   exit 2
 fi
-echo "  OK: $checked of $checked names exist, negative control 403."
+echo "  OK: falsifier 403 first, then $checked of $checked names exist."
 echo
 
 chart_has() { helm show chart "oci://$REG/$1" --version "$2" 2>&1 | grep -qE "^version: $2$" && echo 1 || echo 0; }
