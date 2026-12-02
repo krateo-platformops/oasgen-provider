@@ -34,6 +34,8 @@ func TestSchemaDeepCopyCopiesEveryField(t *testing.T) {
 		Properties:           []Property{{Name: "p", Schema: &Schema{Type: []string{"string"}, Pattern: "^x$"}}},
 		Items:                &Schema{Type: []string{"string"}},
 		AllOf:                []*Schema{{Type: []string{"object"}}},
+		OneOf:                []*Schema{{Type: []string{"string"}}},
+		AnyOf:                []*Schema{{Type: []string{"integer"}}},
 		Required:             []string{"p"},
 		Default:              "dflt",
 		Enum:                 []interface{}{"a", "b"},

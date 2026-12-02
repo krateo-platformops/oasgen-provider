@@ -483,6 +483,29 @@ func convertLibopenapiSchemaWithVisited(
 		}
 	}
 
+	// OneOf / AnyOf handling (issue 563).
+	//
+	// Converted ONLY when the schema declares no type of its own. That is the case that was lost: GitHub's
+	// `value: {oneOf: [string, number, array<string>]}` has no `type`, rendered as an empty schema, and
+	// the description beside the union went with it. A schema that DOES carry a type (the common
+	// `type: object` + oneOf-of-variants shape) is deliberately left exactly as it renders today:
+	// forwarding its union would hand crdgen a structure it would degrade or warn about on documents
+	// that generate cleanly now, a fleet-wide change this fix has no business making.
+	//
+	// The members are not merged here. crdgen decides what a structural schema can say about the union
+	// (see Schema.OneOf), which keeps one implementation of that rule instead of two.
+	if len(domainSchema.Type) == 0 {
+		for _, group := range []struct {
+			src []*base.SchemaProxy
+			dst *[]*Schema
+		}{{s.OneOf, &domainSchema.OneOf}, {s.AnyOf, &domainSchema.AnyOf}} {
+			for _, proxy := range group.src {
+				*group.dst = append(*group.dst, convertLibopenapiSchemaWithVisited(ctx, proxy, guard, visited, depth+1))
+			}
+		}
+		collapseNumericUnion(domainSchema)
+	}
+
 	return domainSchema
 }
 

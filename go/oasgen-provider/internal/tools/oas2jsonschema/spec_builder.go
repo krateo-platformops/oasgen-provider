@@ -1220,6 +1220,12 @@ func validatePatterns(schema *Schema, path string) []error {
 	for i, a := range schema.AllOf {
 		warnings = append(warnings, validatePatterns(a, fmt.Sprintf("%s.allOf[%d]", path, i))...)
 	}
+	for i, a := range schema.OneOf {
+		warnings = append(warnings, validatePatterns(a, fmt.Sprintf("%s.oneOf[%d]", path, i))...)
+	}
+	for i, a := range schema.AnyOf {
+		warnings = append(warnings, validatePatterns(a, fmt.Sprintf("%s.anyOf[%d]", path, i))...)
+	}
 	if schema.AdditionalProperties != nil {
 		warnings = append(warnings, validatePatterns(schema.AdditionalProperties.Schema, path+".additionalProperties")...)
 	}
