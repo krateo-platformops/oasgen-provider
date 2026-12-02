@@ -18,6 +18,16 @@ on:
       app_version:
         description: "App image version (APP_VERSION). Default: latest tag of the app repo."
         required: false
+      dry_run:
+        description: >-
+          'false' (the default) publishes. 'true' rehearses: every check, the packaging, the stamp and
+          the registry guard run and NOTHING is pushed -- and BOTH modes upload the packages as the
+          release-oci-charts artifact, so a rehearsal proves what it built, which a green run alone
+          does not.
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
 
 jobs:
   # THE SAME REFUSAL release-tag.yaml CARRIES, AND THIS IS THE MORE DANGEROUS HALF.
@@ -65,13 +75,26 @@ jobs:
 
   release-oci:
     needs: [guard-prerelease-chart]
-    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@705b79c738b9ccb78b5070abfe344d3b18850e44  # krateo-platformops/.github main @ 0.91.1; see #909
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@5da099340d33853b376b04f97f31dc27730fac41  # krateo-platformops/.github 3.5.1; see #909
     permissions:
       contents: read
       packages: write
     with:
       chart_version: ${{ github.event.inputs.chart_version || '' }}
       app_version: ${{ github.event.inputs.app_version || '' }}
+      # WHY dry_run IS PASSED AT ALL, AND WHY IT IS NEVER AN EMPTY EXPRESSION.
+      #
+      # The shared reusable resolves `auto` BY EVENT: a tag push publishes, and every other event --
+      # workflow_dispatch INCLUDED -- is a dry run. This repo publishes its pre-release charts by
+      # dispatch (1.8.2-rc.1 and -rc.2 both went out that way), so inheriting `auto` would make every
+      # future rc dispatch run green and push nothing. That is the 0.91.0 shape again: a
+      # successful-looking run that released nothing.
+      #
+      # `|| 'false'` and NOT `|| ''`: that workflow REFUSES an empty dry_run before anything is built,
+      # deliberately -- reading empty as 'false' would publish from a manual run, and reading it as
+      # 'auto' would hide a broken caller. On a tag push `github.event.inputs` is null, so the fallback
+      # is what runs there, and it publishes exactly as before this input existed.
+      dry_run: ${{ github.event.inputs.dry_run || 'false' }}
       # REQUIRED BY THE SHARED REUSABLE, and its absence is a STARTUP FAILURE rather than a job
       # failure: the 0.91.0 tag's release-oci run has 0 jobs and conclusion startup_failure, so no
       # chart was packaged, nothing was pushed, and nothing in this repo's own CI could have caught it
@@ -90,4 +113,10 @@ jobs:
       # 0.91.0 and succeeded on the first. It is pinned to a SHA now (#909), so that cannot recur
       # here -- at the cost that a fix in the reusable no longer arrives on its own, and the pin has
       # to be moved deliberately.
+      #
+      # THAT COST CAME DUE ON 2026-12-02 AND IS WORTH THE MEASUREMENT: the pin had not moved since
+      # 2026-11-23 and main was 63 commits ahead. The move to 3.5.1 found the `dry_run` change above --
+      # a default that would have turned every rc dispatch into a silent rehearsal -- which is a
+      # contract change the @main pin would have delivered unannounced, and a SHA pin delivered under
+      # review instead. The comment above predicted the cost; this is its size.
       index_channel: none
