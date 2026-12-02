@@ -1,0 +1,29 @@
+# Fails a pull request that introduces a shell/CLI pattern which returns ZERO or a WRONG NUMBER with no
+# error, so a check containing it reports success while measuring nothing. See hack/instrument-traps.py
+# for the three rules and the measurement behind each.
+#
+# Stdlib-only Python, so no install step. Exit 2 is VOID -- zero files examined, or a rule's detector
+# did not fire on its own known-bad example -- and fails the job like a finding: a lint whose detector
+# is broken reports clean.
+name: instrument-traps
+
+on:
+  pull_request:
+    paths:
+      - "hack/**"
+      - ".github/**"
+  push:
+    branches: [main]
+    paths:
+      - "hack/**"
+      - ".github/**"
+
+permissions:
+  contents: read
+
+jobs:
+  instrument-traps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -I hack/instrument-traps.py
