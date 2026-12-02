@@ -26,6 +26,152 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-02 — 1.8.2
+
+**The dropped-edit condition 1.8.1 introduced now reaches the DEFAULT `compareScope`, where it previously
+could not fire at all; a successful update emits one Normal event instead of two; and the new evidence
+warning speaks only when it has actually withheld something.** 1.8.1 shipped a condition for a spec edit this
+controller cannot apply, and issue 1064 established that it was unreachable for most kinds: under `fullSpec`
+every field counted as compared, so a changed field was recorded as applied and never reported.
+
+Eight commits since 1.8.1. **Only two files change under `go/oasgen-provider` — `go.mod` and `go.sum` — so
+the shipped RestDefinition CRD stays at 219,152 bytes and the render service is unchanged.** `provider-runtime`
+moves v1.21.1 → v1.27.0; `unstructured-runtime` is unchanged at v1.43.1. **The published reason table stays at
+40 rows**, because the one new signal is an EVENT reason and deliberately not a Ready reason.
+
+### `covered()` means what it claims, and a sent-but-unconfirmable field says so (#1069, closing issue 1064)
+
+`compareCoveredField` answered *"does the drift comparison look at this field"* and was wrong on every scope,
+because the comparer **skips a spec key the observed object does not return** (`requirePresentFields` is the
+one opt-in exception, issue 886). Worst on `fullSpec`, where it returned unconditional `true`.
+
+    covered(f) = candidate(f) AND (returned(f) OR required(f) OR address(f) OR empty(f))
+
+> **Consumer-facing: a kind with no `update` verb on the DEFAULT scope can now report.** Before, its only
+> reporting path was unreachable, so the edit was silently adopted as applied. This is the half of issue 1050
+> that 1.8.1 left open for most kinds.
+
+**A SECOND SIGNAL WAS BUILT FOR THIS RELEASE AND REMOVED BEFORE IT, which is recorded because the
+pre-releases carried it.** `SpecChangeUnconfirmable` was to be a Warning event — deliberately not a Ready
+reason — for a field the update body **sends** that the vendor never returns. **A consumer fleet's cluster arm
+measured 0 of them on an edit whose PUT demonstrably carried the new value**, and the cause was in this repo:
+after a successful Update, `recordAppliedSpec` records every carried field's digest as applied, so the next
+Observe sees no change and the branch is never reached. **The signal's own write destroyed the precondition
+that would make it fire.**
+
+**And where the branch WAS reachable its message was false** — only an Observe seeing a change the Update never
+recorded reaches it, which means an edit made while the controller was down or a failed Update. Nothing was
+sent on either, while the event said *"is sent by this kind's update"*, and it adopted the digest there,
+marking an unsent field as applied. **Silent when true, speaks when false**, so it was removed rather than
+reworded. `1.8.2-rc.1` and `-rc.2` contain it; the tag does not.
+
+**An unreturned carried field is now silent and un-adopted** — it falls to an existing empty case, stays
+digest-unequal, and is closed only by a later successful Update. That is the pre-1.8.2 behaviour for the shape.
+
+> **The address union is not optional, and it exists because of a measurement.** A consumer fleet's census of
+> 21 `updatable` kinds found exactly four response-absent fields and **all four are fields the GET request is
+> built from**. A field the request is addressed by cannot drift undetectably — a drifted value addresses
+> another object, or none. Without that union the fix would report four structurally-safe fields, and noise is
+> how a check gets ignored.
+
+> **KNOWN LIMITATION: the digest is per TOP-LEVEL spec field**, hashing the whole nested value, and `returned`
+> tests key presence at the same depth. **So a nested edit under a returned parent is invisible to the
+> reporting path as well** — the digest shows the parent changed, the parent is returned, and the change is
+> adopted as applied. A MASKED value satisfies `returned` exactly as well as a real one. The existing remedy
+> is `compareScope: updatable` with the field omitted from the update schema, which takes it out of the
+> comparison and the digest together; a consumer fleet's chart has been doing exactly that.
+
+> **This is the one change that turns previously-green resources RED.** A `fullSpec` kind **with** an update
+> verb now reports `Ready=False/SpecChangeOutsideCompareScope` for an edited field that is neither sent nor
+> returned — a create-only field. The edit really is neither sent nor compared. **Its message carries the
+> remedy's precondition rather than asserting it**: *"revert it, or -- if the vendor's update accepts this
+> field -- declare it in the update body"*, because "declare it" is wrong for a create-only field and right
+> for an OAS gap and the reader has to be able to tell which they are in.
+
+> **AND IT HAS NO CLUSTER EVIDENCE, which is recorded rather than implied.** Neither consumer chart can reach
+> it: one has 0 kinds on the default scope, and the other's only `fullSpec`-with-update kind uses the same PUT
+> for create and update, so every field is carried and nothing can land in `dropped`. Its evidence is a unit
+> test asserting the exact message, plus a mutation. The other arms passing says nothing about this one.
+
+### The evidence VOID warns only when it withheld something (#1074)
+
+If the scope has candidate fields and the response returns **none** of them, the evidence is void: that is far
+more likely a mapping or transform problem than N independent dropped edits, and only verdicts that rest on
+the response's silence are withheld.
+
+> **Consumer-facing: the warning no longer cries wolf on address-only kinds.** A kind whose spec fields are
+> all request-address parameters returns none of them, so the void state is true on every pass while nothing
+> is withheld. 1.8.2-rc.1 logged *"this is an unreadable instrument, NOT evidence that the resource is fine"*
+> forever for such a kind. The state was never wrong; its log was, and it is now gated on something having
+> been withheld.
+
+**Found by a consumer fleet reading rc.1's source before building a single arm.** The pre-release's return so
+far is a code reading, not a cluster run — worth saying exactly, because "the rc process caught it" would
+credit the wrong thing.
+
+### One Normal event per successful update, and the first-drift message stops reading as a score (#1071, closing issues 1066 and 1067)
+
+Every successful update emitted **two** Normal events for one fact: the runtime's `UpdatedExternalResource`
+and this repo's `ResourceUpdated`. Measured on a cluster by a consumer fleet — 4 and 4 for 4 PATCHes, one pair
+per PATCH. **The duplicate was invisible from either repo alone**: each emits one event on its own path, and
+only a table grouping every event by reason shows two rows for one action.
+
+> **Consumer-facing: `ResourceUpdated` now means ONE thing — a failed update.** Both Normal emissions are
+> removed; 5 Warning sites remain. **That closes the remainder of issue 1047 by DELETION rather than the
+> rename it proposed** — it removes a consumer-facing literal instead of adding one. The runtime still reports
+> every successful update, path-agnostically, so nothing is lost. Cleared beforehand with controls against
+> every consumer that could match, on both the reason and the message text.
+
+> **Consumer-facing: the post-write confirmation's first-drift message.** It rendered *"drift check 0 of 5
+> stands"*, which reads as a check that ran and scored zero — observed in real output on a live CR. It now
+> reads *"no drift check has been counted yet (0 of 5)"* at zero, unchanged above it. The needle
+> `"this check is not counted"` survives in both forms.
+
+### provider-runtime v1.21.1 → v1.27.0 (#1072)
+
+Unblocks that project's v1.28.0, which writes a new finalizer name and waits for its consumers. **Audited per
+package imported, not over the module**: 58 non-test files differ under `pkg/`, only 11 in the 8 packages this
+module imports, and most of the churn is `pkg/credentialuse`, which it does not import. v1.26.0's breaking
+change is in `pkg/ratelimit`, imported **0** times here — `pkg/ratelimiter`, which IS imported, is a different
+package with 0 differing files. Nothing here matches the runtime's finalizer by name.
+
+### Also in it
+
+`hack/release-sweep.sh` gains two arms the registry cannot see — the tag commit's CI, and whether the release
+runs did work with a non-zero job count (#1065). 1.8.0's retraction entry has its "real vendor" attribution
+withdrawn after the fleet that supplied it traced the timeline to its own harness (#1070). And a test that
+could pass when it could not read its instrument now cannot, with a rename of the temp-directory prefix made a
+compile error (#1073).
+
+### Pre-releases
+
+`1.8.2-rc.1` and `1.8.2-rc.2` exist and **neither matches the tag**. rc.1 carried the cry-wolf VOID above;
+rc.2 is rc.1 plus that gate; the tag is rc.2 minus `SpecChangeUnconfirmable`.
+
+**What each pre-release actually bought, stated precisely rather than credited to "the rc process":**
+
+    rc.1   its defect was found by a consumer fleet READING its source. No arm was run against it.
+    rc.2   59 of 61 arms passed, and the two that did not are the whole return on the cycle:
+           one measured the unreachable signal above; the other was a registration too strict
+           about a Ready=False/Updating transient, which the fleet re-registered.
+
+**The signal would have shipped without the cluster run.** `go build`, 24 packages of unit tests, a proven
+mutation, `gofmt`, `go vet` and a binary probe finding the literal in the image all passed on a branch that
+never executes.
+
+### Known issues shipping with it
+
+- **Issue 724** — the stuck-latch Warning's remedy advice is wrong for a kind whose findby can never match.
+- **Issue 1058** — the stuck-CR event truncates at 1024 bytes; the same text survives in full on two
+  conditions, so this is ragged presentation rather than lost information.
+- **Issue 1049** — the deprecation migration; no removal is scheduled upstream, so nothing is broken.
+- **The top-level digest granularity above**, which has no measured instance.
+
+**Verification:** the five artifacts and the tag's check-runs are verified at the tag. **Artifact CONTENTS are
+not verified by that process**, and for the VOID gate they cannot be: the fix is a Go expression with no new
+string, so no binary probe distinguishes the fixed image from the broken one. Its evidence is five unit tests
+with a proven mutation, plus one consumer fleet's cluster arm.
+
 ## 2026-12-01 — 1.8.1
 
 **A spec edit this controller cannot apply is now reported instead of passing as success, the drift latch
