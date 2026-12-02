@@ -565,22 +565,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			// the runtime dispatch a create on every reconcile for a kind that can never be observed,
 			// which is the duplicate-create shape. The defect was the asserted CONDITION, not the assumed
 			// existence.
-			err = unstructuredtools.SetConditions(mg, customcondition.AssumedUpToDate(
-				"Resource is assumed to be up-to-date. API call not found for FindBy."))
-			if err != nil {
-				log.Error(err, "Setting condition")
-				return controller.ExternalObservation{}, err
-			}
-
-			_, err = tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-				Pluralizer:    h.pluralizer,
-				DynamicClient: h.dynamicClient,
-			})
-
-			return controller.ExternalObservation{
-				ResourceExists:   true,
-				ResourceUpToDate: true,
-			}, err
+			return h.observeAssumedUpToDate(ctx, mg, cs, clientInfo, customcondition.AssumedUpToDate(
+				"Resource is assumed to be up-to-date. API call not found for FindBy."), observeAction, log)
 		}
 		if err != nil {
 			log.Error(err, "Building API call")
@@ -717,24 +703,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 	if response.ResponseBody == nil {
 		cond := condition.Available()
 		cond.Message = "Resource is assumed to be up-to-date. Returned body is nil."
-		err = unstructuredtools.SetConditions(mg, cond)
-		if err != nil {
-			log.Error(err, "Setting condition")
-			return controller.ExternalObservation{}, err
-		}
-		_, err = tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-			Pluralizer:    h.pluralizer,
-			DynamicClient: h.dynamicClient,
-		})
-		if err != nil {
-			log.Error(err, "Updating status")
-			return controller.ExternalObservation{}, err
-		}
 		log.Debug("Resource is assumed to be up-to-date. Returned body is nil.")
-		return controller.ExternalObservation{
-			ResourceExists:   true,
-			ResourceUpToDate: true,
-		}, nil
+		return h.observeAssumedUpToDate(ctx, mg, cs, clientInfo, cond, observeAction, log)
 	}
 	// If we have a response body, we try to populate status fields and check if the resource is up-to-date by comparing spec vs remote resource.
 	b, ok := response.ResponseBody.(map[string]interface{})
@@ -959,6 +929,41 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		}
 	}
 	return h.finishObservation(ctx, mg, cs, clientInfo, comparisonAgreed, b, observeAction, log)
+}
+
+// observeAssumedUpToDate is the return of the two observe paths that ASSERT up-to-date without comparing
+// anything: a kind declaring neither get nor findby, and an observe whose response body is nil (204/304).
+// Issue 1079: both used to return before finishObservation, so assessSpecChange never ran and an edit the kind
+// cannot send was Ready=True forever with nothing saying so.
+//
+// No comparison ran, so nothing is covered (comparisonRan=false): a changed field is reported unless an
+// update would carry it, which is exactly what assessSpecChange says when it is reached from the tail.
+//
+// ResourceUpToDate STAYS true, on a report as on the assumption. Flipping it would make the runtime compute
+// updateWithheld = exists && !upToDate && !May(Update) and report UpdateNotDeclared on every pass of every
+// healthy create-only kind. A reported spec change keeps it true for the same reason finishObservation does:
+// the specific reason replaces the generic one.
+//
+// assessSpecChange runs FIRST: its annotation write rebinds mg, so the in-memory condition is set after it.
+func (h *handler) observeAssumedUpToDate(ctx context.Context, mg *unstructured.Unstructured, cs *clientSet, clientInfo *getter.Info, assumed metav1.Condition, observeAction string, log logging.Logger) (controller.ExternalObservation, error) {
+	obs := controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}
+	cond := assumed
+	if specCond := h.assessSpecChange(ctx, mg, h.specChangeScopeFor(ctx, cs, &clientInfo.Resource, false, mg, nil, observeAction), log); specCond != nil {
+		log.Info("A spec edit this kind cannot apply", "kind", mg.GetKind(), "message", specCond.Message)
+		cond = *specCond
+	}
+	if err := unstructuredtools.SetConditions(mg, cond); err != nil {
+		log.Error(err, "Setting condition")
+		return controller.ExternalObservation{}, err
+	}
+	if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
+		Pluralizer:    h.pluralizer,
+		DynamicClient: h.dynamicClient,
+	}); err != nil {
+		log.Error(err, "Updating status")
+		return obs, err
+	}
+	return obs, nil
 }
 
 // finishObservation is the tail of Observe: everything after the drift comparison agreed (or never ran).
