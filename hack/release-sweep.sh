@@ -24,6 +24,78 @@ CHARTS=(charts/oasgen-provider charts/oasgen-provider-crds charts/controller-ren
 IMAGELESS=(charts/oasgen-provider-crds)
 IMAGES=(oasgen-provider rest-dynamic-controller)
 
+# ====================================================================================================
+# ARM 0 -- A NAME PREFLIGHT, BEFORE ANY VERSION IS PROBED.
+#
+# Every arm below reduces its probe to "is the status 200?", so a WRONG PACKAGE NAME and an UNPUBLISHED
+# VERSION produce the identical answer: 0. That is not hypothetical. Through 0.33.0 and 0.34.0 this
+# repo's release was verified against `charts/rest-dynamic-controller`, a package that has never existed
+# -- RDC ships as an image only -- and the check could not fail for the right reason, so it silently
+# stopped being a check. `retracted-versions.yaml` and the release-artifact-set note both record it and
+# the code still had the defect.
+#
+# WHAT GHCR'S STATUSES ACTUALLY MEAN ANONYMOUSLY (measured 2026-12-02 with aruba-provider-kog, and the
+# FIRST reading of this was wrong in the same way the defect was -- see below):
+#
+#   200 -- present and visible to this caller
+#   404 -- MANIFEST_UNKNOWN on a manifest -> the package exists and that TAG does not.
+#          THE ONLY UNAMBIGUOUS NEGATIVE.
+#   403 -- NOT VISIBLE TO THIS CALLER. Absent OR private, and anonymously those are
+#          INDISTINGUISHABLE. It is a fact about access, not about the world.
+#
+#   token  charts/oasgen-provider                  200     charts/definitely-not-real-xyz  403
+#   token  krateo-zendesk-kog/plugin               403  <- EXISTS, published, visibility=private
+#   man    charts/oasgen-provider:9.9.9            404     charts/definitely-not-real-xyz:x  403
+#
+# THE FIRST VERSION OF THIS ARM PRINTED "NO SUCH PACKAGE" ON A 403 AND WAS CAUGHT BEFORE SHIPPING. That
+# is the same error as the defect it fixes -- a status read as a fact about the world when it is a fact
+# about our access -- and it would have been worse, because it converts "I may not look" into a confident
+# false claim about someone else's naming. `charts/rest-dynamic-controller` genuinely IS a wrong name, but
+# we know that from `ls helm/`, never from the 403.
+#
+# To settle a 403, re-ask AUTHENTICATED, or read the org listing, which carries visibility:
+#   gh api /orgs/krateo-platformops/packages?package_type=container --paginate
+#
+# `helm show chart` collapses both into "not found", which is why the chart instrument above cannot make
+# this distinction and why it belongs here as its own arm.
+#
+# A wrong name is a VOID, never an absence: it means the question never reached the subject, so no verdict
+# below is interpretable. This exits non-zero and refuses to run the sweep, rather than reporting 0 of 5.
+echo "ARM 0 -- every package name is VISIBLE (a 403 is a VOID, never an absence)"
+name_status() { curl -s -o /dev/null -w "%{http_code}" \
+          "https://ghcr.io/token?service=ghcr.io&scope=repository:krateo-platformops/$1:pull"; }
+void=0; checked=0
+for pkg in "${CHARTS[@]}" "${IMAGES[@]}"; do
+  st=$(name_status "$pkg"); checked=$((checked+1))
+  case "$st" in
+    200) printf "  %-40s %s  exists\n" "$pkg" "$st" ;;
+    403) printf "  %-40s %s  VOID: not visible (absent OR private -- cannot tell)\n" "$pkg" "$st"; void=$((void+1)) ;;
+    *)   printf "  %-40s %s  VOID: unexpected status\n" "$pkg" "$st"; void=$((void+1)) ;;
+  esac
+done
+# The negative control. Without it, a token endpoint that answered 200 for everything -- a proxy, a
+# captive portal, an auth change -- would make every name above read "exists" and this arm would pass
+# while seeing nothing. 403 here is the arm proving it can say no. NOTE what this control does and does
+# not establish: it shows a name we invented is not visible. It does NOT license reading any other 403 as
+# absence, because a private package answers identically.
+ctl=$(name_status "charts/this-package-cannot-exist-$$")
+printf "  %-40s %s  control: must be 403\n" "charts/this-package-cannot-exist-$$" "$ctl"
+if [ "$ctl" != "403" ]; then
+  echo "  VOID: the negative control did not return 403, so a 200 above proves nothing." >&2
+  exit 2
+fi
+if [ "${checked:-0}" -eq 0 ] || [ "$void" -gt 0 ]; then
+  echo "  REFUSING TO SWEEP: $void of $checked package names are not visible to this caller." >&2
+  echo "  A 403 does NOT say the name is wrong -- it says absent or private, and anonymously those" >&2
+  echo "  are the same answer. Settle it before reading any row below, by one of:" >&2
+  echo "    gh api /orgs/$OWNER/packages?package_type=container --paginate   # carries visibility" >&2
+  echo "    ls helm/ plus the two images                                     # our own ground truth" >&2
+  echo "  Either way a 0 from an unseen package is indistinguishable from an unpublished version." >&2
+  exit 2
+fi
+echo "  OK: $checked of $checked names exist, negative control 403."
+echo
+
 chart_has() { helm show chart "oci://$REG/$1" --version "$2" 2>&1 | grep -qE "^version: $2$" && echo 1 || echo 0; }
 tok() { curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository:krateo-platformops/$1:pull" \
           | python3 -I -c "import json,sys; print(json.load(sys.stdin).get('token',''))"; }
