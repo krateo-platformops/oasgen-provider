@@ -13,9 +13,8 @@
         "kind": "RepoConfiguration",
         "listKind": "RepoConfigurationList",
         "categories": [
-          "repo",
           "restconfigs",
-          "rc"
+          "rdc"
         ]
       },
       "scope": "Namespaced",
@@ -120,9 +119,8 @@
         "kind": "Repo",
         "listKind": "RepoList",
         "categories": [
-          "repo",
           "restresources",
-          "rr"
+          "rdr"
         ]
       },
       "scope": "Namespaced",

@@ -205,10 +205,23 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 		Group:            gvk.Group,
 		Version:          gvk.Version,
 		Kind:             gvk.Kind,
-		Categories:       []string{strings.ToLower(cr.Spec.Resource.Kind), "restresources", "rr"},
-		SpecSchema:       result.SpecSchema,
-		StatusSchema:     result.StatusSchema,
-		Managed:          true,
+		// Categories are fixed constants. They must NOT include the lowercased kind, and must NOT use
+		// "rc" or "rr". kubectl resolves a category alongside resource names, so a category equal to an
+		// existing resource shadows it cluster-wide (issue 1082):
+		//   - "rc" is the core short name of replicationcontrollers; every generated configuration CRD
+		//     emitted it, so it fired on every cluster that installs any generated provider.
+		//   - the lowercased kind shadows whenever the kind is named after an existing resource: kind
+		//     Deployment made `kubectl get deployment` resolve to deploymentconfigurations.github.krateo.io
+		//     and report "not found" while the apps/v1 Deployment existed.
+		//
+		// No denylist: our own "rc" would need an always-hit entry, and no list of ours can know the other
+		// CRDs on a cluster (kyverno, from 19 kyverno.io CRDs, shadowed kyvernoes.composition.krateo.io).
+		// Cost: `kubectl get <kind>` no longer groups a resource CRD with its configuration CRD. That only
+		// ever worked for non-colliding names, so this is a visible change for consumers.
+		Categories:   []string{"restresources", "rdr"},
+		SpecSchema:   result.SpecSchema,
+		StatusSchema: result.StatusSchema,
+		Managed:      true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("generating CRD: %w", err)
@@ -246,9 +259,11 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 			Group:            cfgGVK.Group,
 			Version:          cfgGVK.Version,
 			Kind:             cfgGVK.Kind,
-			Categories:       []string{strings.ToLower(cr.Spec.Resource.Kind), "restconfigs", "rc"},
-			SpecSchema:       result.ConfigurationSchema,
-			Managed:          false,
+			// Fixed constants, no kind and no "rc" (which shadows replicationcontrollers): see the comment
+			// on the resource CRD's Categories above (issue 1082).
+			Categories: []string{"restconfigs", "rdc"},
+			SpecSchema: result.ConfigurationSchema,
+			Managed:    false,
 		})
 		if cerr != nil {
 			return nil, fmt.Errorf("generating configuration CRD: %w", cerr)
