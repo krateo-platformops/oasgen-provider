@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic/fake"
 
+	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	customcondition "github.com/krateo-platformops/rest-dynamic-controller/internal/controllers/condition"
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
@@ -457,12 +458,13 @@ func (c infoCapture) Info(msg string, kv ...any) { *c.lines = append(*c.lines, m
 
 // ---- #1064: covered must mean "the comparison looked at it".
 
-// unconfirmableEvents returns the SpecChangeUnconfirmable events recorded so far.
-func (e *scEnv) unconfirmableEvents() []string {
+// observeWarnings returns every Warning event recorded so far. The "carried but unconfirmable" event (#1069) was removed
+// (it was unreachable on the normal edit path and false where reachable), so a spec edit must produce none.
+func (e *scEnv) observeWarnings() []string {
 	var out []string
 	for _, ev := range e.events.all() {
-		if ev.Reason == reasonSpecChangeUnconfirmable {
-			out = append(out, ev.Message)
+		if ev.Type == event.TypeWarning {
+			out = append(out, string(ev.Reason)+": "+ev.Message)
 		}
 	}
 	return out
@@ -487,7 +489,7 @@ func TestFullSpecNoUpdateKindReportsAnEditToAFieldTheVendorDoesNotReturn(t *test
 	assert.Contains(t, ready.Message, "spec.retention")
 	assert.True(t, obs.ResourceUpToDate)
 	assert.Equal(t, int64(1), e.observedGeneration(), "the stamp must be withheld")
-	assert.Empty(t, e.unconfirmableEvents(), "a no-update kind never sent the edit: that is the Ready reason, not the weaker event")
+	assert.Empty(t, e.observeWarnings(), "a no-update kind reports through the Ready reason, not an event")
 }
 
 // NEGATIVE CONTROL: the same kind and edit, but the vendor DOES return the field, so it is compared and the
@@ -506,47 +508,62 @@ func TestFullSpecFieldTheVendorReturnsStaysSilent(t *testing.T) {
 	require.NotNil(t, ready)
 	assert.False(t, isSpecChangeReason(ready.Reason), "CONTROL: a compared field was reported; message=%q", ready.Message)
 	assert.Equal(t, int64(2), e.observedGeneration())
-	assert.Empty(t, e.unconfirmableEvents())
+	assert.Empty(t, e.observeWarnings())
 	rec, _ := recordedSpecDigests(e.cr())
 	assert.Equal(t, specFieldDigests(e.cr())["retention"], rec["retention"], "CONTROL: the compared field must be adopted")
 }
 
-// updatable: the update body SENDS the field and the response does not return it. Weaker signal: an event,
-// never Ready=False -- the edit landed.
-func TestUpdatableCarriedFieldAbsentFromTheResponseEmitsTheWeakerSignalAndStaysReady(t *testing.T) {
+// updatable: the update body SENDS the field and the response does not return it. There is no signal for this
+// shape (the "carried but unconfirmable" event of #1069 was removed): no event, no Ready reason, Ready untouched, and the
+// field is neither adopted nor reported by Observe (the Update records it).
+func TestUpdatableCarriedFieldAbsentFromTheResponseProducesNoSignalAndStaysReady(t *testing.T) {
 	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: compareScopeUpdatable,
 		identifiers: []string{"name"}, updateBody: []string{"name", "token"}}
 	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "token": "a"}, nil)
 	e.response = map[string]interface{}{"name": "n"} // token is write-only: never returned
 	e.create()
 	e.observe()
-	require.Empty(t, e.unconfirmableEvents(), "SETUP: no edit yet")
+
+	// SETUP CONTROL: the fixture really is the carried-and-unreturned shape, or the assertions below pass
+	// because the fixture missed the path.
+	carried := func(f string) bool { return f == "name" || f == "token" }
+	covered, unreturned, _, void := compareCoveredField(&getter.Resource{CompareScope: compareScopeUpdatable, Identifiers: []string{"name"}},
+		carried, compareEvidence{Spec: map[string]interface{}{"name": "n", "token": "b"}, Observed: map[string]interface{}{"name": "n"}})
+	require.True(t, unreturned("token"), "SETUP: token must be unreturned")
+	require.True(t, carried("token"), "SETUP: token must be carried")
+	require.False(t, covered("token"), "SETUP: token must not be covered")
+	require.False(t, void, "SETUP: name is returned, so the evidence is not void")
+	require.Empty(t, e.observeWarnings(), "SETUP: no warning before the edit")
 
 	e.edit("token", "b", 2)
 	obs := e.observe()
 
-	evs := e.unconfirmableEvents()
-	require.Len(t, evs, 1, "SUBJECT: one SpecChangeUnconfirmable event for the edit")
-	assert.Contains(t, evs[0], "spec.token")
+	assert.Empty(t, e.observeWarnings(), "SUBJECT: an edit to a carried, unreturned field must produce no event")
 	ready := e.ready()
 	require.NotNil(t, ready)
-	assert.Equal(t, metav1.ConditionTrue, ready.Status, "the edit landed; Ready must NOT go False; reason=%q", ready.Reason)
-	assert.False(t, isSpecChangeReason(ready.Reason))
+	assert.Equal(t, metav1.ConditionTrue, ready.Status, "Ready must be unaffected; reason=%q", ready.Reason)
+	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: no SpecChange* Ready reason; message=%q", ready.Message)
 	assert.True(t, obs.ResourceUpToDate)
 	assert.Equal(t, int64(2), e.observedGeneration(), "stamped as before: nothing is withheld")
 
-	// ONCE PER EDIT, not once per resync (#1053).
+	// Neither adopted nor reported: Observe leaves the digest for the Update to record.
+	rec, _ := recordedSpecDigests(e.cr())
+	assert.NotEqual(t, specFieldDigests(e.cr())["token"], rec["token"], "the carried field is not adopted by Observe")
 	for i := 0; i < 3; i++ {
 		e.observe()
 	}
-	assert.Len(t, e.unconfirmableEvents(), 1, "SUBJECT: the signal must latch, not repeat on every observe")
+	assert.Empty(t, e.observeWarnings(), "still silent on later observes")
 }
 
 // ADDRESS FIELDS: the request is built from the field, so it cannot drift undetectably. Reporting it would be
 // noise on a structurally safe field (FeedPermission.subjectDescriptor and three more, in the consumer census).
 func TestARequestAddressFieldAbsentFromTheResponseReportsNothing(t *testing.T) {
-	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: compareScopeUpdatable,
-		identifiers: []string{"name"}, updateBody: []string{"name", "subjectDescriptor"}, getParam: "subjectDescriptor"}
+	// fullSpec, NOT updatable: under updatable a carried field is silent either way, so that scope cannot
+	// tell the address union from its absence. Under fullSpec an address field must be COVERED (silent) while
+	// a non-address absent field falls to `dropped` and REPORTS -- which is the live distinction the union
+	// exists for, now that there is no event to observe.
+	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: "",
+		identifiers: []string{"name"}, updateBody: []string{"name"}, getParam: "subjectDescriptor"}
 	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "subjectDescriptor": "a"}, nil)
 	e.response = map[string]interface{}{"name": "n"} // the GET never echoes the descriptor it was addressed by
 	e.create()
@@ -555,21 +572,25 @@ func TestARequestAddressFieldAbsentFromTheResponseReportsNothing(t *testing.T) {
 	e.edit("subjectDescriptor", "b", 2)
 	e.observe()
 
-	assert.Empty(t, e.unconfirmableEvents(), "SUBJECT: an address field was reported as unconfirmable")
 	ready := e.ready()
 	require.NotNil(t, ready)
-	assert.False(t, isSpecChangeReason(ready.Reason), "message=%q", ready.Message)
+	assert.False(t, isSpecChangeReason(ready.Reason),
+		"SUBJECT: an address field cannot drift undetectably, so it must not be reported; message=%q", ready.Message)
+	assert.Empty(t, e.observeWarnings(), "SUBJECT: and no event either")
 
-	// CONTROL (same fixture, so the arm above is not silent merely because the pipeline is): a field that is
-	// carried, absent, and NOT in the request address does report.
-	k.updateBody = []string{"name", "subjectDescriptor", "token"}
-	e2 := newSCEnv(t, k, map[string]interface{}{"name": "n", "subjectDescriptor": "a", "token": "a"}, nil)
+	// CONTROL, same fixture shape: a field that is absent from the response and NOT in the request address
+	// DOES report. Without this the arm above would pass on any fixture that reports nothing at all -- which
+	// is exactly what it degenerated into when the unconfirmable event was removed.
+	e2 := newSCEnv(t, k, map[string]interface{}{"name": "n", "subjectDescriptor": "a", "region": "eu"}, nil)
 	e2.response = map[string]interface{}{"name": "n"}
 	e2.create()
 	e2.observe()
-	e2.edit("token", "b", 2)
+	e2.edit("region", "eu-2", 2)
 	e2.observe()
-	assert.Len(t, e2.unconfirmableEvents(), 1, "CONTROL: a non-address absent field must report on this very fixture")
+	r2 := e2.ready()
+	require.NotNil(t, r2)
+	require.True(t, isSpecChangeReason(r2.Reason),
+		"CONTROL: a non-address absent field must report on this very fixture, or the SUBJECT proves nothing; message=%q", r2.Message)
 }
 
 // requirePresentFields: its absence is drift by construction, so the comparer DOES look at it.
@@ -587,7 +608,7 @@ func TestARequiredPathAbsentFromTheResponseCountsAsCovered(t *testing.T) {
 	ready := e.ready()
 	require.NotNil(t, ready)
 	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: a required path was reported; message=%q", ready.Message)
-	assert.Empty(t, e.unconfirmableEvents())
+	assert.Empty(t, e.observeWarnings())
 	rec, _ := recordedSpecDigests(e.cr())
 	assert.Equal(t, specFieldDigests(e.cr())["retention"], rec["retention"], "adopted")
 
@@ -614,7 +635,7 @@ func TestAFieldDeclaredEmptyAndOmittedByTheVendorIsNotReported(t *testing.T) {
 	e.observe()
 
 	assert.False(t, isSpecChangeReason(e.ready().Reason), "SUBJECT: an emptied field the vendor omits was reported")
-	assert.Empty(t, e.unconfirmableEvents())
+	assert.Empty(t, e.observeWarnings())
 }
 
 // THE VOID. A response that shares NO top-level key with the spec is a mapping or transform problem, not N
@@ -630,13 +651,13 @@ func TestAResponseReturningNoCandidateFieldIsAVoidInstrumentNotAReport(t *testin
 	e.observe()
 
 	e.edit("retention", "90d", 2) // not carried: would be SpecChangeOutsideCompareScope
-	e.edit("token", "b", 3)       // carried: would be a SpecChangeUnconfirmable event
+	e.edit("token", "b", 3)       // carried, unreturned
 	e.observe()
 
 	ready := e.ready()
 	require.NotNil(t, ready)
 	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: reported on an unreadable response; message=%q", ready.Message)
-	assert.Empty(t, e.unconfirmableEvents(), "SUBJECT: event emitted on an unreadable response")
+	assert.Empty(t, e.observeWarnings(), "SUBJECT: event emitted on an unreadable response")
 	found := false
 	for _, l := range lines {
 		found = found || strings.Contains(l, "unreadable instrument, NOT evidence")
@@ -705,7 +726,7 @@ func TestAResponseReturningOneCandidateFieldStillReports(t *testing.T) {
 	ready := e.ready()
 	require.NotNil(t, ready)
 	assert.Equal(t, customcondition.ReasonSpecChangeOutsideCompareScope, ready.Reason, "CONTROL: message=%q", ready.Message)
-	assert.Len(t, e.unconfirmableEvents(), 1, "CONTROL")
+	assert.Empty(t, e.observeWarnings(), "the carried field (token) has no signal; only retention reports, as a Ready reason")
 }
 
 // AN ADDRESS-ONLY KIND IS NOT A VOID. Every candidate field is a path parameter of the get (the fleet's
@@ -731,7 +752,7 @@ func TestAnAddressOnlyKindIsVoidButHasNothingToWarnAbout(t *testing.T) {
 	ready := e.ready()
 	require.NotNil(t, ready)
 	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: reported; message=%q", ready.Message)
-	assert.Empty(t, e.unconfirmableEvents(), "SUBJECT: event emitted")
+	assert.Empty(t, e.observeWarnings(), "SUBJECT: event emitted")
 
 	// SETUP CONTROL: the fixture really is address-only. Every spec field is covered, none is returned, and
 	// the guard saw all three candidates.
@@ -766,14 +787,14 @@ func TestAnUnreadableResponseOnAKindWithARequiredFieldIsStillVoid(t *testing.T) 
 	e.create()
 	e.observe()
 
-	e.edit("token", "b", 2)   // carried, unreturned: would be a SpecChangeUnconfirmable event
+	e.edit("token", "b", 2)   // carried, unreturned
 	e.edit("region", "us", 3) // neither: would be SpecChangeOutsideCompareScope
 	e.observe()
 
 	ready := e.ready()
 	require.NotNil(t, ready)
 	assert.False(t, isSpecChangeReason(ready.Reason), "SUBJECT: reported on an unreadable response; message=%q", ready.Message)
-	assert.Empty(t, e.unconfirmableEvents(), "SUBJECT: event emitted on an unreadable response")
+	assert.Empty(t, e.observeWarnings(), "SUBJECT: event emitted on an unreadable response")
 	found := false
 	for _, l := range lines {
 		found = found || strings.Contains(l, "unreadable instrument, NOT evidence")
