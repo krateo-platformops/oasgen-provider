@@ -1,7 +1,7 @@
 {
   "_census": {
-    "files_searched": 138,
-    "files_eligible": 138,
+    "files_searched": 139,
+    "files_eligible": 139,
     "patterns": [
       "rdc: exported funcs returning metav1.Condition or []metav1.Condition, called (type, status, reason read off the value)",
       "rdc: metav1.Condition composite literals with a Reason key (AST, must be in condition.go)",

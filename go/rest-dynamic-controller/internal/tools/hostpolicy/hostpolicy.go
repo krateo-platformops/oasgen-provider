@@ -29,11 +29,14 @@ package hostpolicy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -380,6 +383,24 @@ func (e entry) matches(host, port, scheme string) bool {
 	// One or more leading labels. Deliberately does NOT match the bare suffix: an operator who wants both
 	// lists both, so "*.ghe.example.com" cannot silently widen to ghe.example.com itself.
 	return strings.HasSuffix(host, "."+e.host) && len(host) > len(e.host)+1
+}
+
+// Digest is a short stable fingerprint of what this policy PERMITS: its entries (scheme, host, wildcard,
+// port, order-independent) and allowAny. Two policies that permit the same destinations share a digest, so
+// it changes exactly when a refusal could change -- an allowlist edit or a different document host set.
+// It is not a secret and carries no credential. nil digests as the empty policy.
+func (p *Policy) Digest() string {
+	var parts []string
+	allowAny := false
+	if p != nil {
+		allowAny = p.allowAny
+		for _, e := range p.entries {
+			parts = append(parts, fmt.Sprintf("%s|%s|%t|%s", e.scheme, e.host, e.wildcard, e.port))
+		}
+	}
+	sort.Strings(parts)
+	sum := sha256.Sum256([]byte(fmt.Sprintf("any=%t\n%s", allowAny, strings.Join(parts, "\n"))))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 func (p *Policy) describe() string {

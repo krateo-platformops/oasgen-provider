@@ -1838,7 +1838,8 @@ func (m *mockUnstructuredClient) UpdatableBodyPaths(httpMethod, path string) ([]
 
 // ServerURL satisfies UnstructuredClientInterface. A real host so an audit event built from it
 // carries a parseable server.address rather than being silently omitted (#253).
-func (m *mockUnstructuredClient) ServerURL() string { return "https://api.example.com" }
+func (m *mockUnstructuredClient) ServerURL() string    { return "https://api.example.com" }
+func (m *mockUnstructuredClient) PolicyDigest() string { return "" }
 
 // TestConfigurationKeysMatchTheOpenAPILocations is the test that was missing on both sides.
 //

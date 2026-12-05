@@ -352,7 +352,8 @@ func TestResolveDeleteOutcomeStillHoldsOnTransientVerificationFailure(t *testing
 
 // ServerURL satisfies UnstructuredClientInterface. A real host so an audit event built from it
 // carries a parseable server.address rather than being silently omitted (#253).
-func (m *mockGetClient) ServerURL() string { return "https://api.example.com" }
+func (m *mockGetClient) ServerURL() string    { return "https://api.example.com" }
+func (m *mockGetClient) PolicyDigest() string { return "" }
 
 // WalkPaginated satisfies the interface; this fake has no pagination to walk. Returning an explicit
 // error rather than a zero Response means a test that unexpectedly reaches the paginated path fails

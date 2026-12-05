@@ -151,7 +151,8 @@ func (r *recordingClient) FindBy(ctx context.Context, cli *http.Client, path str
 }
 
 // ServerURL is the external endpoint, read by the audit emitter for server.address.
-func (r *recordingClient) ServerURL() string { return r.serverURL }
+func (r *recordingClient) ServerURL() string    { return r.serverURL }
+func (r *recordingClient) PolicyDigest() string { return "" }
 
 // --- #279: Create must not call out for an object that is being deleted ---
 
