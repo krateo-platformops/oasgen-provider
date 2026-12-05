@@ -188,12 +188,60 @@ func TestApplyRequestTransform(t *testing.T) {
 		assert.Equal(t, body, out)
 	})
 
-	t.Run("empty body is a no-op: a GET is never given a body it never had", func(t *testing.T) {
-		for _, empty := range []interface{}{nil, map[string]interface{}{}} {
-			out, err := ApplyRequestTransform(ctx, &getter.JQProgram{Inline: `{invented: "body"}`}, empty)
+	// The consumer's real transform (issue 1130): GitHub's branch-protection PUT declares four members
+	// required-but-nullable, so all four keys must be PRESENT and null means "off". has() and not //, on
+	// purpose: false is falsy in jq, so // would rewrite an explicit enforce_admins:false into null.
+	const injectNullable = `. + {
+  required_status_checks: (if has("required_status_checks") then .required_status_checks else null end),
+  enforce_admins: (if has("enforce_admins") then .enforce_admins else null end),
+  required_pull_request_reviews: (if has("required_pull_request_reviews") then .required_pull_request_reviews else null end),
+  restrictions: (if has("restrictions") then .restrictions else null end)
+}`
+
+	t.Run("a transform that injects members runs over an EMPTY body (issue 1130)", func(t *testing.T) {
+		out, err := ApplyRequestTransform(ctx, &getter.JQProgram{Inline: injectNullable}, map[string]interface{}{})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]interface{}{
+			"required_status_checks":        nil,
+			"enforce_admins":                nil,
+			"required_pull_request_reviews": nil,
+			"restrictions":                  nil,
+		}, out)
+	})
+
+	t.Run("the same transform over a partly populated body keeps what is set (same path as the empty one)", func(t *testing.T) {
+		// Passes before the fix too: a non-empty body always transformed. It is here so the empty and
+		// non-empty inputs are proven to go through ONE path, which a fix special-casing {} would not.
+		out, err := ApplyRequestTransform(ctx, &getter.JQProgram{Inline: injectNullable}, map[string]interface{}{"enforce_admins": false})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]interface{}{
+			"required_status_checks":        nil,
+			"enforce_admins":                false,
+			"required_pull_request_reviews": nil,
+			"restrictions":                  nil,
+		}, out)
+	})
+
+	t.Run("a non-map body (the nil of a call that assembles none) is returned untouched, never invented", func(t *testing.T) {
+		out, err := ApplyRequestTransform(ctx, &getter.JQProgram{Inline: `{invented: "body"}`}, nil)
+		require.NoError(t, err)
+		assert.Nil(t, out, "must not invent a body")
+	})
+
+	t.Run("an empty program is a no-op even over an empty body", func(t *testing.T) {
+		empty := map[string]interface{}{}
+		for _, p := range []*getter.JQProgram{nil, {}, {Inline: ""}} {
+			out, err := ApplyRequestTransform(ctx, p, empty)
 			require.NoError(t, err)
-			assert.Equal(t, empty, out, "must not invent a body")
+			assert.Equal(t, empty, out)
 		}
+	})
+
+	t.Run("a failing program over an empty body is an error, not a silently empty body", func(t *testing.T) {
+		_, err := ApplyRequestTransform(ctx, &getter.JQProgram{Inline: `.a | tonumber`}, map[string]interface{}{})
+		// .a is null over {}; tonumber of null errors in jq.
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "running requestTransform")
 	})
 
 	t.Run("only Inline is read — refs are materialized upstream", func(t *testing.T) {
