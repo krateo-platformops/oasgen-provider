@@ -44,6 +44,29 @@ const (
 const telemetryShutdownTimeout = 5 * time.Second
 
 func main() {
+	// THE RESOLVED ENV VAR NAMES APPEAR NOWHERE IN THIS TREE, so a reader grepping for one gets zero
+	// hits and zero reads as "it does not exist". A consumer session hit exactly that at two tags while
+	// auditing citations into this repo, for the documented OASGEN_PROVIDER_POLL_INTERVAL.
+	//
+	// Two levels of indirection, not one: the prefix is itself built from providerName ("oasgen") through
+	// strcase.UpperSnakeCase, so even grepping for the prefix string fails. With providerName = "oasgen"
+	// the eight names below are what the process actually reads, and this list is the only place they are
+	// written out literally:
+	//
+	//	OASGEN_PROVIDER_DEBUG                     -flag debug
+	//	OASGEN_PROVIDER_SYNC                      -flag sync
+	//	OASGEN_PROVIDER_POLL_INTERVAL             -flag poll
+	//	OASGEN_PROVIDER_MAX_RECONCILE_RATE        -flag max-reconcile-rate
+	//	OASGEN_PROVIDER_LEADER_ELECTION           -flag leader-election
+	//	OASGEN_PROVIDER_MAX_ERROR_RETRY_INTERVAL  -flag max-error-retry-interval
+	//	OASGEN_PROVIDER_REGENERATE_ON_UPGRADE     -flag regenerate-on-upgrade
+	//	OASGEN_PROVIDER_MIN_ERROR_RETRY_INTERVAL  -flag min-error-retry-interval
+	//
+	// The OTEL_* vars below are LITERAL, which is what makes the rest surprising: a reader who finds
+	// OTEL_ENABLED by grep reasonably concludes every env var here is greppable.
+	//
+	// If providerName ever changes, this comment goes stale silently -- the one thing a derived name
+	// cannot have is a compiler that checks the documentation of it.
 	envVarPrefix := fmt.Sprintf("%s_PROVIDER", strcase.UpperSnakeCase(providerName))
 
 	debug := flag.Bool("debug", env.Bool(fmt.Sprintf("%s_DEBUG", envVarPrefix), false), "Run with debug logging.")
