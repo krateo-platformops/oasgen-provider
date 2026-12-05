@@ -42,9 +42,12 @@ type schemaFile struct {
 // number from the code, so this literal is a second, independent pin.
 const (
 	wantReadyRows    = 16
-	wantNonReadyRows = 17
-	wantUndetermined = 12
+	wantNonReadyRows = 11
+	wantUndetermined = 11
 	wantInherited    = 12
+	// wantInheritedNonReady: the runtime's non-Ready rows (all Synced), named as Type/Reason in
+	// _inheritedFrom.nonReadyReasons. A separate set from the 12 Ready names so the two cannot be confused.
+	wantInheritedNonReady = 6
 )
 
 func loadSchemaFile(t *testing.T) schemaFile {
@@ -102,21 +105,21 @@ func TestSchemaVersionAndWriter(t *testing.T) {
 			t.Errorf("%s: row writer %q, want exactly %q", r.key(), r.WriterRow, rdcWriter)
 		}
 	}
-	// _nonReadyRows is outside the v1 contract, but the rule 'writer is the repo name' applies to its own
-	// rows too: the only other value is runtime, for rows unstructured-runtime defines.
-	var own, runtime int
-	for _, r := range f.NonReady {
-		switch r.WriterRow {
-		case rdcWriter:
-			own++
-		case "runtime":
-			runtime++
-		default:
-			t.Errorf("%s: non-Ready row writer %q, want %q or runtime", r.key(), r.WriterRow, rdcWriter)
-		}
+	// _nonReadyRows is outside the v1 contract, but ownership (one file per writer) is not a property of
+	// which section the validator reads: it holds ONLY this repo's rows. Another writer's row there fails.
+	if len(f.NonReady) != wantNonReadyRows {
+		t.Fatalf("%d _nonReadyRows, want %d: the writer loop would measure the wrong set", len(f.NonReady), wantNonReadyRows)
 	}
-	if own != 11 || runtime != 6 {
-		t.Errorf("_nonReadyRows: %d own and %d runtime rows, want 11 and 6", own, runtime)
+	var own int
+	for _, r := range f.NonReady {
+		if r.WriterRow != rdcWriter {
+			t.Errorf("%s: _nonReadyRows row writer %q, want exactly %q (another writer's row belongs in _inheritedFrom.nonReadyReasons)", r.key(), r.WriterRow, rdcWriter)
+			continue
+		}
+		own++
+	}
+	if own != wantNonReadyRows {
+		t.Errorf("_nonReadyRows: %d rows with writer %q, want %d", own, rdcWriter, wantNonReadyRows)
 	}
 }
 
@@ -144,6 +147,34 @@ func TestInheritedFromNamesTheRuntimeRows(t *testing.T) {
 	for _, n := range f.Inherited.Reasons {
 		if have[n] {
 			t.Errorf("%s is both a `reasons` row and inherited from the runtime", n)
+		}
+		if strings.Contains(n, "/") {
+			t.Errorf("_inheritedFrom.reasons holds %q: a Type/Reason key is a non-Ready row and belongs in nonReadyReasons", n)
+		}
+	}
+
+	// The non-Ready set: exactly these six, kept apart from the Ready names above.
+	wantNR := []string{"Synced/ReconcileSuccess", "Synced/ReconcileError", "Synced/ReconcilePaused",
+		"Synced/ReconcileDeferred", "Synced/ManagementPolicyInvalid", "Synced/DeletionPolicyInvalid"}
+	gotNR := append([]string{}, f.Inherited.NonReadyReasons...)
+	sort.Strings(gotNR)
+	sort.Strings(wantNR)
+	if len(wantNR) != wantInheritedNonReady || strings.Join(gotNR, ",") != strings.Join(wantNR, ",") {
+		t.Errorf("_inheritedFrom.nonReadyReasons = %v, want %v", gotNR, wantNR)
+	}
+	own := map[string]bool{}
+	for _, r := range f.NonReady {
+		own[r.key()] = true
+	}
+	for _, k := range f.Inherited.NonReadyReasons {
+		if !strings.Contains(k, "/") || strings.HasPrefix(k, "Ready/") {
+			t.Errorf("_inheritedFrom.nonReadyReasons holds %q: want a non-Ready Type/Reason key", k)
+		}
+		if own[k] {
+			t.Errorf("%s is both a _nonReadyRows row and inherited from the runtime", k)
+		}
+		if _, listed := f.Undetermined[k]; listed {
+			t.Errorf("_undetermined still describes %s, which is the runtime's row and is not in this file", k)
 		}
 	}
 }
@@ -245,10 +276,10 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 			t.Errorf("_undetermined[%s] must start with \"undetermined: \" and give one sentence of why", k)
 		}
 	}
-	// DENOMINATOR: 5 True rows, 28 non-True rows, of which 16 carry a derived value and 12 are undetermined.
-	// (Before the runtime's 12 rows left `reasons`: 8, 37, 20 and 17.)
-	if trueRows != 5 || nonTrue != 28 || withClearsBy != 28-wantUndetermined || undet != wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 5, 28, %d, %d", trueRows, nonTrue, withClearsBy, undet, 28-wantUndetermined, wantUndetermined)
+	// DENOMINATOR: 4 True rows, 23 non-True rows, of which 12 carry a derived value and 11 are undetermined.
+	// (Before the runtime's rows left the file: 8, 37, 20 and 17.)
+	if trueRows != 4 || nonTrue != 23 || withClearsBy != 23-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 23, %d, %d", trueRows, nonTrue, withClearsBy, undet, 23-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}
@@ -277,7 +308,6 @@ func TestDecidedClearsByValues(t *testing.T) {
 		// Derived from the writer of each reason.
 		"Ready/Updating":                      "controller",
 		"Ready/ResourceNotUpToDate":           "controller",
-		"Synced/ReconcileDeferred":            "controller",
 		"Ready/DriftNotConverging":            "spec",
 		"Ready/SpecChangeNoUpdateVerb":        "spec",
 		"Ready/SpecChangeOutsideCompareScope": "spec",
@@ -285,9 +315,6 @@ func TestDecidedClearsByValues(t *testing.T) {
 		"Ready/CorrelationTokenMissing":       "spec",
 		"Ready/AuthorizationDenied":           "outside",
 		"Synced/AuthorizationDenied":          "outside",
-		"Synced/ReconcilePaused":              "deliberate",
-		"Synced/ManagementPolicyInvalid":      "metadata",
-		"Synced/DeletionPolicyInvalid":        "metadata",
 		"Ready/CreateFailed":                  "undetermined",
 	}
 	got := map[string]*string{}

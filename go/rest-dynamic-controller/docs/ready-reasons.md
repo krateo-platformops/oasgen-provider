@@ -32,26 +32,32 @@ table and updating the two numbers.
 | `type` | the condition Type it is written on |
 | `status` | `True`, `False`, or `Unknown` (two runtime rows) |
 | `clearsBy` | what clears a reason that is not `True`: one of six values (see below). ABSENT on a `True` row, present on every other row |
-| `writer` | `rest-dynamic-controller` for every row in `reasons`; `runtime` only on the runtime-written rows that stay in `_nonReadyRows` |
+| `writer` | `rest-dynamic-controller` on every row in the file; rows another writer defines are named in `_inheritedFrom`, not held as rows |
 
 `writer` says who DEFINES the reason, not who calls it: this controller also sets the runtime's
 `Unavailable`, `Creating`, `Available` and `Deleting` itself. Those, and the other runtime-owned Ready
-reasons, are named under `_inheritedFrom` (names only; one file per writer) and not as rows.
+reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready rows under `_inheritedFrom.nonReadyReasons` (names only; one file per writer, whichever section the validator reads) and not as rows.
 
 ## Shape (migrated to the v1 shape, pending validation by the authn session)
 
 * The top level is exactly `schemaVersion` (1), `writer` (`rest-dynamic-controller`: the repo name of the
   constructing code), `reasons`, plus `_`-prefixed keys (`_census`, `_fields`, `_undetermined`,
   `_nonReadyRows`, `_inheritedFrom`). A reader ignores every `_`-prefixed key.
-* `_inheritedFrom` names the 12 Ready reasons the runtime owns and this controller emits
-  (`krateo-platformops/unstructured-runtime` at v1.45.2, whose own file carries their rows). The completeness
+* `_inheritedFrom` names the rows the runtime owns and this controller emits
+  (`krateo-platformops/unstructured-runtime` at v1.45.2, whose own file carries their rows): `reasons` is the
+  12 Ready reason names and `nonReadyReasons` the 6 non-Ready rows as `Type/Reason` (`Synced/ReconcileSuccess`,
+  `Synced/ReconcileError`, `Synced/ReconcilePaused`, `Synced/ReconcileDeferred`,
+  `Synced/ManagementPolicyInvalid`, `Synced/DeletionPolicyInvalid`). The two sets are separate on purpose, so
+  the completeness test can tell a missing Ready row from a missing Synced row. Ownership is one file per
+  writer, not a property of which section the validator reads, so `_nonReadyRows` (still outside v1) holds
+  only this repo's 11 rows. The completeness
   test needs them to compare against the code, and a cross-repo registry ignores them, so they are not
   counted twice under two writers.
 * `reasons` is **Ready-only by definition**: a consumer may reject any row in it whose `type` is not `Ready`
-  (16 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`; 17 rows)
+  (16 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`; 11 rows)
   lives in `_nonReadyRows` with the same key shape and its real `type`, so that a later schema version that
   admits non-Ready types is a move and not a rewrite. The census test reads both sections.
-* `clearsBy` is present if and only if `status != "True"` (37 rows across both sections). Six values, anything
+* `clearsBy` is present if and only if `status != "True"` (23 rows across both sections). Six values, anything
   else is rejected; the first four and `deliberate` are shared with every other writer's file:
   * `controller`: a later pass can clear it with nothing else changing (retries, backoff, convergence).
   * `spec`: needs an edit to a Krateo object's spec, this object or one it is defined by (a RestDefinition

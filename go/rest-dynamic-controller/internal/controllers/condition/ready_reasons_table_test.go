@@ -62,9 +62,12 @@ const rdcWriter = "rest-dynamic-controller"
 // inheritedFrom lists the Ready reasons this controller emits through unstructured-runtime. Their rows
 // belong to the runtime's own file, so they are NAMES here, not rows.
 type inheritedFrom struct {
-	Repo    string   `json:"repo"`
-	Tag     string   `json:"tag"`
-	Reasons []string `json:"reasons"`
+	Repo string `json:"repo"`
+	Tag  string `json:"tag"`
+	// Reasons are Ready reason names; NonReadyReasons are Type/Reason keys of non-Ready rows. Two sets, so a
+	// missing Ready row and a missing Synced row stay distinguishable.
+	Reasons         []string `json:"reasons"`
+	NonReadyReasons []string `json:"nonReadyReasons"`
 }
 
 type reasonsFile struct {
@@ -401,6 +404,15 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		}
 		inherited["Ready/"+n] = true
 	}
+	// The runtime's non-Ready rows are a SEPARATE set, keyed Type/Reason, so a missing Ready row and a
+	// missing Synced row stay distinguishable and a name cannot be filed in the wrong set.
+	inheritedNR := map[string]bool{}
+	for _, k := range rf.Inherited.NonReadyReasons {
+		if inheritedNR[k] {
+			t.Errorf("_inheritedFrom.nonReadyReasons names %s twice", k)
+		}
+		inheritedNR[k] = true
+	}
 
 	// ---- Denominator: files that COULD declare a reason, counted by the go tool (a different
 	// instrument from the walk above), versus files the arms actually parsed.
@@ -421,21 +433,33 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	// reasons this controller constructs (rdcWriter) and `_inheritedFrom` exactly the Ready reasons the
 	// runtime constructs and this process emits. Both counts come from `want`, so removing a row from the
 	// file cannot shrink the denominator it is checked against.
-	var wantRDCReady, wantRuntimeReady int
+	var wantRDCReady, wantRuntimeReady, wantRDCNonReady, wantRuntimeNonReady int
 	for _, p := range want {
-		if p.typ != "Ready" {
-			continue
-		}
-		switch p.writer {
-		case rdcWriter:
+		switch {
+		case p.typ == "Ready" && p.writer == rdcWriter:
 			wantRDCReady++
-		case "runtime":
+		case p.typ == "Ready" && p.writer == "runtime":
 			wantRuntimeReady++
+		case p.typ != "Ready" && p.writer == rdcWriter:
+			wantRDCNonReady++
+		case p.typ != "Ready" && p.writer == "runtime":
+			wantRuntimeNonReady++
 		}
 	}
-	t.Logf("denominator from code: %d Ready reasons constructed here, %d Ready reasons constructed by the runtime", wantRDCReady, wantRuntimeReady)
-	if wantRDCReady == 0 || wantRuntimeReady == 0 {
-		t.Fatalf("VOID: the code arms found %d own and %d runtime Ready reasons", wantRDCReady, wantRuntimeReady)
+	t.Logf("denominator from code: Ready %d here + %d runtime; non-Ready %d here + %d runtime", wantRDCReady, wantRuntimeReady, wantRDCNonReady, wantRuntimeNonReady)
+	if wantRDCReady == 0 || wantRuntimeReady == 0 || wantRDCNonReady == 0 || wantRuntimeNonReady == 0 {
+		t.Fatalf("VOID: the code arms found %d/%d Ready and %d/%d non-Ready (own/runtime)", wantRDCReady, wantRuntimeReady, wantRDCNonReady, wantRuntimeNonReady)
+	}
+	if len(rf.NonReady) != wantRDCNonReady {
+		t.Errorf("`_nonReadyRows` has %d rows, the code constructs %d non-Ready reasons here", len(rf.NonReady), wantRDCNonReady)
+	}
+	if len(rf.Inherited.NonReadyReasons) != wantRuntimeNonReady {
+		t.Errorf("_inheritedFrom.nonReadyReasons names %d rows, the runtime constructs and this process emits %d non-Ready reasons", len(rf.Inherited.NonReadyReasons), wantRuntimeNonReady)
+	}
+	for _, r := range rf.NonReady {
+		if r.Writer != rdcWriter {
+			t.Errorf("`_nonReadyRows` row %s has writer %q: another writer's row belongs in _inheritedFrom.nonReadyReasons", r.key(), r.Writer)
+		}
 	}
 	if len(rf.Reasons) != wantRDCReady {
 		t.Errorf("`reasons` has %d rows, the code constructs %d Ready reasons here", len(rf.Reasons), wantRDCReady)
@@ -454,7 +478,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		if _, dup := have[r.key()]; dup {
 			t.Errorf("duplicate row %s", r.key())
 		}
-		if inherited[r.key()] {
+		if inherited[r.key()] || inheritedNR[r.key()] {
 			t.Errorf("%s is both a row and named in _inheritedFrom: a registry would count it under two writers", r.key())
 		}
 		have[r.key()] = r
@@ -462,7 +486,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	for k, p := range want {
 		r, ok := have[k]
 		if !ok {
-			if p.writer == "runtime" && p.typ == "Ready" && inherited[k] {
+			if p.writer == "runtime" && ((p.typ == "Ready" && inherited[k]) || (p.typ != "Ready" && inheritedNR[k])) {
 				continue
 			}
 			t.Errorf("the code writes %s (status %s, writer %s) and the table has no row for it (and _inheritedFrom does not name it)", k, p.status, p.writer)
@@ -483,6 +507,11 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	for k := range inherited {
 		if p, ok := want[k]; !ok || p.writer != "runtime" || p.typ != "Ready" {
 			t.Errorf("_inheritedFrom names %s, which is not a Ready reason the runtime constructs (%+v)", k, p)
+		}
+	}
+	for k := range inheritedNR {
+		if p, ok := want[k]; !ok || p.writer != "runtime" || p.typ == "Ready" {
+			t.Errorf("_inheritedFrom.nonReadyReasons names %s, which is not a non-Ready row the runtime constructs (%+v)", k, p)
 		}
 	}
 
@@ -559,8 +588,8 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 			t.Errorf("%s is not written as a condition and must not be in _inheritedFrom", k)
 		}
 	}
-	if len(rows)+len(inherited) < 40 {
-		t.Fatalf("only %d rows and %d inherited names: the census or the table is empty", len(rows), len(inherited))
+	if len(rows)+len(inherited)+len(inheritedNR) < 40 {
+		t.Fatalf("only %d rows and %d+%d inherited names: the census or the table is empty", len(rows), len(inherited), len(inheritedNR))
 	}
 }
 

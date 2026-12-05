@@ -15,8 +15,8 @@
   },
   "_fields": {
     "reasons": "Ready rows ONLY, by definition. A consumer may reject any row here whose type is not Ready.",
-    "_nonReadyRows": "Every non-Ready row, with the same key shape and its real type. Readers ignore every _-prefixed key; if a later schema version admits non-Ready types this section moves into reasons.",
-    "writer": "Who defines the reason. Top level: the repo name of the constructing code whose file this is (rest-dynamic-controller); per row, rest-dynamic-controller. The only other value is runtime (unstructured-runtime), on rows that stay in _nonReadyRows.",
+    "_nonReadyRows": "Every non-Ready row THIS repo constructs, with the same key shape and its real type. Readers ignore every _-prefixed key; if a later schema version admits non-Ready types this section moves into reasons. It holds no other writer's rows.",
+    "writer": "Who defines the reason. Top level: the repo name of the constructing code whose file this is (rest-dynamic-controller); per row, rest-dynamic-controller. Every row in this file has that writer; rows another writer defines are named in _inheritedFrom.",
     "clearsBy": "Present if and only if status is not True, in both sections. Six values, anything else is rejected. controller: a later pass can clear it with nothing else changing (retries, backoff, convergence). spec: needs an edit to a Krateo object spec, this object or one it is defined by (a RestDefinition edit counts for a reason written on a generated CR); bumps metadata.generation. metadata: needs an edit to the object annotations or labels; does NOT bump metadata.generation. outside: needs a change outside Krateo objects (the remote API state, a credentials Secret content, network, DNS, cert, an external system permission). deliberate: the intended resting state, nothing should clear it. undetermined: the code that writes the reason does not settle it; every such row is named in _undetermined with its possible routes, in both directions.",
     "clearsBy: Unavailable": "controller. This is the step-2 semantics (converging) even though plumbing v1.128.0 terminal table still lists Unavailable as terminal until the switch ships.",
     "clearsBy: DriftNotConverging": "spec. The constructor comment states the remedy is a declaration change (usually a responseTransform), and the controller stops issuing the update, so no later pass clears it.",
@@ -27,7 +27,7 @@
     "clearsBy: metadata": "metadata is separate from spec on purpose, and must not be simplified into it: the distinction is operational. A spec edit bumps metadata.generation and an annotation or label edit does not, so a reader expecting a spec row to clear through a generation change would never see one for an annotation edit. Used by Synced/ManagementPolicyInvalid and Synced/DeletionPolicyInvalid.",
     "terminal": "Not a row key in v1 (rows have exactly reason, type, status, writer, plus clearsBy when status is not True). Its definition and values are in docs/ready-reasons.md.",
     "verdict": "Not a row key in v1: a verdict is a READER's classification (the composition rollup's), not the writer's fact. The Ready rows' verdicts are in docs/ready-reasons.md. The rows in _nonReadyRows are outside the v1 contract and still carry theirs (always unevaluated).",
-    "_inheritedFrom": "The Ready reasons this controller emits through unstructured-runtime, whose own released file at the named tag owns their rows. Names only, so a cross-repo registry does not count them twice under two writers; the completeness test reads this list."
+    "_inheritedFrom": "Rows another writer owns and this controller emits through unstructured-runtime, whose own released file at the named tag carries them. Names only, so a cross-repo registry does not count them twice under two writers; the completeness test reads both lists. reasons: Ready reason names. nonReadyReasons: non-Ready rows as Type/Reason. The two sets are kept apart so the guard can tell a missing Ready row from a missing Synced row."
   },
   "_undetermined": {
     "Ready/Pending": "undetermined: one row, four code paths. An async create in flight clears by itself, but a dependentLookup whose referent never appears (PendingReferent shares this exact type, status and reason) waits until another object is created or the lookup is edited, and the reason cannot tell them apart.",
@@ -39,7 +39,6 @@
     "Ready/NoCreateVerbDeclared": "undetermined: with a findby declared it also becomes Ready if the external resource appears (outside) with no edit, without one only a declared create verb clears it (spec), and the reason is the same in both shapes.",
     "Synced/NoCreateVerbDeclared": "undetermined: the Synced copy of Ready/NoCreateVerbDeclared, written in the same call with the same message, so the same two shapes (findby: outside or spec; no findby: spec).",
     "Ready/DispatchedButNotObserved": "undetermined: the message names a mismatched correlation.echoedAt as the \"most likely cause\" (spec), but a vendor slow to list the invocation, or never listing it, is outside, and a later observe that finds the token clears it with no change.",
-    "Synced/ReconcileError": "undetermined: the message is whatever error the reconcile returned, so the cause can be anything (network, a remote 4xx or 5xx, a bad spec) and the reason carries no information about which.",
     "Observed/NoResponseBody": "undetermined: the observe obtained no body (the API answers with a status code alone, or an error path returned none), and nothing in the code says whether that is permanent for the endpoint (a declaration) or a vendor state.",
     "ResolverDigestRecorded/DigestFieldAbsent": "undetermined: the message offers two remedies, re-apply the RestDefinition so the CRD is regenerated or upgrade the provider that generated it; the first is not an edit to anything and the second is outside Krateo objects."
   },
@@ -128,53 +127,6 @@
       "verdict": "unevaluated",
       "writer": "rest-dynamic-controller",
       "clearsBy": "outside"
-    },
-    {
-      "reason": "ReconcileSuccess",
-      "type": "Synced",
-      "status": "True",
-      "verdict": "unevaluated",
-      "writer": "runtime"
-    },
-    {
-      "reason": "ReconcileError",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "writer": "runtime",
-      "clearsBy": "undetermined"
-    },
-    {
-      "reason": "ReconcilePaused",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "writer": "runtime",
-      "clearsBy": "deliberate"
-    },
-    {
-      "reason": "ReconcileDeferred",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "writer": "runtime",
-      "clearsBy": "controller"
-    },
-    {
-      "reason": "ManagementPolicyInvalid",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "writer": "runtime",
-      "clearsBy": "metadata"
-    },
-    {
-      "reason": "DeletionPolicyInvalid",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "writer": "runtime",
-      "clearsBy": "metadata"
     }
   ],
   "_inheritedFrom": {
@@ -193,6 +145,14 @@
       "DeletionWaitsOnCreateOutcome",
       "CreateNotDeclared",
       "UpdateNotDeclared"
+    ],
+    "nonReadyReasons": [
+      "Synced/ReconcileSuccess",
+      "Synced/ReconcileError",
+      "Synced/ReconcilePaused",
+      "Synced/ReconcileDeferred",
+      "Synced/ManagementPolicyInvalid",
+      "Synced/DeletionPolicyInvalid"
     ]
   },
   "reasons": [
