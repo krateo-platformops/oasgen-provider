@@ -46,11 +46,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [reqnull]
+              required: [reqnull, required_status_checks, enforce_admins, required_pull_request_reviews, restrictions]
               properties:
                 name: {type: string}
                 plain: {type: string}
                 desc: {type: string, nullable: true}
+                required_status_checks: {type: object, nullable: true, properties: {strict: {type: boolean}, contexts: {type: array, items: {type: string}}}}
+                enforce_admins: {type: boolean, nullable: true}
+                required_pull_request_reviews: {type: object, nullable: true, properties: {dismiss_stale_reviews: {type: boolean}}}
+                restrictions: {type: object, nullable: true, properties: {users: {type: array, items: {type: string}}}}
                 reqnull: {type: object, nullable: true, properties: {a: {type: string}}}
                 dflt: {type: string, nullable: true, default: x}
                 nested:
@@ -96,11 +100,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [reqnull]
+              required: [reqnull, required_status_checks, enforce_admins, required_pull_request_reviews, restrictions]
               properties:
                 name: {type: string}
                 plain: {type: string}
                 desc: {type: [string, "null"]}
+                required_status_checks: {type: [object, "null"], properties: {strict: {type: boolean}, contexts: {type: array, items: {type: string}}}}
+                enforce_admins: {type: [boolean, "null"]}
+                required_pull_request_reviews: {type: [object, "null"], properties: {dismiss_stale_reviews: {type: boolean}}}
+                restrictions: {type: [object, "null"], properties: {users: {type: array, items: {type: string}}}}
                 reqnull: {type: [object, "null"], properties: {a: {type: string}}}
                 dflt: {type: [string, "null"], default: x}
                 nested:
@@ -140,11 +148,15 @@ paths:
           in: body
           schema:
             type: object
-            required: [reqnull]
+            required: [reqnull, required_status_checks, enforce_admins, required_pull_request_reviews, restrictions]
             properties:
               name: {type: string}
               plain: {type: string}
               desc: {type: string, x-nullable: true}
+              required_status_checks: {type: object, x-nullable: true, properties: {strict: {type: boolean}, contexts: {type: array, items: {type: string}}}}
+              enforce_admins: {type: boolean, x-nullable: true}
+              required_pull_request_reviews: {type: object, x-nullable: true, properties: {dismiss_stale_reviews: {type: boolean}}}
+              restrictions: {type: object, x-nullable: true, properties: {users: {type: array, items: {type: string}}}}
               reqnull: {type: object, x-nullable: true, properties: {a: {type: string}}}
               dflt: {type: string, x-nullable: true, default: x}
               nested:
@@ -218,8 +230,14 @@ func admit(t *testing.T, crd *apiextensionsv1.CustomResourceDefinition, spec map
 	}, v)
 }
 
+// The four required-and-nullable members of GitHub's PUT branch-protection body, which is what issue 1129
+// was filed on: three object-typed, one boolean, all REQUIRED, null meaning "turn this protection off".
+var githubProtectionMembers = []string{"required_status_checks", "enforce_admins", "required_pull_request_reviews", "restrictions"}
+
 func nullableBase(over map[string]any) map[string]any {
-	m := map[string]any{"id": "1", "reqnull": map[string]any{}}
+	m := map[string]any{"id": "1", "reqnull": map[string]any{},
+		"required_status_checks": map[string]any{}, "enforce_admins": true,
+		"required_pull_request_reviews": map[string]any{}, "restrictions": map[string]any{}}
 	for k, v := range over {
 		m[k] = v
 	}
@@ -278,6 +296,19 @@ func TestNullableIsAdmittedByTheApiserverOnEveryDialectAndPath(t *testing.T) {
 			for name, over := range notNullable {
 				assert.NotEmpty(t, admit(t, crd, nullableBase(over)),
 					"%s: NOT nullable in the document, null must still be REFUSED -- otherwise nullable is applied everywhere", name)
+			}
+
+			// The consumer's real shape: all four required-and-nullable members null AT ONCE, then each
+			// absent in turn (an absent key must still be refused, null must not be).
+			allNull := map[string]any{}
+			for _, k := range githubProtectionMembers {
+				allNull[k] = nil
+			}
+			assert.Empty(t, admit(t, crd, nullableBase(allNull)), "four required-and-nullable siblings, all null")
+			for _, k := range githubProtectionMembers {
+				absent := nullableBase(nil)
+				delete(absent, k)
+				assert.NotEmpty(t, admit(t, crd, absent), "%s is required: absent is refused even though null is legal", k)
 			}
 
 			// nullable + required: the KEY must still be present; null is a value, absent is not.
