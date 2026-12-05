@@ -5,8 +5,9 @@ import (
 	"strings"
 )
 
-// warnIdentifiersMissingFromFindByResponse reports a declared identifier that findby can never match on,
-// because the items findby returns do not carry it.
+// warnIdentifiersMissingFromFindByResponse reports a declared identifier that is not present in the
+// findby response schema and is not supplied by a findby fieldMapping (issue 1139). It states that
+// condition; it does not claim a runtime consequence.
 //
 // # Why this is a second warning rather than a widening of CodeIdentifierNotResolvable
 //
@@ -67,35 +68,36 @@ func (g *OASSchemaGenerator) warnIdentifiersMissingFromFindByResponse(mr matchab
 		return nil
 	}
 
-	// The consequence differs by policy, and so does the severity, so the message says which applies
-	// rather than leaving the reader to work it out. Under AND the resource is simply non-functional:
-	// every item fails the comparison, findby reports not-found, and the reconciler acts on not-found by
-	// CREATING -- a duplicate external resource per reconcile.
-	var consequence string
+	// The text states what was OBSERVED -- a condition -- and never what will happen. The previous
+	// wording asserted a consequence ("can never match", "creating a duplicate") that this code had not
+	// established and that is false whenever the response is rewritten before the comparison; a consumer
+	// believed it and proposed a breaking change to a working kind (issue 1139). The policy still changes
+	// which identifiers take part in the comparison, so it is named, as a fact about the declaration.
+	var detail string
 	switch {
 	case policy == "AND":
-		consequence = fmt.Sprintf(
-			"identifiersMatchPolicy is AND, so EVERY declared identifier must match and findby can therefore "+
-				"never match any item: it will report not-found and the reconciler acts on not-found by creating. "+
-				"Remove %s from identifiers, or declare an itemsPath/findby whose items carry it",
-			quoteList(missing))
+		detail = "identifiersMatchPolicy is AND, so every declared identifier takes part in the comparison"
 	case len(missing) == len(identifiers):
-		consequence = "no declared identifier is present in the findby response, so findby can never match any item " +
-			"regardless of policy: it will report not-found and the reconciler acts on not-found by creating"
+		detail = "no declared identifier is present in the findby response schema"
 	default:
 		remaining := len(identifiers) - len(missing)
-		consequence = fmt.Sprintf(
-			"identifiersMatchPolicy is OR (the default), so matching silently narrows to the %d identifier(s) "+
-				"that ARE present; %s contribute nothing. Verify the remaining one(s) identify the object uniquely",
-			remaining, quoteList(missing))
+		detail = fmt.Sprintf(
+			"identifiersMatchPolicy is OR (the default) and %d declared identifier(s) are present in the "+
+				"findby response schema", remaining)
 	}
 
 	return []error{SchemaGenerationError{
 		Path: "spec.resource.identifiers",
 		Code: CodeIdentifierNotInFindByResponse,
 		Message: fmt.Sprintf(
-			"%s absent from the items the findby response carries, so findby cannot compare against %s. %s",
-			quoteList(missing), pluralise(len(missing), "it", "them"), consequence),
+			"%s not present in the response schema of the items findby returns, and no findby "+
+				"response fieldMapping supplies %s (%s). This reports what the declaration shows, not a "+
+				"runtime outcome. If the response is made to carry it some other way this is expected; "+
+				"otherwise declare an itemsPath/findby whose items carry it, or a findby fieldMapping "+
+				"(inResponse -> inCustomResource spec.<identifier>). Do not rewrite the identifier path to "+
+				"the response's shape without checking the CR side: the same path is resolved against "+
+				"spec/status as well",
+			quoteList(missing), pluralise(len(missing), "it", "them"), detail),
 		Got: missing,
 	}}
 }

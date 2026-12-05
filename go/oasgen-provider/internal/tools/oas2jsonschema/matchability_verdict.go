@@ -32,7 +32,11 @@ const (
 	MatchabilityIndeterminate Matchability = iota
 	// MatchabilityCanMatch: findby can match at least one item on its declared identifiers.
 	MatchabilityCanMatch
-	// MatchabilityCannotMatch: findby can never match, so it always reports not-found.
+	// MatchabilityCannotMatch: by the identifiers' own resolvability, the findby comparison has nothing
+	// to match on -- under AND an identifier is neither present in the findby response schema nor
+	// supplied by a findby fieldMapping; under OR that holds for every identifier. This is a statement
+	// about the DECLARATION as read, not a proven runtime outcome: it does not model anything outside
+	// the response schema and the findby verb's own fieldMapping entries (issue 1139).
 	MatchabilityCannotMatch
 )
 
@@ -145,6 +149,13 @@ func (g *OASSchemaGenerator) matchability() matchabilityResult {
 			continue // an unparseable identifier path is a different defect, reported elsewhere
 		}
 		if found, _ := lookupTypeByPath(item, segments); !found {
+			// A findby response-direction fieldMapping whose destination IS this identifier
+			// supplies it: the item is rewritten before the comparison, so the literal response
+			// schema is not the whole story (issue 1139). Scoped to the FINDBY verb's own
+			// mappings; a mapping under get does not help findby.
+			if findByMappingSupplies(findBy, identifier) {
+				continue
+			}
 			missing = append(missing, identifier)
 		}
 	}
@@ -164,6 +175,23 @@ func (g *OASSchemaGenerator) matchability() matchabilityResult {
 		res.Verdict = MatchabilityCanMatch
 	}
 	return res
+}
+
+// findByMappingSupplies reports whether the findby verb declares a response-direction fieldMapping whose
+// custom-resource destination is the identifier. inCustomResource carries a spec. or status. prefix that
+// identifiers do not, so it is stripped before an EXACT comparison. A mapping to any other field does not
+// supply this identifier and must not silence the warning for it.
+func findByMappingSupplies(findBy *Verb, identifier string) bool {
+	for _, m := range findBy.FieldMapping {
+		if m.InResponse == "" || m.InCustomResource == "" {
+			continue
+		}
+		dest := strings.TrimPrefix(strings.TrimPrefix(m.InCustomResource, "spec."), "status.")
+		if dest == identifier {
+			return true
+		}
+	}
+	return false
 }
 
 // hasVerb reports whether the resource declares the given action.
