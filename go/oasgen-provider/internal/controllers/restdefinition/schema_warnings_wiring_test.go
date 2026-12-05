@@ -12,6 +12,7 @@ import (
 	definitionv1alpha1 "github.com/krateo-platformops/oasgen-provider/apis/restdefinitions/v1alpha1"
 	"github.com/krateo-platformops/oasgen-provider/internal/tools/oas2jsonschema"
 	"github.com/krateo-platformops/oasgen-provider/internal/tools/render"
+	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/stretchr/testify/require"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
@@ -125,11 +126,11 @@ func TestGenerateAndApplyCRDsLeavesConditionsAloneWhenWarning(t *testing.T) {
 
 	require.NotEmpty(t, cr.Status.SchemaWarnings, "the control: this arm is only meaningful if a warning occurred")
 	// Every condition EXCEPT the render's own StatusFieldsResolved (issue 1111), which this render now
-	// sets by design. Ready and Synced -- readiness -- must stay untouched.
+	// sets by design, and the ResponseSourcesRetained condition (issue 1141). Ready and Synced -- readiness -- must stay untouched.
 	after := cr.Status.ConditionedStatus.DeepCopy()
 	kept := after.Conditions[:0]
 	for _, c := range after.Conditions {
-		if c.Type != TypeStatusFieldsResolved {
+		if c.Type != TypeStatusFieldsResolved && c.Type != TypeResponseSourcesRetained {
 			kept = append(kept, c)
 		}
 	}
@@ -140,4 +141,24 @@ func TestGenerateAndApplyCRDsLeavesConditionsAloneWhenWarning(t *testing.T) {
 	require.Equal(t, before, after,
 		"recording warnings must not alter any condition -- failing a working install over a declaration "+
 			"naming a missing field is worse than the warning")
+}
+
+// issue 1141: the condition must be SET by the render (not merely constructible), and must leave Ready alone.
+func TestGenerateAndApplyCRDsReportsConsumedResponseKeysWithoutTouchingReady(t *testing.T) {
+	e := externalForWarningTest(t)
+	docs, cr := docSetFor(t)
+	cr.Spec.Resource.VerbsDescription[0].FieldMapping = []definitionv1alpha1.FieldMappingItem{
+		{InResponse: "role_name", InCustomResource: "spec.permission"},
+		{InResponse: "id", InCustomResource: "status.id"},
+	}
+	readyBefore := cr.GetCondition(rtv1.TypeReady)
+
+	require.NoError(t, e.generateAndApplyCRDs(context.Background(), cr, render.TargetGVK(cr, docs.Default()), docs, false))
+
+	got := cr.GetCondition(TypeResponseSourcesRetained)
+	require.Equal(t, TypeResponseSourcesRetained, got.Type, "the render must set the condition")
+	require.Equal(t, ReasonResponseSourcesConsumed, got.Reason)
+	require.Contains(t, got.Message, "1 of 2")
+	require.Contains(t, got.Message, "role_name (get)")
+	require.Equal(t, readyBefore, cr.GetCondition(rtv1.TypeReady), "Ready must be unchanged")
 }
