@@ -258,11 +258,16 @@ func TestOnlyTheAllowlistedExtensionsSurviveTheGate(t *testing.T) {
 			why: "being a kubernetes extension is not the criterion; being allowlisted is. This one has " +
 				"real consequences and would need its own decision",
 		},
+		{"validations list", ExtValidations, []interface{}{map[string]interface{}{"rule": "true"}},
+			[]interface{}{map[string]interface{}{"rule": "true"}}, "issue 847: the CEL rules themselves"},
+		{"validations that is not a list", ExtValidations, "true", nil,
+			"a bare string is not a rule list, and emitting it would fail crdgen's typed unmarshal"},
 		{"x-nullable is deliberately excluded", "x-nullable", true, nil,
 			"the adapter already consumes it into Schema.Nullable; it has no business in the CRD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, normaliseExtension(tc.key, tc.decoded), tc.why)
+			got, _ := normaliseExtension(tc.key, tc.decoded)
+			assert.Equal(t, tc.want, got, tc.why)
 		})
 	}
 

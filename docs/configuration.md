@@ -429,6 +429,36 @@ is still reported as drift. That is a different problem from reordering and need
 has not come up in a measured corpus (GitHub returns exactly the declared rules, Keycloak exactly the
 declared mappers).
 
+## Admission rules from your OAS document — `x-kubernetes-validations`
+
+A CEL rule written on a schema in your OAS document passes through to the generated CRD, so the
+apiserver enforces it at admission:
+
+```yaml
+name:
+  type: string
+  x-kubernetes-validations:
+    - rule: "!self.startsWith('bad-')"
+      message: name must not start with bad-
+```
+
+An entry takes a string `rule` (required) and optional `message`, `messageExpression`, `reason`,
+`fieldPath` and `optionalOldSelf`. This works in OAS 3 and Swagger 2.0 documents, on body properties and
+on non-body parameters. It does **not** work on the `items` of a Swagger 2.0 non-body parameter, whose
+parser type has no extension map.
+
+**Every rule is checked before it is emitted, and only the ones that fail are dropped.** One rule the
+apiserver refuses would otherwise refuse the *whole* CRD, so no kind in the RestDefinition would be
+served. Each rule is compiled and cost-estimated inside the finished CRD (`self` takes its type from the
+field the rule sits on, and the cost is multiplied by the bounds of every enclosing array and map), and a
+rule that does not compile, or whose estimated cost is over budget, is left out of the CRD and reported
+as a `CELRuleDropped` generation warning that names the schema path, the rule's index in your document,
+and the apiserver's own reason. A rule that is not well formed (no string `rule`, a non-string
+`message`) is dropped the same way.
+
+An unbounded array alone does not trip the cost budget, but it multiplies the cost of every rule on or
+below it. If a rule over an array is dropped for cost, add `maxItems` (and `maxLength` on string items).
+
 ## Per-resource configuration: the `*Configuration` CRD
 
 Runtime API parameters and credentials do not live in chart values at all: they live in

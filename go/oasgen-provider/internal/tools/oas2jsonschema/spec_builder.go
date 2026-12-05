@@ -117,6 +117,10 @@ func (g *OASSchemaGenerator) BuildSpecSchema() ([]byte, []error, error) {
 	// every pattern is compiled here and dropped with a warning if it fails (#249).
 	warnings = append(warnings, validatePatterns(baseSchema, "spec")...)
 
+	// A CEL rule whose shape cannot be carried is refused by the allowlist; say so with a path (issue 847).
+	// Whether a well-formed rule COMPILES and fits the cost budget is decided later, in the finished CRD.
+	warnings = append(warnings, warnRefusedExtensions(baseSchema, "spec")...)
+
 	// Convert the schema to JSON schema format.
 	byteSchema, err := GenerateJsonSchema(baseSchema, g.generatorConfig)
 	if err != nil {

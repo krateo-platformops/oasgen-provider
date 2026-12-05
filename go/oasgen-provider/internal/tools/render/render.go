@@ -184,7 +184,9 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 		AuthenticationGenerated: len(result.ConfigurationSchema) > 0 && bytes.Contains(result.ConfigurationSchema, []byte(`"authentication"`)),
 	}
 
-	res, crdWarnings, err := crdgen.GenerateWithWarnings(crdgen.Options{
+	// generateCRD, not crdgen directly: it drops each CEL rule the apiserver would refuse and reports it,
+	// rather than losing the whole CRD to one bad rule (issue 847).
+	res, crdWarnings, celDropped, err := generateCRD(crdgen.Options{
 		// A VENDOR'S `default` DESCRIBES WHAT THE SERVER ASSUMES; it does not instruct us to send it.
 		// crdgen's stamping was designed for Helm values.schema.json, where a default IS an
 		// instruction. Here it converts documentation into a value RDC transmits: RDC sends top-level
@@ -227,6 +229,7 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 		return nil, fmt.Errorf("generating CRD: %w", err)
 	}
 	out.GenerationWarnings = append(out.GenerationWarnings, crdgenWarnings("the generated CRD", crdWarnings)...)
+	out.GenerationWarnings = append(out.GenerationWarnings, celDropped...)
 	out.CRD, err = crd.Unmarshal(res)
 	if err != nil {
 		return nil, fmt.Errorf("unmarshalling CRD: %w", err)
@@ -238,7 +241,7 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 			Version: DefaultVersion,
 			Kind:    text.CapitaliseFirstLetter(cr.Spec.Resource.Kind) + "Configuration",
 		}
-		cfgRes, cfgWarnings, cerr := crdgen.GenerateWithWarnings(crdgen.Options{
+		cfgRes, cfgWarnings, cfgDropped, cerr := generateCRD(crdgen.Options{
 			// A VENDOR'S `default` DESCRIBES WHAT THE SERVER ASSUMES; it does not instruct us to send it.
 			// crdgen's stamping was designed for Helm values.schema.json, where a default IS an
 			// instruction. Here it converts documentation into a value RDC transmits: RDC sends top-level
@@ -269,6 +272,7 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 			return nil, fmt.Errorf("generating configuration CRD: %w", cerr)
 		}
 		out.GenerationWarnings = append(out.GenerationWarnings, crdgenWarnings("the generated Configuration CRD", cfgWarnings)...)
+		out.GenerationWarnings = append(out.GenerationWarnings, cfgDropped...)
 		out.ConfigurationCRD, cerr = crd.Unmarshal(cfgRes)
 		if cerr != nil {
 			return nil, fmt.Errorf("unmarshalling configuration CRD: %w", cerr)

@@ -125,6 +125,11 @@ const (
 	CodeStatusSchemaGenerationFailed GenerationCode = "StatusSchemaGenerationFailed"
 	// CodeCRDGenWarning: a warning crdgen produced while transpiling the generated schema into a CRD.
 	CodeCRDGenWarning GenerationCode = "CRDGenWarning"
+	// CodeCELRuleDropped: an x-kubernetes-validations rule declared in the OAS document was NOT carried into
+	// the generated CRD, either because its shape is unusable or because the apiserver would refuse it
+	// (does not compile, or over the cost budget) and refusing one rule refuses the whole CRD (issue 847).
+	// The warning names the schema path and the rule's index.
+	CodeCELRuleDropped GenerationCode = "CELRuleDropped"
 )
 
 // Coded is implemented by every error in this package that carries a machine-readable code. The render
