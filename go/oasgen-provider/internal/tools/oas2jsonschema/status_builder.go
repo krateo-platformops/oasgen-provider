@@ -33,6 +33,7 @@ func (g *OASSchemaGenerator) BuildStatusSchema() ([]byte, []error, error) {
 
 	statusSchema, buildWarnings := g.composeStatusSchema(allStatusFields, responseSchema)
 	warnings = append(warnings, buildWarnings...)
+	warnings = append(warnings, warnRefusedExtensions(statusSchema, "status")...)
 
 	byteSchema, err := GenerateJsonSchema(statusSchema, g.generatorConfig)
 	if err != nil {

@@ -284,6 +284,10 @@ func synthesiseV2ParameterSchema(p *v2.Parameter) *Schema {
 	if xn, ok := extensionBool(p.Extensions, "x-nullable"); ok && xn {
 		s.Nullable = true
 	}
+	// The allowlisted extensions (issue 848), by hand for the same reason as x-nullable above: a non-body
+	// parameter never reaches the shared converter that assigns them for every other schema. Before
+	// this, an `x-kubernetes-validations` written on a Swagger 2.0 parameter was read by nothing.
+	s.Extensions, s.ExtensionRejections = allowedExtensions(p.Extensions)
 	if p.Type != "" {
 		s.Type = []string{p.Type}
 	}
@@ -329,6 +333,10 @@ func synthesiseV2ItemsSchema(items *v2.Items) *Schema {
 	// Stated rather than silently omitted, because the next person to extend nullability will look for
 	// this site and should find the reason instead of an oversight. If libopenapi ever surfaces the
 	// extension map here, this is where it goes, read with extensionBool like the other two sites.
+	//
+	// THE SAME HOLDS FOR THE ALLOWLISTED EXTENSIONS (issue 848): `x-kubernetes-validations` cannot be
+	// declared on a Swagger 2.0 parameter's ITEMS, because v2.Items has no Extensions field to read it
+	// from. It can be declared on the parameter itself, which synthesiseV2ParameterSchema reads.
 	if items.Type != "" {
 		s.Type = []string{items.Type}
 	}

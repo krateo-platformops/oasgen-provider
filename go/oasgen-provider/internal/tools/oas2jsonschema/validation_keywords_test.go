@@ -45,6 +45,7 @@ func TestSchemaDeepCopyCopiesEveryField(t *testing.T) {
 		Nullable:             true,
 		Format:               "int64",
 		Extensions:           map[string]interface{}{"x-foo": "bar"},
+		ExtensionRejections:  []extensionRejection{{Key: ExtValidations, Index: 2, Reason: "r"}},
 		Pattern:              "^(heads|tags)/.+",
 		MinLength:            &minLen,
 		MaxLength:            &maxLen,

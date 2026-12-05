@@ -315,18 +315,26 @@ type Schema struct {
 	// libopenapi_adapter.go started filling the field. It read as "do not bother" to the next person
 	// asking whether extensions are plumbed, which is exactly the question it was found by.
 	//
-	// WHAT REACHES A CRD IS A CLOSED TWO-KEY LIST, not anything an author writes:
-	// x-kubernetes-list-type and x-kubernetes-list-map-keys. x-kubernetes-validations is NOT on it, so
-	// CEL written in an OAS document is silently dropped even though crdgen's passthroughExtensions has
-	// copied it since v1.14.2 -- the gate is here, not downstream (issue 847). Adding it is not a
-	// one-line change: a rule the apiserver rejects refuses the WHOLE CRD, so every Kind in that
-	// RestDefinition stops being served, from a document the author may not control, at install time.
+	// WHAT REACHES A CRD IS A CLOSED THREE-KEY LIST, not anything an author writes:
+	// x-kubernetes-list-type, x-kubernetes-list-map-keys and x-kubernetes-validations. crdgen's
+	// passthroughExtensions has copied the last since v1.14.2, so the gate was here, not downstream
+	// (issue 847).
 	//
-	// AND ONLY THE OAS-3 ADAPTER POPULATES THIS FIELD. libopenapi_v2_adapter.go reads extensions for
-	// x-nullable and never assigns Extensions, so both allowlisted keys are silently ignored in Swagger
-	// 2.0 documents -- for a v2 author the allowlist is empty (issue 848). That is #249's shape: a
-	// feature reaching one path through a shared converter while the hand-built path is never touched.
+	// A CEL rule is shape-normalised here and then PRE-VALIDATED at render time: a rule the apiserver
+	// rejects refuses the WHOLE CRD, so every Kind in that RestDefinition would stop being served, from a
+	// document the author may not control. The render stage compiles and cost-estimates each rule inside
+	// the finished CRD, drops only the ones that fail, and warns naming each.
+	//
+	// WHICH SCHEMAS REACH THIS FIELD. The shared converter (convertLibopenapiSchema) serves every OAS 3
+	// schema AND every Swagger 2.0 BODY schema. A Swagger 2.0 non-body parameter is hand-built by
+	// synthesiseV2ParameterSchema, which reads the parameter's own extensions too (issue 848). The ITEMS
+	// of such a parameter cannot carry any: libopenapi's v2.Items has no Extensions field.
 	Extensions map[string]interface{}
+
+	// ExtensionRejections lists declared extension values the allowlist refused (issue 847), so
+	// warnRefusedExtensions can report them with a schema path instead of the rule vanishing. Nil in the
+	// common case. Never emitted into the schema.
+	ExtensionRejections []extensionRejection
 
 	// --- validation keywords (#249) ---
 	//
@@ -549,6 +557,9 @@ func (s *Schema) deepCopyRec(visited map[*Schema]*Schema) *Schema {
 		for k, v := range s.Extensions {
 			newSchema.Extensions[k] = v
 		}
+	}
+	if s.ExtensionRejections != nil {
+		newSchema.ExtensionRejections = append([]extensionRejection(nil), s.ExtensionRejections...)
 	}
 
 	// Validation keywords (#249). Pointers are copied by VALUE into fresh ones rather than aliased: the
