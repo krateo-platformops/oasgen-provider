@@ -8,8 +8,25 @@
 # down a nested call either, so ANTHROPIC_API_KEY would not arrive. Triggering at the top level gives
 # both natively — which is why this needs no PAT.
 #
-# Notes never fail a release: every sink in the reusable is independently guarded, and a missing or
-# expired credential skips the job with a warning rather than a red tick.
+# NOTES DO FAIL THE RUN, and this comment said the opposite until 1.8.3 proved it wrong. Pinning the
+# reusable to 3.5.1 (#1086) changed the behaviour this sentence described: the job now publishes a
+# FACTUAL FALLBACK BODY and then exits 1, so the failure is visible instead of silent. Measured on
+# 1.8.3, verbatim from the run:
+#
+#   ##[error]1.8.3 was released with a factual fallback body because note generation failed.
+#   ##[error]Process completed with exit code 1.
+#
+# THE RELEASE IS STILL COMPLETE when this happens -- the tag, both images and all three charts publish
+# from release-tag and release-oci, which do not depend on this workflow. What is lost is the generated
+# prose; the fallback carries version, compare link and the full commit list.
+#
+# AND THE OLD FALLBACK ASSERTED A CAUSE IT HAD NOT ESTABLISHED. 1.8.2's body states the org token "has
+# hit its usage limit (it resets Dec 7, 7pm (UTC))" as fact. 3.5.1 dropped that sentence and states only
+# what it knows. A fallback that names a cause is read as a diagnosis, and a wrong one sends whoever
+# reads it to the wrong fix -- which is what happened here: it is recorded in two places as a rate limit.
+#
+# 1.8.2's run ALSO reported success while publishing a fallback body, so this workflow's conclusion has
+# never been a reliable signal of whether notes were generated. Read the body, not the tick (#1097).
 name: release-notes
 
 on:
