@@ -5,7 +5,9 @@ red result names its cause. Network-free: fetch is injected. Standard library + 
   FAIL case   caller omits a required input            -> exit 1, names input AND call site
   VOID case   fetch raises (404/rate limit)             -> exit 2, NOT 0
   PASS case   required:true + default:                  -> not flagged
-  CONTROL     no callee has any required input          -> exit 2 (must-be-present control)
+  CONTROL     probe callee lacks index_channel           -> exit 2 (repo-independent control probe)
+  NO-REQ PASS repo pins only callees requiring nothing   -> exit 0, not VOID
+  PROBE+FAIL  probe ok, call site misses an input        -> exit 1, probe does not mask it
   FALSIFIER   comparison broken                         -> exit 2 and NOTHING else printed
 """
 import importlib.util
@@ -82,5 +84,25 @@ c, o, e = go(caller([]), lambda *a: (SHA, REQ))
 rip.missing_inputs = orig
 check("broken comparison -> falsifier VOID, nothing else reported",
       c == 2 and o == "" and "falsifier" in e and "examined" not in e, f"{c} {o} {e}")
+
+PROBE_KEY = rip.PROBE
+
+
+def split_fetch(probe_text, callee_text):
+    """Serve the fixed probe callee separately from the repo's own callee."""
+    return lambda o, r, f, ref: (SHA, probe_text) if (o, r, f, ref) == PROBE_KEY else (SHA, callee_text)
+
+
+c, o, e = go(caller([]), split_fetch(REQ, OPT))
+check("caller pinned at a callee with NO required inputs -> exit 0 PASS, not VOID",
+      c == 0 and "control probe passed" in o and "0 required input(s) found" in o, f"{c} {o} {e}")
+
+c, o, e = go(caller([]), split_fetch(OPT, OPT))
+check("control probe lacks index_channel while repo scan would pass -> VOID exit 2",
+      c == 2 and "control probe" in e and "VOID" in e and o == "", f"{c} {o} {e}")
+
+c, o, e = go(caller([]), split_fetch(REQ, REQ))
+check("control probe passes AND call site omits required input -> exit 1 FAIL",
+      c == 1 and "index_channel" in e and "c.yaml:j" in e, f"{c} {o} {e}")
 
 sys.exit(1 if fails else 0)

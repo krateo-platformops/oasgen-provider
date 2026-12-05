@@ -23,9 +23,10 @@ DELIBERATE CHOICES, stated here and again in the output:
 
 EXIT 0 pass.  1 FAIL (call site + input named).  2 VOID, which fails the job and is never a pass:
 the falsifier did not fire (nothing else is reported), a fetch failed / 404'd / was rate-limited, a
-callee did not parse, zero `uses:` were examined, or ZERO required inputs were found anywhere (the
-must-be-present control: that cannot distinguish "nothing is required" from "the schemas were not
-parsed"). The denominator -- how many `uses:` lines were examined and how many could not be read -- is
+callee did not parse, zero `uses:` were examined, or the CONTROL PROBE failed: a fixed callee
+(krateo-platformops/.github release-oci.yaml pinned at tag 2.0.0) must declare required `index_channel`.
+The probe is independent of the repo, so a repo pinning only older callees that genuinely require
+nothing PASSES (exit 0). The denominator -- how many `uses:` lines were examined and how many could not be read -- is
 always printed.
 
 Needs PyYAML (`on:` parses as the boolean True; both spellings are read) and a GITHUB_TOKEN/GH_TOKEN
@@ -157,11 +158,34 @@ def collect_calls(files):
     return calls, local
 
 
+# CONTROL PROBE: a fixed, repo-independent callee known to declare a required input. It is pinned to a TAG
+# (dereferenced to a commit by the fetch), never `main`: a control reading a moving ref could start failing
+# for reasons unrelated to the repo under test.
+PROBE = ("krateo-platformops", ".github", ".github/workflows/release-oci.yaml", "2.0.0")
+PROBE_INPUT = "index_channel"
+
+
+def control_probe(fetch):
+    """Returns (ok, detail). Tests the FETCH + PARSE path, independent of the repo's own call sites."""
+    try:
+        commit, text = fetch(*PROBE)
+        req = required_inputs(text)
+    except (FetchError, ValueError) as e:
+        return False, f"probe fetch/parse failed: {e}"
+    if PROBE_INPUT not in req:
+        return False, f"probe callee at {commit[:12]} did not declare required `{PROBE_INPUT}` (got {req})"
+    return True, f"commit {commit[:12]}"
+
+
 def run(files, fetch=fetch_callee, out=sys.stdout, err=sys.stderr):
+    # Two different failure modes, both checked before any verdict: falsify() tests the COMPARISON
+    # (an in-memory caller omitting a required input); control_probe() tests the FETCH AND PARSE path
+    # against a fixed callee. Neither can stand in for the other.
     if not falsify():
         print("VOID: the falsifier did not fire -- a caller omitting a known-required input was not "
               "flagged, so this comparison cannot detect one. Nothing else is reported.", file=err)
         return 2
+    probe_ok, probe_detail = control_probe(fetch)
     calls, local = collect_calls(files)
     cache, unread, fails, total_required, examined = {}, [], [], 0, 0
     for f, job, uses, with_block in calls:
@@ -187,7 +211,16 @@ def run(files, fetch=fetch_callee, out=sys.stdout, err=sys.stderr):
         for name in missing_inputs(req, with_block):
             fails.append(f"{f}:{job}: {uses} omits required input `{name}` (callee commit {commit[:12]})")
     denom = (f"{examined} remote `uses:` line(s) examined, {len(unread)} could not be read, "
-             f"{local} local ./ call(s) not examined; {len(cache)} distinct callee fetch(es); {SECRETS_NOTE}")
+             f"{local} local ./ call(s) not examined; {len(cache)} distinct callee fetch(es); "
+             f"{total_required} required input(s) found; control probe "
+             f"{'passed' if probe_ok else 'FAILED'} ({probe_detail}); {SECRETS_NOTE}")
+    if not probe_ok:
+        print(f"VOID: {denom}. The control probe (krateo-platformops/.github release-oci.yaml@2.0.0 must "
+              f"declare required `{PROBE_INPUT}`) failed, so the fetch/parse path is not trustworthy and no "
+              f"verdict is readable. NOT a pass.", file=err)
+        for x in unread:
+            print("  " + x, file=err)
+        return 2
     if fails:
         print(f"FAIL: {len(fails)} required input(s) not passed ({denom}):\n", file=err)
         for x in fails:
@@ -203,13 +236,9 @@ def run(files, fetch=fetch_callee, out=sys.stdout, err=sys.stderr):
         for x in unread:
             print("  " + x, file=err)
         return 2
-    if total_required == 0:
-        print(f"VOID: {denom}. Zero required inputs found across all call sites: the must-be-present "
-              f"control failed, which cannot distinguish 'nothing is required' from 'the schemas were "
-              f"not parsed'.", file=err)
-        return 2
-    print(f"OK: {denom}; {total_required} required input(s) found and all passed; `required` + "
-          f"`default` is treated as optional. Falsifier fired before the scan.", file=out)
+    print(f"OK: {denom}; all required inputs passed (zero required across this repo's call sites is a "
+          f"legitimate pass: the control probe proved the parse path); `required` + `default` is treated "
+          f"as optional. Falsifier and control probe ran before the verdict.", file=out)
     return 0
 
 
