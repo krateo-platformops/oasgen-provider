@@ -57,6 +57,10 @@ type CallInfo struct {
 	// ReqParams.Body is deliberately NOT reshaped to carry this: it has a second consumer, issue 400's
 	// unmodelled-key detection, that wants the flat top-level set.
 	BodyShape *restclient.BodyShape
+	// PruneDisabled is true when the kind opted out of the update prune (spec.resource.pruneUpdateBody=false)
+	// on an update that sends a body. BodyShape is nil then, and this is what lets the build say "off" rather
+	// than leave a silence a reader cannot tell from "nothing was prunable" (issue 972).
+	PruneDisabled bool
 }
 
 // bodyShaper is an OPTIONAL capability of a client, asserted rather than added to
@@ -88,7 +92,10 @@ func APICallBuilder(cli restclient.UnstructuredClientInterface, info *getter.Inf
 			}
 
 			var shape *restclient.BodyShape
-			if action == apiaction.Update && body != nil {
+			pruneDisabled := false
+			if action == apiaction.Update && body != nil && !info.Resource.PruneUpdateBodyEnabled() {
+				pruneDisabled = true // opt-out: no shape, so the prune below does not run
+			} else if action == apiaction.Update && body != nil {
 				if bs, ok := cli.(bodyShaper); ok {
 					if shape, err = bs.BodyShape(descr.Method, descr.Path); err != nil {
 						return nil, nil, fmt.Errorf("retrieving requested body shape: %s", err)
@@ -97,10 +104,11 @@ func APICallBuilder(cli restclient.UnstructuredClientInterface, info *getter.Inf
 			}
 
 			callInfo := &CallInfo{
-				BodyShape: shape,
-				Path:      descr.Path,
-				Method:    descr.Method,
-				Action:    action,
+				BodyShape:     shape,
+				PruneDisabled: pruneDisabled,
+				Path:          descr.Path,
+				Method:        descr.Method,
+				Action:        action,
 				ReqParams: &RequestedParams{
 					Parameters: params, // Path parameters
 					Query:      query,
@@ -207,6 +215,9 @@ func BuildCallConfig(ctx context.Context, callInfo *CallInfo, mg *unstructured.U
 	// lacks was sent on every spec edit. The mappings below are an author's explicit instruction and must
 	// still write unconditionally, so they run AFTER the prune: a schema check must not override a
 	// deliberate inBody. Update only; nil shape means no prune.
+	if callInfo.PruneDisabled {
+		reqConfiguration.Pruned = restclient.PruneReport{Disabled: true}
+	}
 	if callInfo.BodyShape != nil {
 		pruned, report := callInfo.BodyShape.PruneWithReport(mapBody)
 		reqConfiguration.Pruned = report // announced by the Update handler (issue 972); never read by the request

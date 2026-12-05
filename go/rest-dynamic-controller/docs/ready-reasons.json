@@ -165,6 +165,38 @@
       "writer": "RDC"
     },
     {
+      "reason": "UpdateBodyComplete",
+      "type": "UpdateBodyComplete",
+      "status": "True",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "UpdateBodyPathsPruned",
+      "type": "UpdateBodyComplete",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "UpdateBodyPruneDisabled",
+      "type": "UpdateBodyComplete",
+      "status": "Unknown",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "UpdateBodyNothingInspected",
+      "type": "UpdateBodyComplete",
+      "status": "Unknown",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
       "reason": "DigestRecorded",
       "type": "ResolverDigestRecorded",
       "status": "True",

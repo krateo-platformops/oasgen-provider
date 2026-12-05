@@ -639,3 +639,77 @@ func AssumedUpToDate(message string) metav1.Condition {
 		Message:            message,
 	}
 }
+
+// TypeUpdateBodyComplete reports whether the last update sent the whole body the CR expressed, or whether
+// the update-body prune dropped some of it (issue 972).
+//
+// IT IS A TYPE OF ITS OWN AND NEVER Ready. A Ready=False with a reason a consumer does not map is read by
+// composition-dynamic-controller's krateoEval as "converging", which holds the parent composition at
+// Creating for as long as the state lasts -- and a prune is a STEADY state, so that is indefinitely, on a
+// resource that is not unhealthy. krateoEval reads only a child's Ready condition and skips every other
+// type, so a dedicated type is invisible to it. Same split as TypeObserved above.
+//
+// Status says what was DONE to the body: True = nothing was dropped (and something was inspected),
+// False = at least one key was dropped (named in the message), Unknown = the question has no answer
+// (the prune is switched off, or nothing was inspected). Unknown is never reported as True: "0 dropped"
+// from a reporter that looked at nothing is not a clean result.
+const TypeUpdateBodyComplete string = "UpdateBodyComplete"
+
+const (
+	ReasonUpdateBodyComplete         string = "UpdateBodyComplete"
+	ReasonUpdateBodyPruned           string = "UpdateBodyPathsPruned" // NOT "UpdateBodyPruned": that string is the EVENT reason (prune_announce.go)
+	ReasonUpdateBodyPruneDisabled    string = "UpdateBodyPruneDisabled"
+	ReasonUpdateBodyNothingInspected string = "UpdateBodyNothingInspected"
+)
+
+// UpdateBodyComplete: the prune ran, inspected `inspected` keys, and dropped none.
+func UpdateBodyComplete(inspected int) metav1.Condition {
+	return metav1.Condition{
+		Type:               TypeUpdateBodyComplete,
+		Status:             metav1.ConditionTrue,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonUpdateBodyComplete,
+		Message:            fmt.Sprintf("0 of %d request-body paths were pruned from the last update", inspected),
+	}
+}
+
+// UpdateBodyPruned: the prune dropped `removed` of `inspected` paths. The paths are named: a count alone is
+// not actionable. `emptied` lists parents sent as {} because every key under them was dropped.
+func UpdateBodyPruned(removed []string, emptied []string, inspected int) metav1.Condition {
+	msg := fmt.Sprintf("%d of %d request-body paths were pruned from the last update because the update "+
+		"schema does not list them: %s", len(removed), inspected, strings.Join(removed, ", "))
+	if len(emptied) > 0 {
+		msg += fmt.Sprintf(". Sent as {} because every key under them was pruned: %s", strings.Join(emptied, ", "))
+	}
+	msg += ". Add them to the update schema if they must be sent, or set spec.resource.pruneUpdateBody=false if the vendor accepts keys its document does not list"
+	return metav1.Condition{
+		Type:               TypeUpdateBodyComplete,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonUpdateBodyPruned,
+		Message:            msg,
+	}
+}
+
+// UpdateBodyPruneDisabled: the kind opted out, so the whole assembled body was sent and nothing was checked.
+func UpdateBodyPruneDisabled() metav1.Condition {
+	return metav1.Condition{
+		Type:               TypeUpdateBodyComplete,
+		Status:             metav1.ConditionUnknown,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonUpdateBodyPruneDisabled,
+		Message:            "the update-body prune is OFF (spec.resource.pruneUpdateBody=false): the whole assembled body was sent and no path was checked against the update schema",
+	}
+}
+
+// UpdateBodyNothingInspected: the prune ran but examined no path (an empty body, or a request-body schema
+// that enumerates nothing). 0 pruned of 0 inspected is not a clean result.
+func UpdateBodyNothingInspected() metav1.Condition {
+	return metav1.Condition{
+		Type:               TypeUpdateBodyComplete,
+		Status:             metav1.ConditionUnknown,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonUpdateBodyNothingInspected,
+		Message:            "0 of 0 request-body paths were inspected by the update-body prune, so nothing can be said about whether the body was complete",
+	}
+}

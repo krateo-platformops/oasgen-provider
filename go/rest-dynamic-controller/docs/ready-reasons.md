@@ -40,7 +40,7 @@ table and updating the two numbers.
 
 A parent rolling up child health reads the child's `Ready` condition. A reason on any other type is
 invisible to it, whatever it says. `Observed` (`ResponseObtained`, `NoResponseBody`),
-`ResolverDigestRecorded` (`DigestRecorded`, `DigestFieldAbsent`) and every `Synced` row therefore have
+`ResolverDigestRecorded` (`DigestRecorded`, `DigestFieldAbsent`), `UpdateBodyComplete` (the update-body prune report, issue 972: deliberately NOT on `Ready`, because a prune is a steady state and an unmapped not-True `Ready` reason holds a parent at Creating indefinitely) and every `Synced` row therefore have
 verdict `unevaluated`. The same reason string can appear on two types with different meanings
 (`NoCreateVerbDeclared` and `AuthorizationDenied` are on both `Ready` and `Synced`; `ReconcilePaused` is
 `Ready=True` and `Synced=False`), so look up by `type` and `reason` together.

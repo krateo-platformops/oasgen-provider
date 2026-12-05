@@ -82,9 +82,9 @@ const (
 // -> 219,152 (+841, description prose alone: the caseFold postpones-the-rename correction, relates to #1007).
 // The other two were measured only at 218,311 and 219,152.
 var wantCRDBytes = map[string]int{
-	crdHelm:    219152,
-	crdOasgen:  219152,
-	crdFixture: 219152,
+	crdHelm:    220288,
+	crdOasgen:  220288,
+	crdFixture: 220288,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.

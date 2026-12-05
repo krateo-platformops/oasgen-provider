@@ -41,6 +41,10 @@ func TestEveryReasonAppearsInTheDoc(t *testing.T) {
 		ReasonResolverDigestRecorded,
 		ReasonResolverDigestFieldAbsent,
 		ReasonNoCreateVerbDeclared,
+		ReasonUpdateBodyComplete,
+		ReasonUpdateBodyPruned,
+		ReasonUpdateBodyPruneDisabled,
+		ReasonUpdateBodyNothingInspected,
 	}
 
 	doc := readReasonsDoc(t)

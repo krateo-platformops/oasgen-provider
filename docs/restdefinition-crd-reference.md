@@ -521,6 +521,23 @@ shape, it is intentionally mutable.<br/>
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b>pruneUpdateBody</b></td>
+        <td>boolean</td>
+        <td>
+          PruneUpdateBody controls the update-body prune (issue 960): when the CR carries a nested key that the
+UPDATE operation's request-body schema does not list and does not require, the controller does not send
+it. That keeps a create-only or read-only nested field from riding along on every spec edit.
+
+ABSENT MEANS TRUE, and the CRD carries NO `default:` on purpose: an apiserver-materialised default is
+visible to CEL validation and would permanently satisfy has(self.pruneUpdateBody). Set it to false
+ONLY when the vendor tolerates keys its own document does not list and you need them sent.
+
+Either way the outcome is visible: the UpdateBodyComplete condition on each resource names the paths
+that were dropped ("K of M request-body paths"), or says the prune is OFF. Being reconcile behaviour
+rather than CRD shape, it is mutable.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>requirePresentFields</b></td>
         <td>[]string</td>
         <td>

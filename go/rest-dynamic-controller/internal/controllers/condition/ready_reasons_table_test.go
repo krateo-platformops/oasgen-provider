@@ -124,6 +124,10 @@ func rdcConstructors() map[string][]metav1.Condition {
 		"NoCreateVerbDeclaredConditions": append(NoCreateVerbDeclaredConditions(true), NoCreateVerbDeclaredConditions(false)...),
 		"NoIdentifierRecorded":           {NoIdentifierRecorded("x")},
 		"AssumedUpToDate":                {AssumedUpToDate("x")},
+		"UpdateBodyComplete":             {UpdateBodyComplete(3)},
+		"UpdateBodyPruned":               {UpdateBodyPruned([]string{"a.b"}, nil, 3)},
+		"UpdateBodyPruneDisabled":        {UpdateBodyPruneDisabled()},
+		"UpdateBodyNothingInspected":     {UpdateBodyNothingInspected()},
 	}
 }
 
@@ -462,12 +466,16 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		"Ready/CorrelationTokenMissing":       {"failed", false},
 		"Ready/Pending":                       {"converging", false},
 		// Settled across repos: the consumer's own table carries the same pair, decided by its owner.
-		"Ready/ObserveFailed":                      {"unevaluated", false},
-		"Ready/ReconcilePaused":                    {"healthy", false},
-		"Observed/NoResponseBody":                  {"unevaluated", false},
-		"Observed/ResponseObtained":                {"unevaluated", false},
-		"ResolverDigestRecorded/DigestRecorded":    {"unevaluated", false},
-		"ResolverDigestRecorded/DigestFieldAbsent": {"unevaluated", false},
+		"Ready/ObserveFailed":                           {"unevaluated", false},
+		"Ready/ReconcilePaused":                         {"healthy", false},
+		"Observed/NoResponseBody":                       {"unevaluated", false},
+		"Observed/ResponseObtained":                     {"unevaluated", false},
+		"UpdateBodyComplete/UpdateBodyComplete":         {"unevaluated", false},
+		"UpdateBodyComplete/UpdateBodyPathsPruned":      {"unevaluated", false},
+		"UpdateBodyComplete/UpdateBodyPruneDisabled":    {"unevaluated", false},
+		"UpdateBodyComplete/UpdateBodyNothingInspected": {"unevaluated", false},
+		"ResolverDigestRecorded/DigestRecorded":         {"unevaluated", false},
+		"ResolverDigestRecorded/DigestFieldAbsent":      {"unevaluated", false},
 	}
 	for k, p := range pinned {
 		if r, ok := have[k]; !ok || r.Verdict != p.v || r.Terminal != p.t {

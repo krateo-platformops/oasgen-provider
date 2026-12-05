@@ -530,6 +530,11 @@ type Resource struct {
 	// field against the observed response; "identifiersAndStatus" compares ONLY identifiers +
 	// additionalStatusFields. Mirrors the oasgen CRD field.
 	CompareScope string `json:"compareScope,omitempty"`
+	// PruneUpdateBody switches the update-body prune (issue 960) on or off for this kind. Mirrors the oasgen
+	// CRD field. ABSENT MEANS TRUE: it is a pointer so absent and false differ, and the CRD carries no
+	// `default:` (an apiserver-materialised default would be visible to CEL and permanently satisfy has()).
+	// Read it ONLY through PruneUpdateBodyEnabled.
+	PruneUpdateBody *bool `json:"pruneUpdateBody,omitempty"`
 	// ConfigurationFields: the list of fields to use as configuration fields
 	ConfigurationFields []ConfigurationField `json:"configurationFields,omitempty"`
 	// VerbsDescription: the list of verbs to use on this resource
@@ -550,6 +555,11 @@ type Resource struct {
 	// refuses it at generation unless the findby paginates and matches by ALL identifiers. Absent by
 	// default, and absent keeps Exists returning an error for a findby no-match.
 	AbsenceIsAuthoritative *AbsenceIsAuthoritative `json:"absenceIsAuthoritative,omitempty"`
+}
+
+// PruneUpdateBodyEnabled reports whether the update-body prune runs. Absent is true (issue 972).
+func (r Resource) PruneUpdateBodyEnabled() bool {
+	return r.PruneUpdateBody == nil || *r.PruneUpdateBody
 }
 
 // AbsenceIsAuthoritative mirrors the oasgen block of the same name. MatchFieldsAreImmutable is carried so

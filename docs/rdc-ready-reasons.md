@@ -48,6 +48,10 @@ vendor's explanation.
 | Synced | `NoCreateVerbDeclared` | False | rest-dynamic-controller | — | `never`: set alongside the `Ready` row above, so a consumer reading only `Synced` still sees the fault | `NoCreateVerbDeclaredConditions` |
 | Observed | `ResponseObtained` | True | rest-dynamic-controller | — | `steady`: the last observe got a response body | `Observed` |
 | Observed | `NoResponseBody` | False | rest-dynamic-controller | — | `next pass`: the last observe got no body to compare against | `NotObserved` |
+| UpdateBodyComplete | `UpdateBodyComplete` | True | rest-dynamic-controller | — | `steady`: the last update inspected N request-body paths and the update-body prune dropped none ("0 of N") | `UpdateBodyComplete` |
+| UpdateBodyComplete | `UpdateBodyPathsPruned` | False | rest-dynamic-controller | — | `until the CR or the update schema changes`: the last update dropped K of N request-body paths because the update schema does not list them; the message NAMES them. Remedy: add them to the update schema, or set `spec.resource.pruneUpdateBody=false` if the vendor accepts unlisted keys. Written on its own type, never `Ready`: a prune is not unhealthy | `UpdateBodyPruned` |
+| UpdateBodyComplete | `UpdateBodyPruneDisabled` | Unknown | rest-dynamic-controller | — | `until pruneUpdateBody is removed or set true`: the kind opted out of the prune, so the whole body was sent and no path was checked | `UpdateBodyPruneDisabled` |
+| UpdateBodyComplete | `UpdateBodyNothingInspected` | Unknown | rest-dynamic-controller | — | `next update`: the prune ran but examined no path (empty body or a schema that enumerates nothing), so "0 pruned" says nothing | `UpdateBodyNothingInspected` |
 | ResolverDigestRecorded | `DigestRecorded` | True | rest-dynamic-controller | — | `steady`: a resolver digest was recorded for this pass | `ResolverDigestRecorded` |
 | ResolverDigestRecorded | `DigestFieldAbsent` | False | rest-dynamic-controller | — | `next pass`: the field a digest would be taken from is absent | `ResolverDigestFieldAbsent` |
 

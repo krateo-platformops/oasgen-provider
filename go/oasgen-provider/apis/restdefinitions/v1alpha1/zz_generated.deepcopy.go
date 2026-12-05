@@ -700,6 +700,11 @@ func (in *Resource) DeepCopyInto(out *Resource) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.PruneUpdateBody != nil {
+		in, out := &in.PruneUpdateBody, &out.PruneUpdateBody
+		*out = new(bool)
+		**out = **in
+	}
 	if in.ConfigurationFields != nil {
 		in, out := &in.ConfigurationFields, &out.ConfigurationFields
 		*out = make([]ConfigurationField, len(*in))
