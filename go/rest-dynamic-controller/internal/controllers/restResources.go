@@ -1477,6 +1477,36 @@ func (h *handler) createAuthorizationDeniedResult(mg *unstructured.Unstructured,
 	}
 }
 
+// createEndpointRefusedResult is the Create-side caller of stopOnEndpointRefusal. It exists because the
+// helper's (handled, error) pair says WHAT to stop doing but not what to TELL THE RUNTIME, and the caller
+// used to answer that with Requested:true -- on a path where the host policy refused the call before it
+// left this process. The runtime read it as a successful create: it stamped external-create-succeeded,
+// wrote Synced=ReconcileSuccess and emitted "Successfully requested creation of external resource". On a
+// kind with get but no findby the stamp then let Observe overwrite CreateFailed with NoIdentifierRecorded;
+// on a kind with neither it ended at Ready=True/AssumedUpToDate (issue 1107).
+//
+// The condition was always right; only the returned CreateResult lied. So the helper's behaviour (event,
+// persisted condition, conflict-as-error) is unchanged, and this mirrors createAuthorizationDeniedResult:
+// Requested:false with the Ready and Synced halves.
+//
+// The error is passed through untouched: a status-write conflict must still requeue (see
+// stopOnEndpointRefusal). RecheckAfter stays zero, as for an authorization denial -- the refusal clears only
+// when a person edits the allowlist or the document.
+func (h *handler) createEndpointRefusedResult(ctx context.Context, mg *unstructured.Unstructured, err error, log logging.Logger) (controller.CreateResult, bool, error) {
+	handled, cerr := h.stopOnEndpointRefusal(ctx, mg, "create", err, log)
+	if !handled && cerr == nil {
+		return controller.CreateResult{}, false, nil
+	}
+	ready := customcondition.CreateFailed(err.Error())
+	synced := ready
+	synced.Type = condition.TypeSynced
+	return controller.CreateResult{
+		Requested:  false,
+		Reason:     customcondition.ReasonCreateFailed,
+		Conditions: []metav1.Condition{ready, synced},
+	}, handled, cerr
+}
+
 func (h *handler) stopOnAuthorizationDenied(ctx context.Context, mg *unstructured.Unstructured, verb string, err error, log logging.Logger) (bool, error) {
 	if !restclient.IsAuthorizationDenied(err) {
 		return false, nil
@@ -1942,8 +1972,8 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		if restclient.IsAuthorizationDenied(err) {
 			return h.createAuthorizationDeniedResult(mg, "create", err, log), nil
 		}
-		if handled, cerr := h.stopOnEndpointRefusal(ctx, mg, "create", err, log); handled || cerr != nil {
-			return controller.CreateResult{Requested: true}, cerr
+		if res, handled, cerr := h.createEndpointRefusedResult(ctx, mg, err, log); handled || cerr != nil {
+			return res, cerr
 		}
 		log.Error(err, "Performing REST call")
 		logVendorBody(log, "create", mg, err)

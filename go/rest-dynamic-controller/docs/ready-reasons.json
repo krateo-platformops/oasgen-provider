@@ -77,6 +77,14 @@
       "writer": "RDC"
     },
     {
+      "reason": "CreateFailed",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
       "reason": "UpdateFailed",
       "type": "Ready",
       "status": "False",

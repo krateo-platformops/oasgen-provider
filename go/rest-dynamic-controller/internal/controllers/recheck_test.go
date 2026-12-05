@@ -182,9 +182,12 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 	}
 	create := map[string]int{
 		"hint: referent missing x2, no create verb with findby (gated), create requested x5": 8,
-		"no hint: returns an error":     22,
+		"no hint: returns an error":     21,
 		"no hint: authorization denied": 1,
 		"no hint: being deleted":        1,
+		// issue 1107: the host-policy refusal (Requested:false, CreateFailed; waits on a person) and
+		// the helper's not-mine fall-through, which carries nothing.
+		"no hint: endpoint refused, and its not-mine fall-through": 2,
 	}
 	sum := func(m map[string]int) (n int) {
 		for _, v := range m {
@@ -194,11 +197,11 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 	}
 	assert.Equal(t, 107, obs, "ExternalObservation sites in production source")
 	assert.Equal(t, sum(observe), obs, "an ExternalObservation return site is unclassified: decide hint or no hint and add it to this table")
-	assert.Equal(t, 32, cre, "CreateResult sites in production source")
+	assert.Equal(t, 33, cre, "CreateResult sites in production source")
 	assert.Equal(t, sum(create), cre, "a CreateResult return site is unclassified: decide hint or no hint and add it to this table")
 	hint := 4 + 8
-	assert.Equal(t, 139, obs+cre)
-	assert.Equal(t, 127, obs+cre-hint, "hint + no-hint must equal the total")
+	assert.Equal(t, 140, obs+cre)
+	assert.Equal(t, 128, obs+cre-hint, "hint + no-hint must equal the total")
 }
 
 // BEHAVIOUR, NOT SOURCE TEXT: the value arrives in the struct the runtime reads. The narrowest reachable

@@ -235,8 +235,11 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 						assignFile[v] = base
 					case "Type":
 						typeRewrites++
-						if fn != "createAuthorizationDeniedResult" {
-							t.Errorf("%s (%s): a condition Type rewritten outside createAuthorizationDeniedResult", path, fn)
+						// The two functions that report a refusal on BOTH Ready and Synced. A THIRD means a new reason
+						// reaches consumers as a Synced reason, so it needs a row in docs/ready-reasons.json --
+						// which the want/have comparison below will then demand.
+						if fn != "createAuthorizationDeniedResult" && fn != "createEndpointRefusedResult" {
+							t.Errorf("%s (%s): a condition Type rewritten outside the two refusal-result helpers", path, fn)
 						}
 					}
 				}
@@ -282,12 +285,21 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		base.Reason = r
 		add(mk(base, "RDC"))
 	}
-	if typeRewrites != 1 {
-		t.Errorf("found %d `.Type =` rewrites, want exactly 1 (the Synced copy of AuthorizationDenied)", typeRewrites)
+	// TWO rewrites, and the count is deliberately exact so that a THIRD forces whoever adds it to
+	// register its Synced row below. Bumping this number without adding the row would satisfy the
+	// guard and leave the table incomplete, which is the failure this guard exists to prevent.
+	if typeRewrites != 2 {
+		t.Errorf("found %d `.Type =` rewrites, want exactly 2 (the Synced copies of AuthorizationDenied "+
+			"and CreateFailed); if you added one, add its Synced row below too", typeRewrites)
 	}
 	synced := AuthorizationDenied("create")
 	synced.Type = rt.TypeSynced
 	add(mk(synced, "RDC"))
+	// createEndpointRefusedResult reports a host-policy refusal on BOTH Ready and Synced (issue 1107),
+	// so CreateFailed reaches a consumer as a Synced reason as well.
+	syncedRefused := CreateFailed("refused")
+	syncedRefused.Type = rt.TypeSynced
+	add(mk(syncedRefused, "RDC"))
 
 	// ---- Runtime.
 	rtDir := moduleDir(t, "github.com/krateo-platformops/unstructured-runtime")
