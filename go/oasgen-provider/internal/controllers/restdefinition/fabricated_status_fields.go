@@ -9,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/krateo-platformops/oasgen-provider/internal/tools/oas2jsonschema"
+	"github.com/krateo-platformops/oasgen-provider/internal/tools/pathparsing"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 )
 
@@ -71,19 +72,82 @@ func statusFieldsDefaultedCondition(kind string, fields []string) rtv1.Condition
 	}
 }
 
-func statusFieldsResolvedCondition() rtv1.Condition {
-	return rtv1.Condition{
+// declaredStatusFields returns the DISTINCT declared status field names. The enumeration itself is
+// oas2jsonschema.StatusFieldsOf, the one the generator builds the status schema from; only the
+// de-duplication is added here, because a name in both stanzas is ONE property and one warning, so
+// counting it twice would overstate what was checked.
+func declaredStatusFields(identifiers, additional []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, n := range oas2jsonschema.StatusFieldsOf(identifiers, additional) {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// statusFieldsResolvedCondition is the True counterpart. Its Message states a DENOMINATOR, because a bare
+// True cannot tell "4 declared, 4 resolved" from "0 declared, nothing to check": the second is a vacuous
+// True, so it gets its own wording rather than "0 of 0", which reads as the first.
+//
+// The count is derived from the declared set, NOT from declared minus defaulted: this is only reached
+// when defaultedStatusFields is empty, and a field can fail to resolve WITHOUT being defaulted -- an
+// unparseable path is skipped (CodeFieldNotFound), and a failed status-schema build never examines any
+// field. Both are stated rather than counted as resolved.
+func statusFieldsResolvedCondition(kind string, declared []string, generationWarnings []error) rtv1.Condition {
+	c := rtv1.Condition{
 		Type:               TypeStatusFieldsResolved,
 		Status:             metav1.ConditionTrue,
 		LastTransitionTime: metav1.Now(),
 		Reason:             ReasonStatusFieldsResolved,
 	}
+	n := len(declared)
+	switch {
+	case n == 0:
+		c.Message = fmt.Sprintf(
+			"%s declares no status fields (no identifiers and no additionalStatusFields), so there was "+
+				"nothing to resolve against the response schema", kind)
+	case statusSchemaBuildFailed(generationWarnings):
+		c.Message = fmt.Sprintf(
+			"%s is generated, but the status schema could not be built, so none of its %d declared "+
+				"status field(s) were checked against the response schema", kind, n)
+	default:
+		unparseable := 0
+		for _, f := range declared {
+			if _, err := pathparsing.ParsePath(f); err != nil {
+				unparseable++
+			}
+		}
+		if unparseable > 0 {
+			c.Message = fmt.Sprintf(
+				"%s is generated; %d of %d declared status field(s) resolved against the response schema, "+
+					"and %d with an invalid path were skipped (see schemaWarnings)",
+				kind, n-unparseable, n, unparseable)
+		} else {
+			c.Message = fmt.Sprintf(
+				"%s is generated and all %d of %d declared status field(s) resolved against the response "+
+					"schema, none defaulted to type string", kind, n, n)
+		}
+	}
+	return c
+}
+
+func statusSchemaBuildFailed(warnings []error) bool {
+	for _, w := range warnings {
+		if code, ok := oas2jsonschema.CodeOf(w); ok && code == string(oas2jsonschema.CodeStatusSchemaGenerationFailed) {
+			return true
+		}
+	}
+	return false
 }
 
 // statusFieldsConditionFor is the whole decision as a VALUE, so a test can assert what the CR receives.
-func statusFieldsConditionFor(kind string, generationWarnings []error) rtv1.Condition {
+// declared is the set from declaredStatusFields.
+func statusFieldsConditionFor(kind string, declared []string, generationWarnings []error) rtv1.Condition {
 	if fields := defaultedStatusFields(generationWarnings); len(fields) > 0 {
 		return statusFieldsDefaultedCondition(kind, fields)
 	}
-	return statusFieldsResolvedCondition()
+	return statusFieldsResolvedCondition(kind, declared, generationWarnings)
 }
