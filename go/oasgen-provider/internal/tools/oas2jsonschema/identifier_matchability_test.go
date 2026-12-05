@@ -101,9 +101,8 @@ func TestTheWarningReachesAKindWithACreateVerb(t *testing.T) {
 	requireOneWarning(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
 }
 
-// Under AND the resource is not degraded, it is non-functional: every item fails, findby reports
-// not-found, and the reconciler acts on not-found by CREATING.
-func TestTheANDConsequenceIsStatedAsNonFunctional(t *testing.T) {
+// Under AND the policy is named as a fact about the declaration, never a consequence (issue 1139).
+func TestTheANDPolicyIsNamedWithoutAssertingAConsequence(t *testing.T) {
 	g := matchGen(
 		[]string{"uuid", "name"},
 		[]Verb{findByVerb("/v1/nodes", "AND", "")},
@@ -112,8 +111,7 @@ func TestTheANDConsequenceIsStatedAsNonFunctional(t *testing.T) {
 
 	sge := requireOneWarning(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
 	assert.Contains(t, sge.Message, "AND")
-	assert.Contains(t, sge.Message, "never match")
-	assert.Contains(t, sge.Message, "creating", "the create-loop consequence is the reason AND is the severe case")
+	assertNoOverclaim(t, sge.Message)
 }
 
 func TestEveryIdentifierAbsentIsReportedAsPolicyIndependent(t *testing.T) {
@@ -124,7 +122,8 @@ func TestEveryIdentifierAbsentIsReportedAsPolicyIndependent(t *testing.T) {
 	)
 
 	sge := requireOneWarning(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
-	assert.Contains(t, sge.Message, "regardless of policy")
+	assert.Contains(t, sge.Message, "no declared identifier is present")
+	assertNoOverclaim(t, sge.Message)
 }
 
 func TestTheMatchabilityWarningStaysSilentWhenItShould(t *testing.T) {
