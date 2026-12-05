@@ -26,6 +26,91 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-05 — 1.8.6
+
+**Two CRD schema changes that make a consumer re-render, three new or sharpened conditions that none of
+them can perturb a composition rollup, and two create/update correctness fixes.** A consumer who does
+nothing sees no behaviour change from the schema work: the one new field defaults to the old behaviour.
+
+### The CRD schema changes (#1129, PR #1140; #972, PR #1137)
+
+**`nullable` through an `allOf` wrapper (#1140).** A property declared `{allOf: [{$ref: X}]}` where `X`
+declares `nullable: true` generated a CRD property that rejected `null`: the merge copied a member's
+properties, required and type, but not its nullability. The wrapper now becomes nullable only when it has
+**no type of its own and every member is nullable**, so a wrapper with one non-nullable member still
+refuses `null`, a typed wrapper still refuses it, and an explicit `nullable: true` on the wrapper is
+untouched.
+
+**This only ever affected the `allOf` merge path.** `nullable` was already carried on the scalar, nested,
+array-item, `additionalProperties`, `$ref`, required and default-bearing paths, on OAS 3.0, 3.1 and
+Swagger 2.0. The issue as filed read as a general defect; measured on `main` it was not. The new test
+renders a CRD per dialect and asks **the apiserver's own schema validator** whether a CR is admitted,
+rather than reading the generated map; each nullable arm has a non-nullable twin that must still refuse.
+
+**`spec.resource.pruneUpdateBody` (#1137).** A new optional `*bool` on the RestDefinition resource. **Absent
+means the prune stays ON, so nothing changes for an existing consumer who does nothing**; there is no CRD
+`default:`. Setting it `false` sends the full assembled body on update instead of pruning it. Both shipped
+CRDs are regenerated, so a consumer pinning the CRD chart must take this release's chart to use the field.
+
+### Three conditions, none of them `Ready`
+
+**Each of these is deliberately NOT a `Ready` condition, so none can perturb a composition rollup.** An
+unmapped not-True `Ready` reason holds a composition parent at Creating, and each of these states describes
+a steady state or a generation-time fact, not a failure to converge.
+
+- **`UpdateBodyComplete` (#1137)** is written on every update, next to the prune Event. Its message names
+  the paths and a denominator: "K of M request-body paths were pruned", M being every key the walk examined.
+  True `UpdateBodyComplete` is 0 of M; False `UpdateBodyPathsPruned`; Unknown `UpdateBodyPruneDisabled` when
+  the opt-out is set; Unknown `UpdateBodyNothingInspected`, because **0 of 0 is never reported clean**. The
+  condition reason is `UpdateBodyPathsPruned`, not `UpdateBodyPruned`, which is the Event reason.
+- **`ResponseSourcesRetained` (#1141, PR #1145)** names which response-direction `fieldMapping` source keys
+  the controller **removes** from the observed body, with the verb and a denominator of distinct
+  verb-and-key pairs inspected. **No behaviour change**: what a mapping does to the body is untouched. A key
+  is kept when the mapping is in place, or another entry on the same verb writes it back; the rule is exact
+  path equality (an entry writing `a` does not protect `a.b`) and scoped per verb. Zero mappings inspected
+  has its own reason, `NoResponseMappingsInspected`.
+- **`StatusFieldsResolved` (#1136, PR #1138)** now carries a message on `True`, which had none, so a fleet
+  audit could not tell "4 of 4 resolved" from "none declared". N declared and all resolved says "all N of N
+  declared status field(s) resolved ... none defaulted to type string". **The zero-declared message is
+  deliberately not "0 of 0"**: it says the kind declares no status fields, so there was nothing to resolve.
+  Type, Status and Reason are unchanged.
+
+> `Note (2026-12-05)` — `ResponseSourcesRetained` states **only** that a status field reading a removed key
+> will not populate from it. **That restriction is deliberate.** It makes no claim about what the vendor does
+> or what reconcile outcome follows, because an earlier warning of ours overclaimed its consequence and
+> talked a consumer into a change that would have broken a working kind. The message also says "when
+> present": presence is decided per request, and a `responseTransform` runs first and may rename keys.
+
+### A refused create is no longer masked by a spec edit on a kind with no update verb (#1115, PR #1134)
+
+On a kind declaring **no update verb**, a spec edit lands `SpecChangeNoUpdateVerb`, which is not actionable:
+the kind cannot apply the edit. A recorded create refusal (`CreateFailed` / `AuthorizationDenied`) now wins
+over it there, because the refusal names the remedy. **On a kind that declares update the ordering is
+unchanged**, and a create-only kind with an edit and no refusal still reports `SpecChangeNoUpdateVerb`.
+
+### A requestTransform now runs over an empty assembled body (#1130, PR #1132)
+
+`ApplyRequestTransform` returned early on an empty body map, so a transform that injects members never ran
+for a CR that set none of them. The guard's comment said it protected a GET; it could not, because the
+builder initialises `Body` to an empty map for **every** verb, so an empty map means "nothing was set", not
+"this verb has no body". The empty body is now left alone only when the verb's method takes no body
+(`ReqParams.Body == nil`, set for POST, PUT and PATCH only), so **a DELETE does not acquire a body**. The
+vendor's response to an empty body is not assumed and the fix does not depend on it.
+
+### The reasons table is migrated to the v1 shape, pending validation (PR #1143)
+
+`docs/ready-reasons.json` is **migrated to the v1 shape, pending validation** by the authn session. **It is
+not called v1 until that session has validated it.** `reasons` is now Ready-only (28 rows); the 17 non-Ready
+rows moved to `_nonReadyRows`. Non-True rows gain `clearsBy`; 17 of them are `undetermined` because the
+code does not settle them, each named in `_undetermined`. `terminal` is removed from the rows and defined in
+`docs/ready-reasons.md`.
+
+> `Note (2026-12-05, issue 1144)` — **the terminal flag was deliberately not changed in this release.** Four
+> RDC rows are `terminal: false` here but terminal per plumbing and per the deployed composition rollup:
+> `CorrelationTokenMissing`, `SpecChangeNoUpdateVerb`, `SpecChangeOutsideCompareScope` and
+> `CreateRefusedPersistently`. **All four flip in 1.8.7**, which will make a `helm --wait` abort naming the
+> reason instead of hanging to its own timeout. Nothing about that is in 1.8.6.
+
 ## 2026-12-05 — 1.8.5
 
 **A condition the generator sets was being set and then thrown away by the status write — so a feature
