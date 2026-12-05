@@ -76,7 +76,13 @@ check("required + default, required one omitted -> only the real one flagged",
       c == 1 and "index_channel" in e and "`soft`" not in e, f"{c} {e}")
 
 c, o, e = go(caller([]), lambda *a: (SHA, OPT))
-check("zero required inputs anywhere -> VOID (must-be-present control)", c == 2 and "control" in e, f"{c} {e}")
+# NOT "zero required inputs -> VOID": that behaviour was REMOVED, and the case below asserts the
+# opposite. Here the fake fetch serves the no-required-inputs callee to the CONTROL PROBE too, so
+# the probe cannot read back `index_channel` and the verdict is VOID for the probe's reason. Named
+# for what it measures, because the previous name contradicted the case that follows it -- and a
+# reader resolving that contradiction by deleting the other case would restore the regression.
+check("the probe's own callee declares no required input -> VOID (probe, not repo scan)",
+      c == 2 and "control" in e, f"{c} {e}")
 
 orig = rip.missing_inputs
 rip.missing_inputs = lambda r, w: []
