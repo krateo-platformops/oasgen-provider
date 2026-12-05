@@ -1522,6 +1522,12 @@ func (e *external) generateAndApplyCRDs(ctx context.Context, cr *definitionv1alp
 	cr.SetConditions(statusFieldsConditionFor(cr.Spec.Resource.Kind,
 		declaredStatusFields(cr.Spec.Resource.Identifiers, cr.Spec.Resource.AdditionalStatusFields), rendered.GenerationWarnings))
 
+	// A RESPONSE fieldMapping REMOVES ITS SOURCE KEY from the observed body unless the mapping is in place
+	// or another entry writes the key back (issue 1141). Reported on a dedicated condition, NOT Ready:
+	// a consumed key is a steady state. Set on every render so it clears when the mapping is fixed. See
+	// consumed_response_keys.go.
+	cr.SetConditions(responseSourcesCondition(cr.Spec.Resource.Kind, cr.Spec.Resource.VerbsDescription))
+
 	all := append(append([]error{}, rendered.GenerationWarnings...), rendered.ValidationWarnings...)
 	cr.Status.SchemaWarnings = renderWarnings(all)
 	if len(all) > 0 {
