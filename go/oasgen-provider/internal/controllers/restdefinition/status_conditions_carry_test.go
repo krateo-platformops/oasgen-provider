@@ -54,13 +54,15 @@ func cond(typ string, status metav1.ConditionStatus, reason string, at time.Time
 // The reproduction: a non-Creating condition set on cr upstream of the write must be on the server after.
 func TestCreatePhaseWriteKeepsAConditionTheCallerSet(t *testing.T) {
 	caller := restDefinitionForStatusTest()
-	caller.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", nil))
+	caller.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil))
 
 	got := persistedConditions(t, restDefinitionForStatusTest(), caller)
 
 	require.Contains(t, got, TypeStatusFieldsResolved,
 		"a condition set on cr before the create-phase write was dropped (issue 1124)")
 	assert.Equal(t, metav1.ConditionTrue, got[TypeStatusFieldsResolved].Status)
+	// issue 1136: the MESSAGE is on the server too, not just on the in-memory object.
+	assert.Contains(t, got[TypeStatusFieldsResolved].Message, "all 1 of 1 declared status field(s) resolved")
 }
 
 // The Creating arm: Creating is still set, as before.
@@ -85,7 +87,7 @@ func TestCreatePhaseWriteDoesNotClobberAConcurrentWritersConditions(t *testing.T
 	caller := restDefinitionForStatusTest()
 	// ...while the caller still holds the older False it read at the top of the reconcile.
 	caller.Status.Conditions = []rtv1.Condition{cond("Synced", metav1.ConditionFalse, "ReconcileError", now.Add(-time.Minute))}
-	caller.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", nil))
+	caller.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil))
 
 	got := persistedConditions(t, server, caller)
 
@@ -101,7 +103,7 @@ func TestCreatePhaseWriteDoesNotClobberAConcurrentWritersConditions(t *testing.T
 // the caller) must leave the same conditions as applying it once.
 func TestCreatedStatusApplyToIsIdempotentOverConditions(t *testing.T) {
 	cr := restDefinitionForStatusTest()
-	cr.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", nil))
+	cr.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil))
 	st := snapshotStatus(cr)
 
 	once := &definitionv1alpha1.RestDefinition{}

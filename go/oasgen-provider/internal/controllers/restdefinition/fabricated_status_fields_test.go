@@ -43,7 +43,26 @@ func TestResolvedStatusFieldsGetHealthyConditionNotDefect(t *testing.T) {
 	got := statusFieldsCondition(cr)
 	require.Equal(t, metav1.ConditionTrue, got.Status)
 	require.Equal(t, ReasonStatusFieldsResolved, got.Reason)
-	require.Empty(t, got.Message)
+	require.Equal(t, TypeStatusFieldsResolved, got.Type)
+	// issue 1136: the True states its denominator, taken from what the fixture declares (one identifier).
+	n := len(declaredStatusFields(cr.Spec.Resource.Identifiers, cr.Spec.Resource.AdditionalStatusFields))
+	require.Equal(t, 1, n, "the fixture declares one identifier; the count below is only meaningful against a known N")
+	require.Contains(t, got.Message, "all 1 of 1 declared status field(s) resolved", got.Message)
+}
+
+// issue 1136, end to end through the real render: zero declared is NOT "0 of 0" and NOT the N-of-N text.
+func TestZeroDeclaredStatusFieldsSayNothingToResolveThroughRealRender(t *testing.T) {
+	e := externalForWarningTest(t)
+	docs, cr := docSetFor(t)
+	cr.Spec.Resource.Identifiers = nil
+	cr.Spec.Resource.AdditionalStatusFields = nil
+	require.NoError(t, e.generateAndApplyCRDs(context.Background(), cr, render.TargetGVK(cr, docs.Default()), docs, false))
+
+	got := statusFieldsCondition(cr)
+	require.Equal(t, metav1.ConditionTrue, got.Status)
+	require.Equal(t, ReasonStatusFieldsResolved, got.Reason)
+	require.Contains(t, got.Message, "declares no status fields", got.Message)
+	require.NotContains(t, got.Message, "0 of 0")
 }
 
 // The defect clears on the next render once the declaration is fixed.

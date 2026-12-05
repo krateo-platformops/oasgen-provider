@@ -1519,7 +1519,8 @@ func (e *external) generateAndApplyCRDs(ctx context.Context, cr *definitionv1alp
 	// carries the name either way. Reported on its own condition, not only in schemaWarnings, because
 	// issue 708 measured that field non-empty on 23 of 25 healthy definitions. Set on every render, so it
 	// clears when the declaration is fixed. See fabricated_status_fields.go.
-	cr.SetConditions(statusFieldsConditionFor(cr.Spec.Resource.Kind, rendered.GenerationWarnings))
+	cr.SetConditions(statusFieldsConditionFor(cr.Spec.Resource.Kind,
+		declaredStatusFields(cr.Spec.Resource.Identifiers, cr.Spec.Resource.AdditionalStatusFields), rendered.GenerationWarnings))
 
 	all := append(append([]error{}, rendered.GenerationWarnings...), rendered.ValidationWarnings...)
 	cr.Status.SchemaWarnings = renderWarnings(all)
