@@ -25,22 +25,26 @@ type schemaRow struct {
 	Type      string  `json:"type"`
 	Status    string  `json:"status"`
 	ClearsBy  *string `json:"clearsBy"`
-	Terminal  bool    `json:"terminal"`
-	Verdict   string  `json:"verdict"`
 	WriterRow string  `json:"writer"`
 }
 
 type schemaFile struct {
-	Writer       string            `json:"writer"`
-	Reasons      []schemaRow       `json:"reasons"`
-	NonReady     []schemaRow       `json:"_nonReadyRows"`
-	Undetermined map[string]string `json:"_undetermined"`
+	SchemaVersion *int              `json:"schemaVersion"`
+	Inherited     inheritedFrom     `json:"_inheritedFrom"`
+	Writer        string            `json:"writer"`
+	Reasons       []schemaRow       `json:"reasons"`
+	NonReady      []schemaRow       `json:"_nonReadyRows"`
+	Undetermined  map[string]string `json:"_undetermined"`
 }
 
+// Denominators. wantReadyRows is the number of Ready rows this controller constructs (the 12 Ready rows
+// the runtime constructs are named in _inheritedFrom, not rows); the completeness test derives the same
+// number from the code, so this literal is a second, independent pin.
 const (
-	wantReadyRows    = 28
+	wantReadyRows    = 16
 	wantNonReadyRows = 17
-	wantUndetermined = 17
+	wantUndetermined = 12
+	wantInherited    = 12
 )
 
 func loadSchemaFile(t *testing.T) schemaFile {
@@ -74,11 +78,101 @@ func TestReadyReasonsSchemaCounts(t *testing.T) {
 	if len(f.Undetermined) != wantUndetermined {
 		t.Errorf("`_undetermined` has %d entries, want %d", len(f.Undetermined), wantUndetermined)
 	}
-	if f.Writer == "" {
-		t.Errorf("the top-level `writer` is missing")
+	if len(f.Inherited.Reasons) != wantInherited {
+		t.Errorf("`_inheritedFrom.reasons` has %d names, want %d", len(f.Inherited.Reasons), wantInherited)
 	}
-	if f.Writer != "RDC" {
-		t.Errorf("top-level writer %q, want RDC", f.Writer)
+}
+
+// TestSchemaVersionAndWriter: schemaVersion is exactly 1, and the writer is the repo name of the
+// constructing code, compared EXACTLY at the top level and on every row this controller defines. A
+// trailing space or a different case is a different string to the validator.
+func TestSchemaVersionAndWriter(t *testing.T) {
+	f := loadSchemaFile(t)
+	if f.SchemaVersion == nil || *f.SchemaVersion != 1 {
+		t.Errorf("schemaVersion = %v, want 1", f.SchemaVersion)
+	}
+	if f.Writer != rdcWriter {
+		t.Errorf("top-level writer %q, want exactly %q", f.Writer, rdcWriter)
+	}
+	if len(f.Reasons) != wantReadyRows {
+		t.Fatalf("%d reasons rows, want %d: the per-row writer loop would measure the wrong set", len(f.Reasons), wantReadyRows)
+	}
+	for _, r := range f.Reasons {
+		if r.WriterRow != rdcWriter {
+			t.Errorf("%s: row writer %q, want exactly %q", r.key(), r.WriterRow, rdcWriter)
+		}
+	}
+	// _nonReadyRows is outside the v1 contract, but the rule 'writer is the repo name' applies to its own
+	// rows too: the only other value is runtime, for rows unstructured-runtime defines.
+	var own, runtime int
+	for _, r := range f.NonReady {
+		switch r.WriterRow {
+		case rdcWriter:
+			own++
+		case "runtime":
+			runtime++
+		default:
+			t.Errorf("%s: non-Ready row writer %q, want %q or runtime", r.key(), r.WriterRow, rdcWriter)
+		}
+	}
+	if own != 11 || runtime != 6 {
+		t.Errorf("_nonReadyRows: %d own and %d runtime rows, want 11 and 6", own, runtime)
+	}
+}
+
+// TestInheritedFromNamesTheRuntimeRows pins the 12 names, the repo and the tag the runtime's own file
+// was checked at, so a name cannot be dropped or added unnoticed.
+func TestInheritedFromNamesTheRuntimeRows(t *testing.T) {
+	f := loadSchemaFile(t)
+	if f.Inherited.Repo != "krateo-platformops/unstructured-runtime" || f.Inherited.Tag != "v1.45.2" {
+		t.Errorf("_inheritedFrom repo/tag = %q/%q", f.Inherited.Repo, f.Inherited.Tag)
+	}
+	want := []string{"Unavailable", "Creating", "Deleting", "Available", "ReconcilePaused", "ObserveFailed",
+		"CreateOutcomeUnknown", "CreateOutcomeUnanswerable", "CreateOutcomeUnresolved", "DeletionWaitsOnCreateOutcome",
+		"CreateNotDeclared", "UpdateNotDeclared"}
+	got := append([]string{}, f.Inherited.Reasons...)
+	sort.Strings(got)
+	sort.Strings(want)
+	if len(want) != wantInherited || strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("_inheritedFrom.reasons = %v, want %v", got, want)
+	}
+	// None of them may also be a row in `reasons`: one file per writer.
+	have := map[string]bool{}
+	for _, r := range f.Reasons {
+		have[r.Reason] = true
+	}
+	for _, n := range f.Inherited.Reasons {
+		if have[n] {
+			t.Errorf("%s is both a `reasons` row and inherited from the runtime", n)
+		}
+	}
+}
+
+// TestTopLevelKeysAreExactlyV1: schemaVersion, writer, reasons, plus _-prefixed keys.
+func TestTopLevelKeysAreExactlyV1(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "ready-reasons.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	if len(top) < 3 {
+		t.Fatalf("only %d top-level keys", len(top))
+	}
+	for _, k := range []string{"schemaVersion", "writer", "reasons"} {
+		if _, ok := top[k]; !ok {
+			t.Errorf("top-level key %q is missing", k)
+		}
+	}
+	for k := range top {
+		switch {
+		case k == "schemaVersion" || k == "writer" || k == "reasons":
+		case strings.HasPrefix(k, "_"):
+		default:
+			t.Errorf("top-level key %q is neither schemaVersion, writer, reasons nor _-prefixed", k)
+		}
 	}
 }
 
@@ -151,9 +245,10 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 			t.Errorf("_undetermined[%s] must start with \"undetermined: \" and give one sentence of why", k)
 		}
 	}
-	// DENOMINATOR: 8 True rows, 37 non-True rows, of which 20 carry a derived value and 17 are undetermined.
-	if trueRows != 8 || nonTrue != 37 || withClearsBy != 37-wantUndetermined || undet != wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 8, 37, %d, %d", trueRows, nonTrue, withClearsBy, undet, 37-wantUndetermined, wantUndetermined)
+	// DENOMINATOR: 5 True rows, 28 non-True rows, of which 16 carry a derived value and 12 are undetermined.
+	// (Before the runtime's 12 rows left `reasons`: 8, 37, 20 and 17.)
+	if trueRows != 5 || nonTrue != 28 || withClearsBy != 28-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 5, 28, %d, %d", trueRows, nonTrue, withClearsBy, undet, 28-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}
@@ -173,9 +268,8 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 func TestDecidedClearsByValues(t *testing.T) {
 	f := loadSchemaFile(t)
 	want := map[string]string{
-		// Decided with authn; do not re-derive.
-		"Ready/Unavailable":          "controller", // step-2 semantics: converging, although plumbing's terminal table still lists it
-		"Ready/CreateOutcomeUnknown": "controller",
+		// Ready/Unavailable and Ready/CreateOutcomeUnknown (decided with authn) are the runtime's rows and are
+		// pinned in its file, not here.
 		// The UpdateBody* rows, determined from the code that writes them.
 		"UpdateBodyComplete/UpdateBodyPathsPruned":      "spec",
 		"UpdateBodyComplete/UpdateBodyPruneDisabled":    "spec",
@@ -183,8 +277,6 @@ func TestDecidedClearsByValues(t *testing.T) {
 		// Derived from the writer of each reason.
 		"Ready/Updating":                      "controller",
 		"Ready/ResourceNotUpToDate":           "controller",
-		"Ready/Creating":                      "controller",
-		"Ready/Deleting":                      "controller",
 		"Synced/ReconcileDeferred":            "controller",
 		"Ready/DriftNotConverging":            "spec",
 		"Ready/SpecChangeNoUpdateVerb":        "spec",
@@ -227,9 +319,10 @@ func TestDecidedClearsByValues(t *testing.T) {
 	}
 }
 
-// TestRowsHaveExactlyTheV1Keys: five keys, plus clearsBy on a non-True row. A `terminal` key (or any
-// other) fails the validator on the other side. Read from raw maps, so a key the typed structs ignore
-// still counts.
+// TestRowsHaveExactlyTheV1Keys: four keys (reason, type, status, writer), plus clearsBy on a non-True row.
+// A `terminal` or `verdict` key (or any other) fails the validator on the other side. Read from raw maps,
+// so a key the typed structs ignore still counts. `reasons` is the v1 contract; _nonReadyRows is outside it
+// and keeps its `verdict` (always unevaluated), asserted in the completeness test.
 func TestRowsHaveExactlyTheV1Keys(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "ready-reasons.json"))
 	if err != nil {
@@ -243,17 +336,22 @@ func TestRowsHaveExactlyTheV1Keys(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := append(append([]map[string]any{}, f.Reasons...), f.NonReady...)
-	if len(rows) != wantReadyRows+wantNonReadyRows {
-		t.Fatalf("%d rows, want %d", len(rows), wantReadyRows+wantNonReadyRows)
+	if len(rows) != wantReadyRows+wantNonReadyRows || len(f.Reasons) != wantReadyRows {
+		t.Fatalf("%d rows (%d in reasons), want %d (%d)", len(rows), len(f.Reasons), wantReadyRows+wantNonReadyRows, wantReadyRows)
 	}
-	base := []string{"reason", "status", "type", "verdict", "writer"}
-	for _, r := range rows {
+	base := []string{"reason", "status", "type", "writer"}
+	for i, r := range rows {
 		want := len(base)
 		if r["status"] != "True" {
 			want++
 		}
+		if i >= len(f.Reasons) {
+			want++ // the outside-the-contract section keeps its verdict
+		} else if _, ok := r["verdict"]; ok {
+			t.Errorf("%v/%v carries `verdict`, a reader's classification that lives in docs/ready-reasons.md", r["type"], r["reason"])
+		}
 		if len(r) != want {
-			t.Errorf("%v/%v has %d keys, want %d (%v, plus clearsBy iff not True): %v", r["type"], r["reason"], len(r), want, base, r)
+			t.Errorf("%v/%v has %d keys, want %d (%v, plus clearsBy iff not True, plus verdict outside reasons): %v", r["type"], r["reason"], len(r), want, base, r)
 		}
 		for _, k := range base {
 			if _, ok := r[k]; !ok {
@@ -295,6 +393,10 @@ func TestTerminalIsDefinedInTheMarkdown(t *testing.T) {
 	have := map[string]bool{}
 	for _, r := range f.allRows() {
 		have[r.key()] = true
+	}
+	// The runtime's Ready rows are named, not rows: the markdown tabulates five of them.
+	for _, n := range f.Inherited.Reasons {
+		have["Ready/"+n] = true
 	}
 	for _, k := range wantTrue {
 		if ours[k] != "true" {

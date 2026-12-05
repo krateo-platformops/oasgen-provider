@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,10 +54,24 @@ type censusRecord struct {
 	Patterns      []string `json:"patterns"`
 }
 
+// rdcWriter is the repo name of the constructing code: the value of the top-level writer and of every
+// row this controller defines. Compared EXACTLY (no trimming, no case folding): "RDC" and
+// "Rest-Dynamic-Controller" are both wrong.
+const rdcWriter = "rest-dynamic-controller"
+
+// inheritedFrom lists the Ready reasons this controller emits through unstructured-runtime. Their rows
+// belong to the runtime's own file, so they are NAMES here, not rows.
+type inheritedFrom struct {
+	Repo    string   `json:"repo"`
+	Tag     string   `json:"tag"`
+	Reasons []string `json:"reasons"`
+}
+
 type reasonsFile struct {
-	Writer  string       `json:"writer"`
-	Census  censusRecord `json:"_census"`
-	Reasons []reasonRow  `json:"reasons"`
+	Writer    string        `json:"writer"`
+	Inherited inheritedFrom `json:"_inheritedFrom"`
+	Census    censusRecord  `json:"_census"`
+	Reasons   []reasonRow   `json:"reasons"`
 	// NonReady holds every row whose type is not Ready. `reasons` is Ready-only by definition, so the
 	// census below must see BOTH sections or a moved row would read as "the table lost a reason".
 	NonReady []reasonRow `json:"_nonReadyRows"`
@@ -74,13 +89,14 @@ var censusPatterns = []string{
 }
 
 type reasonRow struct {
-	Reason  string `json:"reason"`
-	Type    string `json:"type"`
-	Status  string `json:"status"`
+	Reason string `json:"reason"`
+	Type   string `json:"type"`
+	Status string `json:"status"`
+	// Verdict is read ONLY from _nonReadyRows, which is outside the v1 contract. A row in `reasons` has no
+	// verdict key (a verdict is a reader's classification); the Ready verdicts are in docs/ready-reasons.md
+	// and are read by readyVerdictsFromMarkdown. There is no terminal field either (same file).
 	Verdict string `json:"verdict"`
-	// There is no terminal field: v1 rows carry exactly reason, type, status, verdict, writer (plus clearsBy
-	// when status is not True). What was `terminal` is defined and tabulated in docs/ready-reasons.md.
-	Writer string `json:"writer"`
+	Writer  string `json:"writer"`
 }
 
 func (r reasonRow) key() string { return r.Type + "/" + r.Reason }
@@ -186,7 +202,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 			t.Fatalf("constructor %s yielded no condition", n)
 		}
 		for _, c := range cs {
-			add(mk(c, "RDC"))
+			add(mk(c, rdcWriter))
 		}
 	}
 	rdcReasons := map[string]bool{}
@@ -292,7 +308,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		}
 		base := rtConstructors()[b]
 		base.Reason = r
-		add(mk(base, "RDC"))
+		add(mk(base, rdcWriter))
 	}
 	// TWO rewrites, and the count is deliberately exact so that a THIRD forces whoever adds it to
 	// register its Synced row below. Bumping this number without adding the row would satisfy the
@@ -303,12 +319,12 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	}
 	synced := AuthorizationDenied("create")
 	synced.Type = rt.TypeSynced
-	add(mk(synced, "RDC"))
+	add(mk(synced, rdcWriter))
 	// createEndpointRefusedResult reports a host-policy refusal on BOTH Ready and Synced (issue 1107),
 	// so CreateFailed reaches a consumer as a Synced reason as well.
 	syncedRefused := CreateFailed("refused")
 	syncedRefused.Type = rt.TypeSynced
-	add(mk(syncedRefused, "RDC"))
+	add(mk(syncedRefused, rdcWriter))
 
 	// ---- Runtime.
 	rtDir := moduleDir(t, "github.com/krateo-platformops/unstructured-runtime")
@@ -378,6 +394,13 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		t.Fatalf("parsing the table: %v", err)
 	}
 	rows := append(append([]reasonRow{}, rf.Reasons...), rf.NonReady...)
+	inherited := map[string]bool{}
+	for _, n := range rf.Inherited.Reasons {
+		if inherited["Ready/"+n] {
+			t.Errorf("_inheritedFrom names %s twice", n)
+		}
+		inherited["Ready/"+n] = true
+	}
 
 	// ---- Denominator: files that COULD declare a reason, counted by the go tool (a different
 	// instrument from the walk above), versus files the arms actually parsed.
@@ -393,17 +416,56 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	if strings.Join(rf.Census.Patterns, "\n") != strings.Join(censusPatterns, "\n") {
 		t.Errorf("the table's _census.patterns differ from censusPatterns in the test")
 	}
+
+	// ---- Denominators derived from the CODE, never from the file. `reasons` must hold exactly the Ready
+	// reasons this controller constructs (rdcWriter) and `_inheritedFrom` exactly the Ready reasons the
+	// runtime constructs and this process emits. Both counts come from `want`, so removing a row from the
+	// file cannot shrink the denominator it is checked against.
+	var wantRDCReady, wantRuntimeReady int
+	for _, p := range want {
+		if p.typ != "Ready" {
+			continue
+		}
+		switch p.writer {
+		case rdcWriter:
+			wantRDCReady++
+		case "runtime":
+			wantRuntimeReady++
+		}
+	}
+	t.Logf("denominator from code: %d Ready reasons constructed here, %d Ready reasons constructed by the runtime", wantRDCReady, wantRuntimeReady)
+	if wantRDCReady == 0 || wantRuntimeReady == 0 {
+		t.Fatalf("VOID: the code arms found %d own and %d runtime Ready reasons", wantRDCReady, wantRuntimeReady)
+	}
+	if len(rf.Reasons) != wantRDCReady {
+		t.Errorf("`reasons` has %d rows, the code constructs %d Ready reasons here", len(rf.Reasons), wantRDCReady)
+	}
+	if len(rf.Inherited.Reasons) != wantRuntimeReady {
+		t.Errorf("_inheritedFrom names %d reasons, the runtime constructs and this process emits %d Ready reasons", len(rf.Inherited.Reasons), wantRuntimeReady)
+	}
+	for _, r := range rf.Reasons {
+		if r.Writer != rdcWriter {
+			t.Errorf("`reasons` row %s has writer %q: a row the runtime constructs belongs in the runtime's file (name it in _inheritedFrom)", r.key(), r.Writer)
+		}
+	}
+
 	have := map[string]reasonRow{}
 	for _, r := range rows {
 		if _, dup := have[r.key()]; dup {
 			t.Errorf("duplicate row %s", r.key())
+		}
+		if inherited[r.key()] {
+			t.Errorf("%s is both a row and named in _inheritedFrom: a registry would count it under two writers", r.key())
 		}
 		have[r.key()] = r
 	}
 	for k, p := range want {
 		r, ok := have[k]
 		if !ok {
-			t.Errorf("the code writes %s (status %s, writer %s) and the table has no row for it", k, p.status, p.writer)
+			if p.writer == "runtime" && p.typ == "Ready" && inherited[k] {
+				continue
+			}
+			t.Errorf("the code writes %s (status %s, writer %s) and the table has no row for it (and _inheritedFrom does not name it)", k, p.status, p.writer)
 			continue
 		}
 		if r.Status != p.status {
@@ -418,60 +480,74 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 			t.Errorf("the table has a row %s that no code writes", k)
 		}
 	}
-	for _, r := range rows {
-		switch r.Verdict {
+	for k := range inherited {
+		if p, ok := want[k]; !ok || p.writer != "runtime" || p.typ != "Ready" {
+			t.Errorf("_inheritedFrom names %s, which is not a Ready reason the runtime constructs (%+v)", k, p)
+		}
+	}
+
+	// ---- Verdicts. A `reasons` row has none in the JSON (asserted by the schema test); they are in the
+	// markdown. _nonReadyRows is outside the v1 contract and keeps its own, all unevaluated.
+	for _, r := range rf.NonReady {
+		if r.Verdict != "unevaluated" {
+			t.Errorf("%s: a non-Ready row's verdict is %q, want unevaluated (a rollup reads Ready only)", r.key(), r.Verdict)
+		}
+	}
+	verdicts := readyVerdictsFromMarkdown(t)
+	if len(verdicts) != len(rf.Reasons) {
+		t.Errorf("docs/ready-reasons.md tabulates %d verdicts, `reasons` has %d rows", len(verdicts), len(rf.Reasons))
+	}
+	for _, r := range rf.Reasons {
+		v, ok := verdicts[r.key()]
+		if !ok {
+			t.Errorf("%s: no verdict in docs/ready-reasons.md", r.key())
+			continue
+		}
+		switch v {
 		case "healthy", "converging", "failed":
-			if r.Type != "Ready" {
-				t.Errorf("%s: only a Ready row can carry verdict %q; every other type is unevaluated", r.key(), r.Verdict)
-			}
 		case "unevaluated":
 			// Unknown is the one status that carries no verdict: the controller has no information
 			// about readiness, so asserting progress would be wrong. True and False always drive one.
-			if r.Type == "Ready" && r.Status != "Unknown" {
+			if r.Status != "Unknown" {
 				t.Errorf("%s: a Ready row with status %s cannot be unevaluated; only Unknown may be", r.key(), r.Status)
 			}
-		default:
-			t.Errorf("%s: verdict %q is not one of healthy|converging|failed|unevaluated", r.key(), r.Verdict)
 		}
 	}
-	// Verdicts decided by the maintainer, pinned so a drive-by edit fails.
-	pinned := map[string]struct {
-		v string
-		t bool
-	}{
-		"Ready/DriftNotConverging":   {"failed", true},
-		"Ready/CreateFailed":         {"failed", true},
-		"Ready/UpdateFailed":         {"failed", true},
-		"Synced/CreateFailed":        {"unevaluated", true},
-		"Ready/AuthorizationDenied":  {"failed", true},
-		"Synced/AuthorizationDenied": {"unevaluated", true},
-		"Ready/UpdateNotDeclared":    {"healthy", false}, // status=True: nothing to clear, so
-		// terminal is a category error here. Mirrored from unstructured-runtime, whose constructor
-		// returns Status: metav1.ConditionTrue (condition.go, UpdateNotDeclared). The runtime owns
-		// this row; this copy is a mirror and the runtime table wins if they ever disagree.
-		"Ready/SpecChangeNoUpdateVerb":        {"failed", false},
-		"Ready/SpecChangeOutsideCompareScope": {"failed", false},
-		"Ready/CreateNotDeclared":             {"failed", true},
-		"Ready/NoCreateVerbDeclared":          {"failed", true},
-		"Ready/ResourceNotUpToDate":           {"converging", false},
-		"Ready/DispatchedButNotObserved":      {"failed", true},
-		"Ready/CorrelationTokenMissing":       {"failed", false},
-		"Ready/Pending":                       {"converging", false},
-		// Settled across repos: the consumer's own table carries the same pair, decided by its owner.
-		"Ready/ObserveFailed":                           {"unevaluated", false},
-		"Ready/ReconcilePaused":                         {"healthy", false},
-		"Observed/NoResponseBody":                       {"unevaluated", false},
-		"Observed/ResponseObtained":                     {"unevaluated", false},
-		"UpdateBodyComplete/UpdateBodyComplete":         {"unevaluated", false},
-		"UpdateBodyComplete/UpdateBodyPathsPruned":      {"unevaluated", false},
-		"UpdateBodyComplete/UpdateBodyPruneDisabled":    {"unevaluated", false},
-		"UpdateBodyComplete/UpdateBodyNothingInspected": {"unevaluated", false},
-		"ResolverDigestRecorded/DigestRecorded":         {"unevaluated", false},
-		"ResolverDigestRecorded/DigestFieldAbsent":      {"unevaluated", false},
+	for k := range verdicts {
+		if _, ok := have[k]; !ok {
+			t.Errorf("docs/ready-reasons.md tabulates a verdict for %s, which is not a row", k)
+		}
 	}
-	for k, p := range pinned {
-		if r, ok := have[k]; !ok || r.Verdict != p.v {
-			t.Errorf("%s: pinned verdict %s, table has %+v", k, p.v, r)
+	// Verdicts decided by the maintainer, pinned so a drive-by edit fails. Rows owned by the runtime
+	// (UpdateNotDeclared, CreateNotDeclared, ObserveFailed, ReconcilePaused) are in its file, not pinned here.
+	pinned := map[string]string{
+		"Ready/DriftNotConverging":            "failed",
+		"Ready/CreateFailed":                  "failed",
+		"Ready/UpdateFailed":                  "failed",
+		"Ready/AuthorizationDenied":           "failed",
+		"Ready/SpecChangeNoUpdateVerb":        "failed",
+		"Ready/SpecChangeOutsideCompareScope": "failed",
+		"Ready/NoCreateVerbDeclared":          "failed",
+		"Ready/ResourceNotUpToDate":           "converging",
+		"Ready/DispatchedButNotObserved":      "failed",
+		"Ready/CorrelationTokenMissing":       "failed",
+		"Ready/Pending":                       "converging",
+	}
+	for k, v := range pinned {
+		if verdicts[k] != v {
+			t.Errorf("%s: pinned verdict %q, docs/ready-reasons.md has %q", k, v, verdicts[k])
+		}
+	}
+	pinnedNonReady := map[string]bool{
+		"Synced/CreateFailed": true, "Synced/AuthorizationDenied": true, "Observed/NoResponseBody": true,
+		"Observed/ResponseObtained": true, "UpdateBodyComplete/UpdateBodyComplete": true,
+		"UpdateBodyComplete/UpdateBodyPathsPruned": true, "UpdateBodyComplete/UpdateBodyPruneDisabled": true,
+		"UpdateBodyComplete/UpdateBodyNothingInspected": true, "ResolverDigestRecorded/DigestRecorded": true,
+		"ResolverDigestRecorded/DigestFieldAbsent": true,
+	}
+	for k := range pinnedNonReady {
+		if r, ok := have[k]; !ok || r.Verdict != "unevaluated" {
+			t.Errorf("%s: pinned verdict unevaluated, table has %+v", k, r)
 		}
 	}
 	// Names that are NOT condition reasons must stay out.
@@ -479,10 +555,34 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		if _, ok := have[k]; ok {
 			t.Errorf("%s is not written as a condition by this controller and must not be a row", k)
 		}
+		if inherited[k] {
+			t.Errorf("%s is not written as a condition and must not be in _inheritedFrom", k)
+		}
 	}
-	if len(rows) < 30 {
-		t.Fatalf("only %d rows: the census or the table is empty", len(rows))
+	if len(rows)+len(inherited) < 40 {
+		t.Fatalf("only %d rows and %d inherited names: the census or the table is empty", len(rows), len(inherited))
 	}
+}
+
+// readyVerdictsFromMarkdown parses the `| `Ready/Reason` | verdict |` table in docs/ready-reasons.md.
+func readyVerdictsFromMarkdown(t *testing.T) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "ready-reasons.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile("(?m)^\\| `(Ready/[A-Za-z]+)` \\| (healthy|converging|failed|unevaluated) \\|[ \\t]*$")
+	out := map[string]string{}
+	for _, m := range re.FindAllStringSubmatch(string(b), -1) {
+		if _, dup := out[m[1]]; dup {
+			t.Errorf("docs/ready-reasons.md tabulates a verdict for %s twice", m[1])
+		}
+		out[m[1]] = m[2]
+	}
+	if len(out) == 0 {
+		t.Fatalf("VOID: parsed no verdict rows from docs/ready-reasons.md")
+	}
+	return out
 }
 
 // ---- AST helpers.

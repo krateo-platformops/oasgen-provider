@@ -11,8 +11,10 @@ It exists so a consumer can test its handling against the code instead of agains
 
 `TestReadyReasonsTableIsComplete` (`internal/controllers/condition/ready_reasons_table_test.go`)
 enumerates the reasons from the code and fails when the table disagrees: a reason added, removed, or
-written with a different `type`, `status` or `writer`. `verdict` is a judgement, not
-derivable from code; the test checks their shape and pins the verdicts the maintainers have decided.
+written with a different `type`, `status` or `writer`. The completeness arm checks this controller's own
+reasons against `reasons` plus `_inheritedFrom`; the runtime's Ready reasons are owned by the runtime's file.
+`verdict` is a judgement, not derivable from code, and lives in this file (see below); the test checks its
+shape and pins the verdicts the maintainers have decided.
 
 Do not edit the JSON by hand to "fix" a failure without reading what the test says the code does.
 
@@ -29,19 +31,24 @@ table and updating the two numbers.
 | `reason` | the literal string in the condition |
 | `type` | the condition Type it is written on |
 | `status` | `True`, `False`, or `Unknown` (two runtime rows) |
-| `verdict` | `healthy`, `converging`, `failed`, or `unevaluated` |
 | `clearsBy` | what clears a reason that is not `True`: one of six values (see below). ABSENT on a `True` row, present on every other row |
-| `writer` | `RDC` if the literal is defined here, `runtime` if in `unstructured-runtime` |
+| `writer` | `rest-dynamic-controller` for every row in `reasons`; `runtime` only on the runtime-written rows that stay in `_nonReadyRows` |
 
 `writer` says who DEFINES the reason, not who calls it: this controller also sets the runtime's
-`Unavailable`, `Creating`, `Available` and `Deleting` itself.
+`Unavailable`, `Creating`, `Available` and `Deleting` itself. Those, and the other runtime-owned Ready
+reasons, are named under `_inheritedFrom` (names only; one file per writer) and not as rows.
 
 ## Shape (migrated to the v1 shape, pending validation by the authn session)
 
-* The top level carries `writer` (`RDC`: whose file this is), `reasons`, `_nonReadyRows`, `_census`,
-  `_fields`, `_undetermined`. A reader ignores every `_`-prefixed key.
+* The top level is exactly `schemaVersion` (1), `writer` (`rest-dynamic-controller`: the repo name of the
+  constructing code), `reasons`, plus `_`-prefixed keys (`_census`, `_fields`, `_undetermined`,
+  `_nonReadyRows`, `_inheritedFrom`). A reader ignores every `_`-prefixed key.
+* `_inheritedFrom` names the 12 Ready reasons the runtime owns and this controller emits
+  (`krateo-platformops/unstructured-runtime` at v1.45.2, whose own file carries their rows). The completeness
+  test needs them to compare against the code, and a cross-repo registry ignores them, so they are not
+  counted twice under two writers.
 * `reasons` is **Ready-only by definition**: a consumer may reject any row in it whose `type` is not `Ready`
-  (28 rows). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`; 17 rows)
+  (16 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`; 17 rows)
   lives in `_nonReadyRows` with the same key shape and its real `type`, so that a later schema version that
   admits non-Ready types is a move and not a rewrite. The census test reads both sections.
 * `clearsBy` is present if and only if `status != "True"` (37 rows across both sections). Six values, anything
@@ -56,7 +63,7 @@ table and updating the two numbers.
     network, DNS, cert, an external system's permission.
   * `deliberate`: the intended resting state; nothing should clear it.
   * `undetermined`: the code that writes the reason does not settle it.
-* **`_undetermined`** names every row (17) whose `clearsBy` is `undetermined`, with its possible routes in one
+* **`_undetermined`** names every row (12) whose `clearsBy` is `undetermined`, with its possible routes in one
   sentence. The relation is both ways: `clearsBy == "undetermined"` if and only if the row is listed there.
   Typical causes: one reason with two real remedies in different classes (`CreateFailed`: change the
   allowlist, which is `outside`, or name a permitted host in the definition, which is `spec`), and a cause the
@@ -64,9 +71,36 @@ table and updating the two numbers.
 * `Unavailable` is `controller` (converging) although plumbing's terminal table still lists it as terminal
   until the switch ships.
 
+## `verdict` (no longer a JSON key on a `reasons` row)
+
+A verdict is a READER's classification (the composition rollup's), not the writer's fact, so it is not in a
+writer's file. `healthy`, `converging`, `failed`, or `unevaluated`; a `Ready` row with status `True` or `False`
+always has one of the first three. These are the verdicts of the 16 rows in `reasons`; a test parses this
+table and pins it. The rows in `_nonReadyRows` are outside the v1 contract and keep theirs in the JSON (every
+one is `unevaluated`: a rollup reads `Ready` only).
+
+| row | verdict |
+|---|---|
+| `Ready/Pending` | converging |
+| `Ready/Updating` | converging |
+| `Ready/CreateRefusedPersistently` | failed |
+| `Ready/DriftNotConverging` | failed |
+| `Ready/SpecChangeNoUpdateVerb` | failed |
+| `Ready/SpecChangeOutsideCompareScope` | failed |
+| `Ready/CreateUnreachable` | failed |
+| `Ready/CreateFailed` | failed |
+| `Ready/UpdateFailed` | failed |
+| `Ready/AuthorizationDenied` | failed |
+| `Ready/NoIdentifierRecorded` | failed |
+| `Ready/AssumedUpToDate` | healthy |
+| `Ready/NoCreateVerbDeclared` | failed |
+| `Ready/ResourceNotUpToDate` | converging |
+| `Ready/CorrelationTokenMissing` | failed |
+| `Ready/DispatchedButNotObserved` | failed |
+
 ## `terminal` (no longer a JSON key)
 
-v1 rows have exactly five keys (`reason`, `type`, `status`, `verdict`, `writer`) plus `clearsBy` on non-True
+v1 rows have exactly four keys (`reason`, `type`, `status`, `writer`) plus `clearsBy` on non-True
 rows, so `terminal` was removed from the JSON. **Definition: a reason is terminal when no retry, reconcile or
 passage of time clears the condition; it takes a human or a change to the definition, the host policy or the
 API.** It does NOT mean the controller stops requeueing. "A retry succeeds after someone fixes the cause" does
