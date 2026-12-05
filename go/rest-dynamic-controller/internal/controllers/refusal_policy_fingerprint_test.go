@@ -224,3 +224,18 @@ func TestAnAuthorizationDeniedRefusalStaysUnclearable(t *testing.T) {
 	assert.Equal(t, 0, l.creates())
 	assert.Equal(t, customcondition.ReasonAuthorizationDenied, l.a.e.ready().Reason)
 }
+
+// The re-drive must also fire when the operator ALSO edited the spec: on a kind with no update verb the
+// refusal outranks the spec-change condition (issue 1115), so the digest check is reached.
+func TestAChangedPolicyStillRedispatchesWhenTheSpecWasAlsoEdited(t *testing.T) {
+	l := newLoopEnv(t)
+	l.firstRefusal()
+	// SETUP: one steady pass first, so the baseline digest is recorded BEFORE the edit; otherwise the edit
+	// is adopted as the baseline and no spec-change condition exists to outrank (the test would be vacuous).
+	require.True(t, l.pass(), "SETUP: the refusal stands on an unchanged policy")
+	l.a.e.edit("retention", "90d", 2)
+
+	l.policy("other.example.com")
+	assert.False(t, l.pass(), "SUBJECT: a changed policy must re-dispatch even with a pending spec edit")
+	assert.Equal(t, 2, l.creates())
+}

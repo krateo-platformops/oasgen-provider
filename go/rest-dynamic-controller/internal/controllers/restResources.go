@@ -966,19 +966,29 @@ func priorRefusalCondition(mg *unstructured.Unstructured) *metav1.Condition {
 func (h *handler) observeAssumedUpToDate(ctx context.Context, mg *unstructured.Unstructured, cs *clientSet, clientInfo *getter.Info, assumed metav1.Condition, observeAction string, log logging.Logger) (controller.ExternalObservation, error) {
 	obs := controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}
 	cond := assumed
-	if specCond := h.assessSpecChange(ctx, mg, h.specChangeScopeFor(ctx, cs, &clientInfo.Resource, false, mg, nil, observeAction), log); specCond != nil {
-		log.Info("A spec edit this kind cannot apply", "kind", mg.GetKind(), "message", specCond.Message)
-		cond = *specCond
-	} else if refusal := priorRefusalCondition(mg); refusal != nil {
-		// Issue 1109. ASSERTING up-to-date is not evidence that an earlier refusal was lifted. On a kind
-		// declaring neither get nor findby, a create refused by the host policy (or the API) reads
-		// Ready=False/CreateFailed (or AuthorizationDenied) after issue 1107; this write used to replace it
-		// with Ready=True/AssumedUpToDate at the next resync, erasing the only record that nothing was ever
-		// created. Same shape as finishObservation's createUnreachableCondition: consult what is already
-		// on the object before writing the assumed-healthy condition. A spec-change condition (above)
-		// still wins, since it names a newer and more specific problem.
+	// assessSpecChange runs UNCONDITIONALLY and first (see above): its baseline and adoption writes are
+	// bookkeeping that must not depend on which condition ends up reported.
+	scope := h.specChangeScopeFor(ctx, cs, &clientInfo.Resource, false, mg, nil, observeAction)
+	specCond := h.assessSpecChange(ctx, mg, scope, log)
+	refusal := priorRefusalCondition(mg)
+	// Issue 1109. ASSERTING up-to-date is not evidence that an earlier refusal was lifted. On a kind
+	// declaring neither get nor findby, a create refused by the host policy (or the API) reads
+	// Ready=False/CreateFailed (or AuthorizationDenied) after issue 1107; this write used to replace it
+	// with Ready=True/AssumedUpToDate at the next resync, erasing the only record that nothing was ever
+	// created. Same shape as finishObservation's createUnreachableCondition: consult what is already
+	// on the object before writing the assumed-healthy condition.
+	//
+	// PRECEDENCE against a spec-change condition depends on scope.NoUpdate (the kind declares no update
+	// verb, the same predicate assessSpecChange uses to pick SpecChangeNoUpdateVerb):
+	//   - NoUpdate: the REFUSAL wins (issue 1115). Such a kind cannot apply the spec edit at all, so
+	//     SpecChangeNoUpdateVerb tells the operator nothing actionable, while CreateFailed names the remedy
+	//     (delete and recreate) and records that nothing was ever created.
+	//   - an update verb is declared: the SPEC-CHANGE condition still wins, since the edit is applicable
+	//     and is the newer, more specific problem.
+	switch {
+	case refusal != nil && (specCond == nil || scope.NoUpdate):
 		log.Debug("Keeping the recorded create refusal over the assumed up-to-date condition",
-			"kind", mg.GetKind(), "reason", refusal.Reason)
+			"kind", mg.GetKind(), "reason", refusal.Reason, "specChangeSuppressed", specCond != nil)
 		cond = *refusal
 		// #1115. The one case where re-driving create is correct rather than a duplicate: the create was
 		// REFUSED (nothing exists) and the policy that refused it has since changed. ResourceUpToDate stays
@@ -986,6 +996,9 @@ func (h *handler) observeAssumedUpToDate(ctx context.Context, mg *unstructured.U
 		if h.policyChangedSinceRefusal(ctx, mg, cs, refusal, log) {
 			obs.ResourceExists = false
 		}
+	case specCond != nil:
+		log.Info("A spec edit this kind cannot apply", "kind", mg.GetKind(), "message", specCond.Message)
+		cond = *specCond
 	}
 	if err := unstructuredtools.SetConditions(mg, cond); err != nil {
 		log.Error(err, "Setting condition")

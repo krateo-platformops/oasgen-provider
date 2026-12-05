@@ -47,6 +47,13 @@ paths:
       parameters:
         - {name: name, in: path, required: true, schema: {type: string}}
       responses: {"204": {description: none}}
+  /w:
+    put:
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {name: {type: string}}}
+      responses: {"200": {description: ok}}
 `))
 			return
 		}
@@ -56,6 +63,11 @@ paths:
 
 	k := scKind{actions: []string{"create", "delete"}, compareScope: compareScopeIdentifiersAndStatus,
 		identifiers: []string{"name"}}
+	if path == "noverb-updatable" {
+		// A kind observable by neither get nor findby that DOES declare update; "name" is carried, "retention" is not.
+		k = scKind{actions: []string{"create", "update", "delete"}, compareScope: compareScopeIdentifiersAndStatus,
+			identifiers: []string{"name"}, updateBody: []string{"name"}}
+	}
 	if path == "nilbody" {
 		k = scKind{actions: []string{"get", "create", "delete"}, compareScope: compareScopeIdentifiersAndStatus,
 			identifiers: []string{"name"}, getParam: "name"}
