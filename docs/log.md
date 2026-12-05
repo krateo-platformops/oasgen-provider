@@ -26,6 +26,119 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-05 — 1.8.4
+
+**A create refused by operator policy stopped lying about having succeeded — and the fix makes a Helm wait
+FAIL where 1.8.3 passed.** That is the one thing to read before upgrading. 1.8.3 passed the wait on a
+resource that had never been created; 1.8.4 reports it accurately, and plumbing's terminal table turns an
+accurate `CreateFailed` into a failed install.
+
+### A create refused by host policy no longer reports success (#1107, PR #1108)
+
+`stopOnEndpointRefusal` persisted `Ready=False`/`CreateFailed` and then returned
+`CreateResult{Requested: true}`. **`Requested: true` tells the runtime the request went out**, so a refusal
+that was never sent was reported as a dispatched create. The refusal path now mirrors
+`createAuthorizationDeniedResult`: `Requested: false`, no `RecheckAfter`, which under the runtime contract
+means "nothing was sent, the writer handled it, and the outcome needs a person".
+
+> `Correction (2026-12-05)` — the mechanism first published for this was wrong. It credited the
+> `external-create-succeeded` stamp; `existence.go:51` returns false because create-**failed** is zero, and
+> `createHasBeenAttempted` is already true from the pending marker. The conclusion held; the explanation did
+> not, and this release effectively ran that experiment, since it no longer stamps Succeeded at all.
+
+### An absent-path observe no longer erases the refusal it just recorded (#1109, PR #1114)
+
+Recording a refusal is useless if the next pass overwrites it. `observeAssumedUpToDate` set the Ready
+condition **unconditionally**, so on a kind declaring **neither `get` nor `findby`** a refused resource read
+`Ready=True`/`AssumedUpToDate` again within one resync — default 180 s, and sooner than that in practice,
+because the informer tick is global rather than per-object, so an object's first interval is uniformly
+distributed over `[0, resync]`.
+
+The path now consults the stored condition first, following `finishObservation`'s existing
+`createUnreachableCondition` precedent. **A spec-change condition still wins**, and that is tested.
+
+**`AuthorizationDenied` was erased by the same path and nobody had claimed it was.** The general form is
+"any condition the create pass persists can be overwritten by the next Observe", not "the refusal condition
+specifically". It is protected too.
+
+> `Known issue (2026-12-05, issue 1115)` — **the condition cannot clear.** `observeAssumedUpToDate` returns
+> `ResourceExists: true` unconditionally, so the runtime never drives create again: **correcting the
+> allowlist does NOT clear the failure, and a re-run of the install will fail again.** The only remedy is to
+> delete and recreate the CR. This was equally true in 1.8.3 — the resource never got created there either —
+> but 1.8.3 reported success, so nobody looked. **Flipping `ResourceExists` is not the fix**: the code at
+> `:564-567` states that reporting `exists:false` there would dispatch a create on every reconcile for a
+> kind that can never be observed. The fix has to distinguish "nothing to observe, assume fine" from
+> "nothing to observe, and the last create was refused".
+
+> `Note (2026-12-05)` — the scope is one word narrower than "a neither-verb kind": the path is also reached
+> when a `findby` IS declared but does not resolve. A kind whose `findby` resolves takes a different branch,
+> where the create is re-dispatched and re-refused each resync — a third outcome, neither the silent pass nor
+> the permanent failure.
+
+### `CreateFailed`, `UpdateFailed` and `AuthorizationDenied` are terminal (PR #1112)
+
+`docs/ready-reasons.json` said `terminal: false` for all three while their own constructor —
+`permanentVerbFailure` — and `condition.go:74-76` said the opposite: *"failed in a way that retrying cannot
+change… until an operator edits the allowlist or the document"*. **Two artifacts in one repo, each enforced
+by its own green test, disagreeing about what a word meant.** 11 of 41 rows are now terminal.
+
+**The field had no doc comment.** That is why two readings coexisted, and it is the actual defect; the wrong
+rows were its symptom. The comment now also states the thing that got this wrong twice: **a retry succeeding
+after someone fixes the cause does NOT make a reason non-terminal.**
+
+> `Note (2026-12-05)` — `AuthorizationDenied` was initially corrected in the wrong direction here, on the
+> reasoning that a credential rotation clears a 403. The rotation is a *human acting*; the retry is not what
+> clears it. Two consumer repos caught it before it shipped.
+
+### CEL rules pass through, pre-validated one at a time (#847, #848, PR #1106)
+
+`x-kubernetes-validations` now reaches the generated CRD. crdgen runs the apiserver's own
+`ValidateCustomResourceDefinition` plus a CEL compile, so **one bad rule refuses the entire generation** —
+every kind in the document, not the rule's own field. `generateCRD` therefore attempts the rules as written,
+establishes a rules-removed baseline, then adds them back one at a time and drops-and-warns each individual
+refusal.
+
+### A fabricated status field is surfaced on a condition, not in a channel nobody reads (#1111, PR #1116)
+
+An `additionalStatusFields` entry that does not resolve against the response schema was **fabricated as
+`{"type": "string"}`**, with a warning. The property name appeared in the generated CRD either way, so
+**nothing downstream could distinguish a resolved field from an invented one** — a typo shipped a working
+CRD with a wrong type.
+
+A consumer measured both arms against a real document:
+
+```
+resolved   ->  {"type":"string","nullable":true}
+NOT found  ->  {"type":"string"}   + "status field '...' not found in response, defaulting to string"
+```
+
+**`nullable` is not a usable discriminator** — it disagrees on **14 of 36** real kinds, where a cleanly
+resolved field has `nullable=false` because its source is a bare `$ref`. It describes the source schema,
+not resolution success.
+
+**The warning did not rescue it.** #708 measured `status.schemaWarnings` non-empty on **23 of 25 HEALTHY**
+RestDefinitions, so a new entry there is a warning nobody reads. A new condition type
+(`StatusFieldsResolved`) now names each defaulted field, following the `unanswerable_existence.go`
+precedent — **the second feature in this repo to reject that channel for the same measured reason.** All
+three default-to-string branches report, not only the unresolvable-path one.
+
+> `Note (2026-12-05)` — the condition does NOT reach the apiserver through
+> `persistStatusWithRetry`: `applyTo` takes conditions from a freshly read object, so one set only in
+> memory is absent from that write. It persists because provider-runtime writes `cr`'s status after the
+> handler returns. **Real, documented, and easy to break** — anything returning before that write loses it.
+
+> `Known issue (2026-12-05, issue 1111)` — two items are deliberately NOT in this release. A
+> response-direction `fieldMapping` whose `inCustomResource` targets `spec.` is keyed out of the status
+> builder's reach (`status_builder.go:158` strips only `status.`), so an identifier the mapping makes
+> resolvable still gets a fabricated type. A fleet census bounded that at **exactly 1 kind of 36**
+> (`inResponse` appears once across the corpus), which is why it did not lead.
+
+### A render warning says WHERE (PR #1101), and a wrapper shape is pinned (PR #1105)
+
+`Path` was unpopulated on one arm, so a warning named a problem without naming its location. And the
+`allOf` + `nullable` wrapper — the shape real documents use pervasively — had no interaction test; a
+consumer's own resolver silently dropped 47 of 50 nested names on it.
+
 ## 2026-12-05 — 1.8.3
 
 **Three behaviour changes a consumer can see, and six pieces of tooling that exist because something passed
