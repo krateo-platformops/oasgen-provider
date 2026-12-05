@@ -160,6 +160,7 @@ func (g *OASSchemaGenerator) warnUnresolvableMappingSource(specSchemaJSON, statu
 		// author edits, and says what the request will do, because "not found" alone does not convey that
 		// the parameter is also absent from the spec.
 		out = append(out, SchemaGenerationError{
+			Path: fmt.Sprintf("verbsDescription[%s].fieldMapping", o.action),
 			Code: CodeFieldNotFound,
 			Message: fmt.Sprintf(
 				"verb %q maps %s parameter %q from %q, which %s: the parameter is omitted from the generated "+

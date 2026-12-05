@@ -142,10 +142,36 @@ func (e SchemaValidationError) ErrorCode() string { return string(e.Code) }
 // ErrorCode returns the machine-readable code of the error.
 func (e ParserError) ErrorCode() string { return string(e.Code) }
 
+// Pathed is implemented by every error in this package that can say WHERE it applies. The render output
+// reads it so the structured `field` channel carries what the prose does, including for errors that are
+// built with WithCodeAt rather than as a SchemaGenerationError (whose Error() text must not change).
+type Pathed interface {
+	ErrorPath() string
+}
+
+// ErrorPath returns the field path of the error, which may be empty.
+func (e SchemaGenerationError) ErrorPath() string { return e.Path }
+
+// ErrorPath returns the field path of the error, which may be empty.
+func (e SchemaValidationError) ErrorPath() string { return e.Path }
+
+// PathOf returns the outermost non-empty path carried by err, and false when none of the chain carries one.
+func PathOf(err error) (string, bool) {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if p, ok := e.(Pathed); ok && p.ErrorPath() != "" {
+			return p.ErrorPath(), true
+		}
+	}
+	return "", false
+}
+
 type codedError struct {
 	code GenerationCode
+	path string
 	err  error
 }
+
+func (e codedError) ErrorPath() string { return e.path }
 
 func (e codedError) Error() string     { return e.err.Error() }
 func (e codedError) Unwrap() error     { return e.err }
@@ -158,6 +184,15 @@ func WithCode(code GenerationCode, err error) error {
 		return nil
 	}
 	return codedError{code: code, err: err}
+}
+
+// WithCodeAt is WithCode plus the field path the warning is about. The message is still untouched; the path
+// travels only in the structured channel.
+func WithCodeAt(code GenerationCode, path string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return codedError{code: code, path: path, err: err}
 }
 
 // CodeOf returns the outermost code carried by err, and false when none of the chain carries one.
@@ -180,8 +215,8 @@ type SchemaGenerationError struct {
 }
 
 func (e SchemaGenerationError) Error() string {
-	// Path is optional and, as it happens, usually absent: eleven of the thirteen emitters in this package
-	// set only Code and Message. The old unconditional format rendered those as
+	// Path is optional: an emitter with no field to point at (a whole-schema condition) leaves it empty. The
+	// old unconditional format rendered those as
 	//
 	//	generation error at : status field 'metadata.tags' not found in response, defaulting to string
 	//

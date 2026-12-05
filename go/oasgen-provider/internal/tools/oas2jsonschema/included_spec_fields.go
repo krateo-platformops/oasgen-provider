@@ -45,12 +45,14 @@ func buildIncludeTree(paths []string) (*includeNode, error) {
 		segments, err := pathparsing.ParsePath(p)
 		if err != nil {
 			return nil, SchemaGenerationError{
+				Path:    "spec." + p,
 				Code:    CodeIncludedFieldNotFound,
 				Message: fmt.Sprintf("invalid path format for included field %q: %v", p, err),
 			}
 		}
 		if len(segments) == 0 {
 			return nil, SchemaGenerationError{
+				Path:    "spec." + p,
 				Code:    CodeIncludedFieldNotFound,
 				Message: fmt.Sprintf("included field %q resolves to no field path", p),
 			}

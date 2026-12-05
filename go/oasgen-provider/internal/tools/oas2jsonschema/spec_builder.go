@@ -216,13 +216,13 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 		return false
 	}
 
-	for _, verb := range g.resourceConfig.Verbs {
+	for verbIndex, verb := range g.resourceConfig.Verbs {
 		// 1. Path lookup, in the verb's OWN document -- parameters are merged across every verb, so a verb
 		// that overrode spec.oasPath contributes its parameters from the document it named.
 		verbDoc := g.docFor(verb.Action)
 		path, ok := verbDoc.FindPath(verb.Path)
 		if !ok {
-			warnings = append(warnings, SchemaGenerationError{Code: CodePathNotFound, Message: fmt.Sprintf("path '%s' set in RestDefinition not found in OAS", verb.Path)})
+			warnings = append(warnings, SchemaGenerationError{Path: fmt.Sprintf("spec.resource.verbsDescription[%d].path", verbIndex), Code: CodePathNotFound, Message: fmt.Sprintf("path '%s' set in RestDefinition not found in OAS", verb.Path)})
 			continue
 		}
 
@@ -415,6 +415,7 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 			continue
 		}
 		warnings = append(warnings, SchemaGenerationError{
+			Path:    "spec." + pending.name,
 			Code:    CodeFieldNotFound,
 			Message: mappingRemovalMessage(pending.name, pending.src),
 		})
@@ -444,7 +445,7 @@ func reconcileParameterValidation(existing, param *Schema, name, action string) 
 	var warnings []error
 
 	conflict := func(keyword string, have, want any) {
-		warnings = append(warnings, WithCode(CodeParameterValidationConflict, fmt.Errorf(
+		warnings = append(warnings, WithCodeAt(CodeParameterValidationConflict, "spec."+name, fmt.Errorf(
 			"parameter %q on the %s verb declares %s=%v while the request body declares %s=%v for the same "+
 				"field; keeping the body's value. Reconcile them in the document -- the generated CRD can "+
 				"enforce only one, and the parameter's is the one that addresses the URL",
@@ -724,12 +725,12 @@ func (g *OASSchemaGenerator) removeConfiguredFields(schema *Schema) []error {
 		pathSegments, err := pathparsing.ParsePath(field.FromOpenAPI.Name)
 		//log.Printf("Removing configured field '%s' with path segments: %v", field.FromOpenAPI.Name, pathSegments)
 		if err != nil {
-			warnings = append(warnings, SchemaGenerationError{Code: CodeFieldNotFound, Message: fmt.Sprintf("invalid path format for configured field '%s': %v", field.FromOpenAPI.Name, err)})
+			warnings = append(warnings, SchemaGenerationError{Path: "configurationFields." + field.FromOpenAPI.Name, Code: CodeFieldNotFound, Message: fmt.Sprintf("invalid path format for configured field '%s': %v", field.FromOpenAPI.Name, err)})
 			continue
 		}
 
 		if !g.removeFieldAtPath(schema, pathSegments) {
-			warnings = append(warnings, SchemaGenerationError{Code: CodeFieldNotFound, Message: fmt.Sprintf("field '%s' set in configurationFields not found in schema", field.FromOpenAPI.Name)})
+			warnings = append(warnings, SchemaGenerationError{Path: "configurationFields." + field.FromOpenAPI.Name, Code: CodeFieldNotFound, Message: fmt.Sprintf("field '%s' set in configurationFields not found in schema", field.FromOpenAPI.Name)})
 		}
 	}
 	return warnings
@@ -783,7 +784,7 @@ func (g *OASSchemaGenerator) removeExcludedSpecFields(schema *Schema, requiredPa
 		pathSegments, err := pathparsing.ParsePath(excludedField)
 		//log.Printf("Removing excluded field '%s' with path segments: %v", excludedField, pathSegments)
 		if err != nil {
-			warnings = append(warnings, SchemaGenerationError{Code: CodeFieldNotFound, Message: fmt.Sprintf("invalid path format for excluded field '%s': %v", excludedField, err)})
+			warnings = append(warnings, SchemaGenerationError{Path: "spec." + excludedField, Code: CodeFieldNotFound, Message: fmt.Sprintf("invalid path format for excluded field '%s': %v", excludedField, err)})
 			continue
 		}
 
@@ -793,6 +794,7 @@ func (g *OASSchemaGenerator) removeExcludedSpecFields(schema *Schema, requiredPa
 		// namespaces -- and a false match there would refuse a legitimate nested exclusion.
 		if len(pathSegments) == 1 && requiredParameters[pathSegments[0]] && !statusSatisfiable[pathSegments[0]] {
 			warnings = append(warnings, SchemaGenerationError{
+				Path: "spec." + excludedField,
 				Code: CodeFieldNotFound,
 				Message: fmt.Sprintf("field '%s' set in excludedSpecFields is a REQUIRED parameter of this "+
 					"resource's verbs: excluding it would leave a kind that cannot build its own request "+
@@ -837,7 +839,7 @@ func (g *OASSchemaGenerator) removeExcludedSpecFields(schema *Schema, requiredPa
 			if _, supplied := mappingSuppliedParams(g.resourceConfig.Verbs).anySupplier(pathSegments[len(pathSegments)-1]); supplied && len(pathSegments) == 1 {
 				continue
 			}
-			warnings = append(warnings, SchemaGenerationError{Code: CodeFieldNotFound, Message: fmt.Sprintf("field '%s' set in excludedSpecFields not found in schema", excludedField)})
+			warnings = append(warnings, SchemaGenerationError{Path: "spec." + excludedField, Code: CodeFieldNotFound, Message: fmt.Sprintf("field '%s' set in excludedSpecFields not found in schema", excludedField)})
 		}
 	}
 	return warnings
