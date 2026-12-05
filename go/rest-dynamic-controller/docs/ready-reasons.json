@@ -73,7 +73,7 @@
       "type": "Ready",
       "status": "False",
       "verdict": "failed",
-      "terminal": false,
+      "terminal": true,
       "writer": "RDC"
     },
     {
@@ -81,7 +81,7 @@
       "type": "Synced",
       "status": "False",
       "verdict": "unevaluated",
-      "terminal": false,
+      "terminal": true,
       "writer": "RDC"
     },
     {
@@ -89,7 +89,7 @@
       "type": "Ready",
       "status": "False",
       "verdict": "failed",
-      "terminal": false,
+      "terminal": true,
       "writer": "RDC"
     },
     {
@@ -97,7 +97,7 @@
       "type": "Ready",
       "status": "False",
       "verdict": "failed",
-      "terminal": false,
+      "terminal": true,
       "writer": "RDC"
     },
     {
@@ -193,7 +193,7 @@
       "type": "Synced",
       "status": "False",
       "verdict": "unevaluated",
-      "terminal": false,
+      "terminal": true,
       "writer": "RDC"
     },
     {

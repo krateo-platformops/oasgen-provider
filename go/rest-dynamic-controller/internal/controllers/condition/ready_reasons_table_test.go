@@ -70,10 +70,23 @@ var censusPatterns = []string{
 }
 
 type reasonRow struct {
-	Reason   string `json:"reason"`
-	Type     string `json:"type"`
-	Status   string `json:"status"`
-	Verdict  string `json:"verdict"`
+	Reason  string `json:"reason"`
+	Type    string `json:"type"`
+	Status  string `json:"status"`
+	Verdict string `json:"verdict"`
+	// Terminal means no retry, reconcile or passage of time clears the condition: it takes a human or a
+	// change to the definition, the host policy or the API (see condition.go, ReasonCreateFailed and
+	// ReasonAuthorizationDenied). It does NOT mean "the controller stops requeueing".
+	//
+	// "A retry succeeds after someone fixes the cause" does NOT make a reason non-terminal: the person
+	// fixing it is what cleared it, not the controller. AuthorizationDenied is the worked example:
+	// "the refusal is a decision about this credential rather than a limit that clears", so rotating the
+	// secret is a human act and the reason is terminal. CreateFailed is the same: only an operator edit
+	// to the allowlist or document clears it. CorrelationTokenMissing is the real near-miss: failed, but
+	// NOT terminal, because the controller can resolve it on its own.
+	//
+	// A consumer's Helm wait keys on this, so a wrong value either hangs a doomed install or fails a
+	// recoverable one.
 	Terminal bool   `json:"terminal"`
 	Writer   string `json:"writer"`
 }
@@ -431,6 +444,11 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		t bool
 	}{
 		"Ready/DriftNotConverging":            {"failed", true},
+		"Ready/CreateFailed":                  {"failed", true},
+		"Ready/UpdateFailed":                  {"failed", true},
+		"Synced/CreateFailed":                 {"unevaluated", true},
+		"Ready/AuthorizationDenied":           {"failed", true},
+		"Synced/AuthorizationDenied":          {"unevaluated", true},
 		"Ready/UpdateNotDeclared":             {"healthy", true},
 		"Ready/SpecChangeNoUpdateVerb":        {"failed", false},
 		"Ready/SpecChangeOutsideCompareScope": {"failed", false},
