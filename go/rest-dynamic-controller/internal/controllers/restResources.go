@@ -931,6 +931,24 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 	return h.finishObservation(ctx, mg, cs, clientInfo, comparisonAgreed, b, observeAction, log)
 }
 
+// priorRefusalCondition returns the Ready condition already on mg when it records a create (or other verb)
+// that was REFUSED and will not be retried: Ready=False with reason CreateFailed (host-policy refusal, issue
+// 1107) or AuthorizationDenied (a 403, written by createAuthorizationDeniedResult / stopOnAuthorizationDenied).
+// nil otherwise. Both are reachable on a neither-verb kind: Create runs for any kind with a create verb, and
+// the runtime persists the CreateResult conditions before the next Observe.
+func priorRefusalCondition(mg *unstructured.Unstructured) *metav1.Condition {
+	for _, c := range unstructuredtools.GetConditions(mg) {
+		if c.Type != condition.TypeReady || c.Status != metav1.ConditionFalse {
+			continue
+		}
+		if c.Reason == customcondition.ReasonCreateFailed || c.Reason == customcondition.ReasonAuthorizationDenied {
+			c := c
+			return &c
+		}
+	}
+	return nil
+}
+
 // observeAssumedUpToDate is the return of the two observe paths that ASSERT up-to-date without comparing
 // anything: a kind declaring neither get nor findby, and an observe whose response body is nil (204/304).
 // Issue 1079: both used to return before finishObservation, so assessSpecChange never ran and an edit the kind
@@ -951,6 +969,17 @@ func (h *handler) observeAssumedUpToDate(ctx context.Context, mg *unstructured.U
 	if specCond := h.assessSpecChange(ctx, mg, h.specChangeScopeFor(ctx, cs, &clientInfo.Resource, false, mg, nil, observeAction), log); specCond != nil {
 		log.Info("A spec edit this kind cannot apply", "kind", mg.GetKind(), "message", specCond.Message)
 		cond = *specCond
+	} else if refusal := priorRefusalCondition(mg); refusal != nil {
+		// Issue 1109. ASSERTING up-to-date is not evidence that an earlier refusal was lifted. On a kind
+		// declaring neither get nor findby, a create refused by the host policy (or the API) reads
+		// Ready=False/CreateFailed (or AuthorizationDenied) after issue 1107; this write used to replace it
+		// with Ready=True/AssumedUpToDate at the next resync, erasing the only record that nothing was ever
+		// created. Same shape as finishObservation's createUnreachableCondition: consult what is already
+		// on the object before writing the assumed-healthy condition. A spec-change condition (above)
+		// still wins, since it names a newer and more specific problem.
+		log.Debug("Keeping the recorded create refusal over the assumed up-to-date condition",
+			"kind", mg.GetKind(), "reason", refusal.Reason)
+		cond = *refusal
 	}
 	if err := unstructuredtools.SetConditions(mg, cond); err != nil {
 		log.Error(err, "Setting condition")
