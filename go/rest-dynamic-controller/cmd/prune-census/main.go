@@ -17,6 +17,17 @@
 // Every kind lands in exactly one disposition (inspected, skipped-no-update-verb, skipped-no-request-body,
 // skipped-no-baseline) and the summary states the denominator: a bare "0" is never printed.
 //
+// RUNNING ITS OWN TESTS REQUIRES A BUILD TAG, and the obvious invocation does not say so:
+//
+//	go test ./cmd/prune-census/              ->  "no test files"   verifies NOTHING, exit 0
+//	go test -tags unit ./cmd/prune-census/   ->  ok                the actual tests
+//
+// Both test files here carry `//go:build unit || integration`, so the untagged form compiles no test
+// and reports success. A consumer used the untagged form as the instrument control for a fleet census
+// and nearly accepted "nothing to run" as "the control passed" -- which would have made every number
+// that followed unattributable. The same care this command takes never to print a bare "0" applies to
+// its own test run: a pass over zero tests is not a pass.
+//
 // Running it against a release that predates this tool (cmd/prune-census first shipped in 1.1.0; it does
 // not exist at tag 1.0.1): copy THIS main.go into that release's tree and build it there, so the Prune it
 // calls is that release's own.

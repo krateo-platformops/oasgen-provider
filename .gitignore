@@ -27,10 +27,15 @@
 # Listed by exact path rather than by bare name: a loose `rest-dynamic-controller` pattern would
 # also ignore the module DIRECTORY of that name, hiding the whole module from git.
 /go/oasgen-provider/oasgen-provider
+# ONE ENTRY PER cmd/ DIRECTORY, in both modules. `go build ./cmd/X/` writes ./X at the MODULE
+# root, not under bin/, so `**/bin/**` below does not catch it. This list went stale when
+# prune-census was added: a `go build` then `git add -A` committed a 40 MB binary into a PR.
+# Adding a cmd/ without adding its name here reopens that.
 /go/oasgen-provider/oasgen-render
 /go/oasgen-provider/main
 /go/rest-dynamic-controller/rest-dynamic-controller
 /go/rest-dynamic-controller/main
+/go/rest-dynamic-controller/prune-census
 *.dylib
 *.dat
 *.DS_Store
