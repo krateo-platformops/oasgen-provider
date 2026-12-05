@@ -37,7 +37,15 @@ func areTypesCompatible(types1, types2 []string) bool {
 
 // prepareSchemaForCRD prepares a schema for Kubernetes CRD generation by applying transformations.
 // Namely:
-// - it merges "allOf" schemas for object types.
+//   - it merges "allOf" schemas into the parent. NOT only for object types: the merge is gated on
+//     `len(schema.AllOf) > 0` alone, deliberately, because real documents wrap a nested object as
+//     `{"allOf": [...], "nullable": true}` WITH NO `type` OF ITS OWN -- a consumer measures that shape
+//     485 times across two of their thirteen documents. Such a wrapper inherits its type from the
+//     member (see the `len(schema.Type) == 0` branch below). Gating this on `type == "object"` drops
+//     every nested property of those wrappers; it fails TestAllOfNullableWrapperKeepsNestedProperties
+//     plus three pre-existing tests, so the ungated form is load-bearing and tested (#1104).
+//     The conversion layer does not merge and says so: see libopenapi_adapter.go's "AllOf handling".
+//
 // It handles circular references by tracking visited schemas to prevent infinite recursion.
 func prepareSchemaForCRD(schema *Schema, config *GeneratorConfig) error {
 	if schema == nil {
