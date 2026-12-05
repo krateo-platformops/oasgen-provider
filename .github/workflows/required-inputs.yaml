@@ -1,0 +1,39 @@
+# Fails a pull request where a `uses: owner/repo/.github/workflows/x@ref` call omits an input the
+# callee marks `required: true` (and gives no default).
+#
+# WHY A PR CHECK. A caller that bumps its ref past the version that added a required input gets a
+# `startup_failure` with 0 jobs and no logs -- but only when the workflow FIRES. release-oci fires on a
+# tag push, so the PR that bumps the ref is green and the release is what breaks. Another repo burnt a
+# release this way (`index_channel`).
+#
+# Exit 2 is VOID -- a fetch failed, 404'd or was rate-limited, or no required input was found anywhere --
+# and fails the job like a finding: an unreadable callee must never read as a clean one.
+# SECRETS ARE NOT CHECKED (charts_publish_token is conditionally required); the script says so in its
+# output. The script's own cases run first (hack/test-required-inputs-are-passed.py, network-free).
+name: required-inputs
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "hack/required-inputs-are-passed.py"
+      - "hack/test-required-inputs-are-passed.py"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - "hack/required-inputs-are-passed.py"
+
+permissions:
+  contents: read
+
+jobs:
+  required-inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pyyaml
+      - run: python3 -I hack/test-required-inputs-are-passed.py
+      - run: python3 -I hack/required-inputs-are-passed.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
