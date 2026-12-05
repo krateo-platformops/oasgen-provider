@@ -2,6 +2,7 @@ package condition
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
@@ -322,18 +323,27 @@ func CreateUnreachable(detail string) metav1.Condition {
 // request and a rejected payload are all "attempted, failed, will not self-correct" to every consumer of
 // the rollup, and splitting them would multiply a cross-repo contract to say something only a human reads.
 func CreateFailed(detail string) metav1.Condition {
-	return permanentVerbFailure(ReasonCreateFailed, "create", detail)
+	return permanentVerbFailure(ReasonCreateFailed, "create", detail,
+		"Correct the endpoint allowlist and restart the controller, then DELETE AND RECREATE this resource.")
 }
 
 func UpdateFailed(detail string) metav1.Condition {
-	return permanentVerbFailure(ReasonUpdateFailed, "update", detail)
+	// An update refusal does not imply nothing exists: the resource was created, so recreating it would
+	// be the wrong advice. Only the remedy differs from CreateFailed.
+	return permanentVerbFailure(ReasonUpdateFailed, "update", detail,
+		"Correct the endpoint allowlist and restart the controller; the external resource exists and need not be recreated.")
 }
 
-func permanentVerbFailure(reason, verb, detail string) metav1.Condition {
+// permanentVerbFailure's message states that NOTHING retries the verb on its own, not merely that the
+// verb will not be retried: the allowlist is read at process start, so correcting it clears nothing
+// until the operator acts. The remedy is passed in because it differs per verb. The detail is the
+// controller's own refusal text; no vendor response text belongs here (#334).
+func permanentVerbFailure(reason, verb, detail, remedy string) metav1.Condition {
 	msg := "the " + verb + " request will not be retried because it cannot succeed as declared"
 	if detail != "" {
-		msg = msg + ": " + detail
+		msg = msg + ": " + strings.TrimRight(detail, ".")
 	}
+	msg = msg + ". THIS WILL NOT CLEAR ON ITS OWN. " + remedy
 	return metav1.Condition{
 		Type:               condition.TypeReady,
 		Status:             metav1.ConditionFalse,
