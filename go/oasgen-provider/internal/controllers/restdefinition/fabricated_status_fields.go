@@ -3,7 +3,6 @@ package restdefinition
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -73,14 +72,14 @@ func statusFieldsDefaultedCondition(kind string, fields []string) rtv1.Condition
 	}
 }
 
-// declaredStatusFields returns the distinct names the generator builds the status schema from:
-// identifiers, then additionalStatusFields. It mirrors oas2jsonschema's unexported statusFieldsFor (the
-// package boundary keeps it from being called here), de-duplicated because a name present in both stanzas
-// is ONE property in the schema and one warning, so counting it twice would overstate what was checked.
+// declaredStatusFields returns the DISTINCT declared status field names. The enumeration itself is
+// oas2jsonschema.StatusFieldsOf, the one the generator builds the status schema from; only the
+// de-duplication is added here, because a name in both stanzas is ONE property and one warning, so
+// counting it twice would overstate what was checked.
 func declaredStatusFields(identifiers, additional []string) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, n := range slices.Concat(identifiers, additional) {
+	for _, n := range oas2jsonschema.StatusFieldsOf(identifiers, additional) {
 		if !seen[n] {
 			seen[n] = true
 			out = append(out, n)

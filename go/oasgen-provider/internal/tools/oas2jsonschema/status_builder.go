@@ -282,7 +282,15 @@ func statusFieldsFor(rc *ResourceConfig) []string {
 	if rc == nil {
 		return nil
 	}
-	return slices.Concat(rc.Identifiers, rc.AdditionalStatusFields)
+	return StatusFieldsOf(rc.Identifiers, rc.AdditionalStatusFields)
+}
+
+// StatusFieldsOf is the ONE place that answers "which status fields did a definition declare": the
+// identifiers, then the additionalStatusFields, not de-duplicated (a name in both stanzas appears twice).
+// statusFieldsFor delegates here, and the controller calls it for the StatusFieldsResolved denominator
+// (issue 1136), so the count and the generator cannot enumerate different sets.
+func StatusFieldsOf(identifiers, additionalStatusFields []string) []string {
+	return slices.Concat(identifiers, additionalStatusFields)
 }
 
 // statusFieldPath names where a status-field warning came from, so the rendered message locates itself.
