@@ -78,21 +78,9 @@ type reasonRow struct {
 	Type    string `json:"type"`
 	Status  string `json:"status"`
 	Verdict string `json:"verdict"`
-	// Terminal means no retry, reconcile or passage of time clears the condition: it takes a human or a
-	// change to the definition, the host policy or the API (see condition.go, ReasonCreateFailed and
-	// ReasonAuthorizationDenied). It does NOT mean "the controller stops requeueing".
-	//
-	// "A retry succeeds after someone fixes the cause" does NOT make a reason non-terminal: the person
-	// fixing it is what cleared it, not the controller. AuthorizationDenied is the worked example:
-	// "the refusal is a decision about this credential rather than a limit that clears", so rotating the
-	// secret is a human act and the reason is terminal. CreateFailed is the same: only an operator edit
-	// to the allowlist or document clears it. CorrelationTokenMissing is the real near-miss: failed, but
-	// NOT terminal, because the controller can resolve it on its own.
-	//
-	// A consumer's Helm wait keys on this, so a wrong value either hangs a doomed install or fails a
-	// recoverable one.
-	Terminal bool   `json:"terminal"`
-	Writer   string `json:"writer"`
+	// There is no terminal field: v1 rows carry exactly reason, type, status, verdict, writer (plus clearsBy
+	// when status is not True). What was `terminal` is defined and tabulated in docs/ready-reasons.md.
+	Writer string `json:"writer"`
 }
 
 func (r reasonRow) key() string { return r.Type + "/" + r.Reason }
@@ -482,8 +470,8 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		"ResolverDigestRecorded/DigestFieldAbsent":      {"unevaluated", false},
 	}
 	for k, p := range pinned {
-		if r, ok := have[k]; !ok || r.Verdict != p.v || r.Terminal != p.t {
-			t.Errorf("%s: pinned verdict %s/terminal=%v, table has %+v", k, p.v, p.t, r)
+		if r, ok := have[k]; !ok || r.Verdict != p.v {
+			t.Errorf("%s: pinned verdict %s, table has %+v", k, p.v, r)
 		}
 	}
 	// Names that are NOT condition reasons must stay out.

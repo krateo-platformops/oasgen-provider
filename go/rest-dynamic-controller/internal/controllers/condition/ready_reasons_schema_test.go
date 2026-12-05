@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ type schemaFile struct {
 const (
 	wantReadyRows    = 28
 	wantNonReadyRows = 17
-	wantUndetermined = 19
+	wantUndetermined = 17
 )
 
 func loadSchemaFile(t *testing.T) schemaFile {
@@ -108,34 +109,40 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 		t.Fatalf("%d rows across both sections, want %d: the iff check would measure the wrong set",
 			len(rows), wantReadyRows+wantNonReadyRows)
 	}
-	valid := map[string]bool{"controller": true, "spec": true, "outside": true, "deliberate": true}
-	var nonTrue, withClearsBy, trueRows int
+	valid := map[string]bool{"controller": true, "spec": true, "metadata": true, "outside": true, "deliberate": true, "undetermined": true}
+	var nonTrue, withClearsBy, trueRows, undet int
 	for _, r := range rows {
-		_, undetermined := f.Undetermined[r.key()]
+		_, listed := f.Undetermined[r.key()]
 		switch {
 		case r.Status == "True":
 			trueRows++
 			if r.ClearsBy != nil {
 				t.Errorf("%s has status True and must not carry clearsBy (has %q)", r.key(), *r.ClearsBy)
 			}
-			if undetermined {
+			if listed {
 				t.Errorf("%s is listed in _undetermined but is status True", r.key())
-			}
-		case undetermined:
-			nonTrue++
-			// An undetermined row carries NO clearsBy: the value is unknown, not a fifth value.
-			if r.ClearsBy != nil {
-				t.Errorf("%s is listed in _undetermined and must not also carry clearsBy %q", r.key(), *r.ClearsBy)
 			}
 		default:
 			nonTrue++
 			if r.ClearsBy == nil {
-				t.Errorf("%s has status %s and no clearsBy; give it one or list it in _undetermined with the reason", r.key(), r.Status)
+				t.Errorf("%s has status %s and no clearsBy", r.key(), r.Status)
 				continue
 			}
-			withClearsBy++
 			if !valid[*r.ClearsBy] {
-				t.Errorf("%s has clearsBy %q, not one of controller|spec|outside|deliberate", r.key(), *r.ClearsBy)
+				t.Errorf("%s has clearsBy %q, not one of controller|spec|metadata|outside|deliberate|undetermined", r.key(), *r.ClearsBy)
+			}
+			// BOTH DIRECTIONS: undetermined <=> listed in _undetermined.
+			isUndet := *r.ClearsBy == "undetermined"
+			if isUndet && !listed {
+				t.Errorf("%s has clearsBy undetermined but is not named in _undetermined", r.key())
+			}
+			if !isUndet && listed {
+				t.Errorf("%s is named in _undetermined but has clearsBy %q", r.key(), *r.ClearsBy)
+			}
+			if isUndet {
+				undet++
+			} else {
+				withClearsBy++
 			}
 		}
 	}
@@ -144,9 +151,9 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 			t.Errorf("_undetermined[%s] must start with \"undetermined: \" and give one sentence of why", k)
 		}
 	}
-	// DENOMINATOR: 8 True rows, 37 non-True rows, of which 18 carry a derived clearsBy and 19 are undetermined.
-	if trueRows != 8 || nonTrue != 37 || withClearsBy != 37-wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d with clearsBy; want 8, 37, %d", trueRows, nonTrue, withClearsBy, 37-wantUndetermined)
+	// DENOMINATOR: 8 True rows, 37 non-True rows, of which 20 carry a derived value and 17 are undetermined.
+	if trueRows != 8 || nonTrue != 37 || withClearsBy != 37-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 8, 37, %d, %d", trueRows, nonTrue, withClearsBy, undet, 37-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}
@@ -187,6 +194,9 @@ func TestDecidedClearsByValues(t *testing.T) {
 		"Ready/AuthorizationDenied":           "outside",
 		"Synced/AuthorizationDenied":          "outside",
 		"Synced/ReconcilePaused":              "deliberate",
+		"Synced/ManagementPolicyInvalid":      "metadata",
+		"Synced/DeletionPolicyInvalid":        "metadata",
+		"Ready/CreateFailed":                  "undetermined",
 	}
 	got := map[string]*string{}
 	for _, r := range f.allRows() {
@@ -214,5 +224,91 @@ func TestDecidedClearsByValues(t *testing.T) {
 	// Status-True rows pinned to NONE (UpdateBodyComplete is the one the schema was extended for).
 	if v, ok := got["UpdateBodyComplete/UpdateBodyComplete"]; !ok || v != nil {
 		t.Errorf("UpdateBodyComplete/UpdateBodyComplete must exist with no clearsBy (ok=%v)", ok)
+	}
+}
+
+// TestRowsHaveExactlyTheV1Keys: five keys, plus clearsBy on a non-True row. A `terminal` key (or any
+// other) fails the validator on the other side. Read from raw maps, so a key the typed structs ignore
+// still counts.
+func TestRowsHaveExactlyTheV1Keys(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "ready-reasons.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Reasons  []map[string]any `json:"reasons"`
+		NonReady []map[string]any `json:"_nonReadyRows"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	rows := append(append([]map[string]any{}, f.Reasons...), f.NonReady...)
+	if len(rows) != wantReadyRows+wantNonReadyRows {
+		t.Fatalf("%d rows, want %d", len(rows), wantReadyRows+wantNonReadyRows)
+	}
+	base := []string{"reason", "status", "type", "verdict", "writer"}
+	for _, r := range rows {
+		want := len(base)
+		if r["status"] != "True" {
+			want++
+		}
+		if len(r) != want {
+			t.Errorf("%v/%v has %d keys, want %d (%v, plus clearsBy iff not True): %v", r["type"], r["reason"], len(r), want, base, r)
+		}
+		for _, k := range base {
+			if _, ok := r[k]; !ok {
+				t.Errorf("%v/%v lacks key %q", r["type"], r["reason"], k)
+			}
+		}
+		if _, ok := r["terminal"]; ok {
+			t.Errorf("%v/%v carries `terminal`, which is not a v1 row key (it is defined in docs/ready-reasons.md)", r["type"], r["reason"])
+		}
+	}
+}
+
+// TestTerminalIsDefinedInTheMarkdown pins the `ours` column of the table that replaced the JSON key, so
+// the information moved rather than vanished. Rows are `| `Type/Reason` | true|false | ... |`.
+func TestTerminalIsDefinedInTheMarkdown(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "ready-reasons.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := string(b)
+	if !strings.Contains(md, "Definition: a reason is terminal when") {
+		t.Errorf("docs/ready-reasons.md no longer states what terminal means")
+	}
+	re := regexp.MustCompile("(?m)^\\| `([A-Za-z]+/[A-Za-z]+)` \\| (true|false) \\|")
+	ours := map[string]string{}
+	for _, m := range re.FindAllStringSubmatch(md, -1) {
+		ours[m[1]] = m[2]
+	}
+	wantTrue := []string{"Ready/DriftNotConverging", "Ready/CreateUnreachable", "Ready/CreateFailed", "Synced/CreateFailed",
+		"Ready/UpdateFailed", "Ready/AuthorizationDenied", "Synced/AuthorizationDenied", "Ready/NoIdentifierRecorded",
+		"Ready/NoCreateVerbDeclared", "Ready/DispatchedButNotObserved", "Ready/CreateNotDeclared"}
+	wantFalse := []string{"Ready/CreateRefusedPersistently", "Ready/SpecChangeNoUpdateVerb", "Ready/SpecChangeOutsideCompareScope",
+		"Ready/CorrelationTokenMissing", "Ready/CreateOutcomeUnanswerable", "Ready/CreateOutcomeUnresolved",
+		"Ready/DeletionWaitsOnCreateOutcome", "Ready/Unavailable"}
+	if len(ours) != len(wantTrue)+len(wantFalse) {
+		t.Fatalf("parsed %d terminal rows from the markdown, want %d", len(ours), len(wantTrue)+len(wantFalse))
+	}
+	f := loadSchemaFile(t)
+	have := map[string]bool{}
+	for _, r := range f.allRows() {
+		have[r.key()] = true
+	}
+	for _, k := range wantTrue {
+		if ours[k] != "true" {
+			t.Errorf("%s: markdown says terminal %q, want true", k, ours[k])
+		}
+	}
+	for _, k := range wantFalse {
+		if ours[k] != "false" {
+			t.Errorf("%s: markdown says terminal %q, want false", k, ours[k])
+		}
+	}
+	for k := range ours {
+		if !have[k] {
+			t.Errorf("markdown terminal table names %s, which is not a row", k)
+		}
 	}
 }

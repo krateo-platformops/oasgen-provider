@@ -11,7 +11,7 @@ It exists so a consumer can test its handling against the code instead of agains
 
 `TestReadyReasonsTableIsComplete` (`internal/controllers/condition/ready_reasons_table_test.go`)
 enumerates the reasons from the code and fails when the table disagrees: a reason added, removed, or
-written with a different `type`, `status` or `writer`. `verdict` and `terminal` are judgements, not
+written with a different `type`, `status` or `writer`. `verdict` is a judgement, not
 derivable from code; the test checks their shape and pins the verdicts the maintainers have decided.
 
 Do not edit the JSON by hand to "fix" a failure without reading what the test says the code does.
@@ -30,8 +30,7 @@ table and updating the two numbers.
 | `type` | the condition Type it is written on |
 | `status` | `True`, `False`, or `Unknown` (two runtime rows) |
 | `verdict` | `healthy`, `converging`, `failed`, or `unevaluated` |
-| `terminal` | true when only a definition change clears it |
-| `clearsBy` | what clears a reason that is not `True`: `controller`, `spec`, `outside` or `deliberate` (see below). ABSENT on a `True` row, and absent on the rows listed in `_undetermined` |
+| `clearsBy` | what clears a reason that is not `True`: one of six values (see below). ABSENT on a `True` row, present on every other row |
 | `writer` | `RDC` if the literal is defined here, `runtime` if in `unstructured-runtime` |
 
 `writer` says who DEFINES the reason, not who calls it: this controller also sets the runtime's
@@ -45,22 +44,73 @@ table and updating the two numbers.
   (28 rows). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`; 17 rows)
   lives in `_nonReadyRows` with the same key shape and its real `type`, so that a later schema version that
   admits non-Ready types is a move and not a rewrite. The census test reads both sections.
-* `clearsBy` is present if and only if `status != "True"` (37 rows across both sections), with one exception
-  stated below. The vocabulary is shared with every other writer's file:
+* `clearsBy` is present if and only if `status != "True"` (37 rows across both sections). Six values, anything
+  else is rejected; the first four and `deliberate` are shared with every other writer's file:
   * `controller`: a later pass can clear it with nothing else changing (retries, backoff, convergence).
   * `spec`: needs an edit to a Krateo object's spec, this object or one it is defined by (a RestDefinition
-    edit counts for a reason written on a generated CR).
+    edit counts for a reason written on a generated CR). Bumps `metadata.generation`.
+  * `metadata`: needs an edit to the object's annotations or labels. Does NOT bump `metadata.generation`.
+    It is separate from `spec` on purpose: a reader expecting a `spec` row to clear through a generation
+    change would never see one for an annotation edit. Do not simplify it back into `spec`.
   * `outside`: needs a change outside Krateo objects: the remote API's state, a credentials Secret's content,
     network, DNS, cert, an external system's permission.
   * `deliberate`: the intended resting state; nothing should clear it.
-* **`_undetermined`** lists the rows (19) whose `clearsBy` the code that writes the reason does not settle,
-  each with one sentence on why. They carry no `clearsBy` rather than a guess, so for them "present iff not
-  `True`" does not hold; the test asserts that exact set. Typical causes: one reason with two real remedies
-  in different classes (`CreateFailed`: change the allowlist, which is `outside`, or name a permitted host
-  in the definition, which is `spec`), a cause the reason does not constrain (`ObserveFailed`,
-  `ReconcileError`), and a remedy that is an annotation edit, which the `spec` definition does not cover.
+  * `undetermined`: the code that writes the reason does not settle it.
+* **`_undetermined`** names every row (17) whose `clearsBy` is `undetermined`, with its possible routes in one
+  sentence. The relation is both ways: `clearsBy == "undetermined"` if and only if the row is listed there.
+  Typical causes: one reason with two real remedies in different classes (`CreateFailed`: change the
+  allowlist, which is `outside`, or name a permitted host in the definition, which is `spec`), and a cause the
+  reason does not constrain (`ObserveFailed`, `ReconcileError`).
 * `Unavailable` is `controller` (converging) although plumbing's terminal table still lists it as terminal
   until the switch ships.
+
+## `terminal` (no longer a JSON key)
+
+v1 rows have exactly five keys (`reason`, `type`, `status`, `verdict`, `writer`) plus `clearsBy` on non-True
+rows, so `terminal` was removed from the JSON. **Definition: a reason is terminal when no retry, reconcile or
+passage of time clears the condition; it takes a human or a change to the definition, the host policy or the
+API.** It does NOT mean the controller stops requeueing. "A retry succeeds after someone fixes the cause" does
+not make a reason non-terminal: the person fixing it is what cleared it. A consumer's Helm wait keys on
+plumbing's terminal table, so a wrong value either hangs a doomed install or fails a recoverable one. It is
+defined here because two fields with the same name and no stated semantics agree only by luck (issue 1144).
+
+The values this file recorded, unchanged by the migration (`ours`), beside plumbing's terminal table at
+v1.128.0 (`plumbing`, Ready rows only). Rows tabulated here are only those where either says `true`.
+
+| row | ours | plumbing |
+|---|---|---|
+| `Ready/DriftNotConverging` | true | true |
+| `Ready/CreateUnreachable` | true | true |
+| `Ready/CreateFailed` | true | true |
+| `Synced/CreateFailed` | true | n/a (Synced) |
+| `Ready/UpdateFailed` | true | true |
+| `Ready/AuthorizationDenied` | true | true |
+| `Synced/AuthorizationDenied` | true | n/a (Synced) |
+| `Ready/NoIdentifierRecorded` | true | true |
+| `Ready/NoCreateVerbDeclared` | true | true |
+| `Ready/DispatchedButNotObserved` | true | true |
+| `Ready/CreateNotDeclared` | true | true |
+| `Ready/CreateRefusedPersistently` | false | true |
+| `Ready/SpecChangeNoUpdateVerb` | false | true |
+| `Ready/SpecChangeOutsideCompareScope` | false | true |
+| `Ready/CorrelationTokenMissing` | false | true |
+| `Ready/CreateOutcomeUnanswerable` | false | true |
+| `Ready/CreateOutcomeUnresolved` | false | true |
+| `Ready/DeletionWaitsOnCreateOutcome` | false | true |
+| `Ready/Unavailable` | false | true |
+
+**OPEN DISCREPANCY, issue 1144: the last eight rows disagree and this migration does not change them.** Our
+`false` was wrong for `CorrelationTokenMissing`, `SpecChangeNoUpdateVerb` and `SpecChangeOutsideCompareScope`
+(terminal per plumbing and the deployed composition rollup), but flipping a value changes what a Helm wait does
+for every consumer, so that is issue 1144's own change, announced on its own. The other five also differ:
+`Unavailable` is deliberately converging (`clearsBy: controller`) until plumbing's step-2 switch ships, and the
+four `CreateOutcome*`/`CreateRefusedPersistently` rows are plumbing-terminal with ours `false`; they are listed
+for 1144 to settle, not decided here. A test pins the `ours` column.
+
+Intended follow-up: derive this table from `conditions.TerminalReadyReasons()` at the pinned module and check
+it in a test. Not buildable today: that function does not exist at plumbing v1.116.0 (RDC's pin) and first
+appears by v1.128.0, so it waits on the plumbing bump (issues 902 and 1093). A test must not import a version
+this module does not pin.
 
 ## `type` must be `Ready` for a parent rollup to see the reason
 
@@ -86,7 +136,7 @@ verdict `unevaluated`. The same reason string can appear on two types with diffe
 * `CreateFailed`, `UpdateFailed`: an endpoint-allowlist refusal (`hostpolicy.ErrEndpointNotPermitted`),
   the only cause and the only call site (`stopOnEndpointRefusal`). Cleared by an operator changing the
   allowlist (operator configuration, not the definition) or by the definition naming a permitted
-  endpoint, so `terminal` is false.
+  endpoint, so it is not a single-remedy reason (`_undetermined`).
 
 * `Unknown` is the one status for which `unevaluated` is legitimate on a `Ready` row: it means the
   controller has no information about readiness, and asserting `converging` would claim progress. A
