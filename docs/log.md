@@ -26,6 +26,82 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-05 — 1.8.5
+
+**A condition the generator sets was being set and then thrown away by the status write — so a feature
+shipped in 1.8.4 was invisible on every RestDefinition in the field.** A consumer measured
+`StatusFieldsResolved` absent on 32 of 32 definitions on a fresh install. It was not unreached; it was
+written to an in-memory object the writer never read.
+
+### A condition set upstream of a status write is no longer discarded (#1124, PR #1125)
+
+`persistStatusWithRetry` writes a **freshly read** object, and `applyTo` took that object's condition list,
+overlaid the snapshot's data fields, and added exactly one condition: `Creating`. **The caller's condition
+list was never consulted**, so anything an upstream step set in the same reconcile was dropped.
+
+`applyTo` now merges the snapshot's conditions onto the target when they are newer than the target's of the
+same type. **The target's own conditions still survive**, which is the property the original code protected
+and which an unconditional merge broke in testing — a stale `Synced=False` read at the top of the reconcile
+would have overwritten a newer `Synced=True` another writer set meanwhile.
+
+The ordering works because `metav1.Time` keeps nanoseconds in memory and is truncated to whole seconds by a
+round-trip through the API server, so a condition set in-process is strictly after anything read back within
+the same second.
+
+> `Note (2026-12-05)` — an existing test **asserted this defect**. It required that a snapshot condition
+> must not be transplanted onto the target, which is strictly stronger than the property that mattered
+> (another writer's condition must survive). Every ordinary defence passed: the behaviour was tested, the
+> test passed, and the comment explained the choice correctly. Only a live-cluster measurement found it.
+> A test that pins a *mechanism* rather than a *property* will defend that mechanism's defects.
+
+`TestCreatePhaseWriteCoversEveryConditionTypeThePackageDeclares` now parses the package for every declared
+condition type and asserts each survives the write, with a control that the enumeration found the known
+constants — so it cannot pass over zero inspected things.
+
+### An identifier behind an `allOf` wrapper is no longer reported missing (#1120, PR #1123)
+
+`allOf` merging happened in `prepareSchemaForCRD`, and only one of two channels over the same document called
+it: the status builder did, the identifier-matchability check did not. **So a property declared behind
+`{"allOf": [{"$ref": "..."}], "nullable": true}` was invisible to the identifier check and visible to the
+status builder.**
+
+On a consumer's 36-kind corpus this accounted for **15 of 16** `IdentifierNotInFindByResponse` warnings. The
+remaining one is genuine: its identifier sits on the findby **envelope** rather than in the item, and
+identifier matching reads items only.
+
+> `Note (2026-12-05)` — the fix reuses the existing merge wholesale rather than writing a second one, which
+> is defensible only because a consumer measured that **no identifier path in their corpus is co-declared at
+> all** — not merely free of type conflicts — with a planted conflict proving the detector could fire. A
+> second merge implementation is what caused this defect.
+
+### A refused create now says it will not clear on its own (#1115 part 1, PR #1126)
+
+`permanentVerbFailure`'s message said the request "will not be retried". **It did not say that nothing would
+ever retry it.** `CreateFailed` now adds that correcting the endpoint allowlist and restarting the controller
+is required, then the resource must be deleted and recreated. `UpdateFailed` gets different wording, because
+an update refusal means the external resource exists and need not be recreated.
+
+### A policy change now lifts a refused create, once (#1115 part 2, PR #1127)
+
+A host-policy create refusal stamps `krateo.io/refused-policy-digest`, a fingerprint of the effective
+allowlist plus the document's hosts. When that digest later differs, the observe reports `ResourceExists:
+false` **once**, so the runtime re-dispatches create. A re-refusal re-stamps, which bounds it to one
+re-dispatch per policy change rather than one per reconcile.
+
+**Every path that cannot tell keeps the refusal:** no stamp (a refusal recorded before this release), no
+client, a client-build error, an empty digest, or equal digests.
+
+> `Note (2026-12-05)` — `AuthorizationDenied` is deliberately **not** covered and stays unclearable. A 403
+> can be lifted by a server-side role grant, which leaves no input this controller can observe, so there is
+> nothing to key on and no timer was invented.
+
+### `prune-census` says its own tests need a build tag (PR #1122)
+
+`go test ./cmd/prune-census/` prints "no test files" and **exits 0**, because both test files carry
+`//go:build unit || integration`. A consumer used that form as the instrument control for a 36-kind fleet
+census and nearly accepted "nothing to run" as a passing control. The package doc now gives both
+invocations with their measured outputs.
+
 ## 2026-12-05 — 1.8.4
 
 **A create refused by operator policy stopped lying about having succeeded — and the fix makes a Helm wait
@@ -56,6 +132,12 @@ distributed over `[0, resync]`.
 
 The path now consults the stored condition first, following `finishObservation`'s existing
 `createUnreachableCondition` precedent. **A spec-change condition still wins**, and that is tested.
+
+> `Known issue (2026-12-05, issue 1115)` — "a spec-change condition still wins" is accurate and is also a
+> defect. On a create-only kind a spec edit is dropped, so `specCond` is non-nil and replaces
+> `Ready=False`/`CreateFailed` with `SpecChangeNoUpdateVerb` — losing the only record that nothing was ever
+> created, which is this fix's own harm through a different door. Whether a spec edit *should* clear a
+> refusal is undecided; the ordering is untouched in 1.8.5. Provenance: a code reading, not a test.
 
 **`AuthorizationDenied` was erased by the same path and nobody had claimed it was.** The general form is
 "any condition the create pass persists can be overwritten by the next Observe", not "the refusal condition
