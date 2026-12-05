@@ -443,13 +443,16 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		v string
 		t bool
 	}{
-		"Ready/DriftNotConverging":            {"failed", true},
-		"Ready/CreateFailed":                  {"failed", true},
-		"Ready/UpdateFailed":                  {"failed", true},
-		"Synced/CreateFailed":                 {"unevaluated", true},
-		"Ready/AuthorizationDenied":           {"failed", true},
-		"Synced/AuthorizationDenied":          {"unevaluated", true},
-		"Ready/UpdateNotDeclared":             {"healthy", true},
+		"Ready/DriftNotConverging":   {"failed", true},
+		"Ready/CreateFailed":         {"failed", true},
+		"Ready/UpdateFailed":         {"failed", true},
+		"Synced/CreateFailed":        {"unevaluated", true},
+		"Ready/AuthorizationDenied":  {"failed", true},
+		"Synced/AuthorizationDenied": {"unevaluated", true},
+		"Ready/UpdateNotDeclared":    {"healthy", false}, // status=True: nothing to clear, so
+		// terminal is a category error here. Mirrored from unstructured-runtime, whose constructor
+		// returns Status: metav1.ConditionTrue (condition.go, UpdateNotDeclared). The runtime owns
+		// this row; this copy is a mirror and the runtime table wins if they ever disagree.
 		"Ready/SpecChangeNoUpdateVerb":        {"failed", false},
 		"Ready/SpecChangeOutsideCompareScope": {"failed", false},
 		"Ready/CreateNotDeclared":             {"failed", true},

@@ -289,7 +289,7 @@
       "type": "Ready",
       "status": "True",
       "verdict": "healthy",
-      "terminal": true,
+      "terminal": false,
       "writer": "runtime"
     },
     {
