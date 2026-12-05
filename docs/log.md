@@ -26,6 +26,217 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-05 — 1.8.3
+
+**Three behaviour changes a consumer can see, and six pieces of tooling that exist because something passed
+a check it should have failed.** The release's own theme is the second group: every one of them was written
+after a green signal turned out to mean nothing.
+
+### A spec edit is reported on two paths that used to assert up-to-date and return (#1079, PR #1080)
+
+`finishObservation` has exactly ONE call site, and `assessSpecChange` lives inside it. Two observe paths
+returned **before** it: a kind declaring **neither `get` nor `findby`** (which read `AssumedUpToDate`), and
+any kind whose observe call returns a **nil response body** — a 204 or 304. On both, a kind with no update
+verb got an edit that was unsendable AND unreported: `Ready=True`, forever.
+
+Both now run the assessment. **`ResourceUpToDate` is unchanged on both paths, deliberately**: the runtime
+computes `updateWithheld := ResourceExists && !ResourceUpToDate && !May(Update)`, so flipping it would make
+every healthy create-only kind report `UpdateNotDeclared` on every pass. The model followed is the existing
+spec-change path, which also keeps `true` and writes a more specific reason in place of the generic one.
+
+**CONSEQUENCE FOR A ROLLUP, and it is the one thing in this release to pre-register against.** A kind that
+DOES declare an update verb will now also report an edit to a field its update body cannot carry, as
+`SpecChangeOutsideCompareScope` — a new `Ready=False` on previously-green kinds, which core-provider's cdc
+reads as **failed**. That is the verdict `finishObservation`'s tail already gave, so the change makes these
+two paths consistent with every other path rather than inventing behaviour. It is still visible.
+
+**A consumer MEASURED both branches rather than reading them off their documents, and this is the stronger
+of two results they gave me today.** Branch 1 is a declaration fact — a kind declaring neither `get` nor
+`findby` is the path that reads `AssumedUpToDate`, and nothing at runtime changes it: **0 of their 32
+RestDefinitions.** Branch 2 is about what the vendor SENDS, so they probed it:
+
+```
+2026-12-05 06:18-06:19Z, 35 calls, RDC's exact request shape, curl without -L
+  29 of 34 get/findby ops MEASURED   all 200, with a body, application/json; charset=utf-8
+                                     0 non-JSON content types, 0 redirects
+  TeamRepo without its RD Accept     204, 0 bytes
+  5 UNMEASURED, each with a cause    2 no such object in the org (org writes forbidden by scope),
+                                     1 token lacks admin:org_hook, 1 org policy disables deploy keys,
+                                     1 fixture 409, re-runnable
+```
+
+**So branch 2 is 0 of 29 measured, not 0 of 34**, and the five gaps are named rather than folded into the
+zero. **The redirect question is settled the same way: 0 redirects measured, so RDC's host policy on
+redirects never came into play here** — which was a divergence between the probe and the real client that
+would otherwise have been left as an assumption.
+
+**TeamRepo is now the measured example rather than the suspected one.** GitHub's check-team-repo `GET`
+answers **204 with 0 bytes** when the request omits `Accept: application/vnd.github.v3.repository+json`,
+and 200 with a body when it is sent. **That kind sits on branch 2 and is kept off it by a request header**,
+which is a thing a future edit to a RestDefinition could silently undo.
+
+**An earlier conclusion from a different fleet was withdrawn today for exactly the flaw this probe avoids**:
+it was computed from the OAS's DECLARATION of what a GET returns, where `returned(f)` is decided by what the
+vendor actually sends. Their vendor returns `nodecidr` for a declared `nodeCidr`, permanently. **No census
+of documents can answer this question**, which is why the number above has a timestamp on it.
+
+**And an empty 200 body can never reach branch 2**: `restclient.go` errors on an empty body whose status
+requires one, naming the status. `statusAllowsEmpty` is exactly 204/205/304.
+
+### Generated CRD categories are fixed constants, never the kind, and never `rc` (#1082, PR #1084)
+
+    before   [lower(kind), "restresources", "rr"]   and   [lower(kind), "restconfigs", "rc"]
+    after    ["restresources", "rdr"]               and   ["restconfigs", "rdc"]
+
+**This fixes something that has been broken since at least 0.40.0 — roughly a hundred releases — and the
+measurement is the reason the fix is shaped this way.** A consumer measured it on kind with the categories
+as the single variable, kubectl v1.36.2:
+
+    BEFORE   get rr            the 2 Labels                        <- expansion works
+             get rc            the 2 LabelConfigurations, NOT replicationcontrollers
+             get label -o name BOTH kinds
+             every by-name get rc 1, "error: you must specify only one resource"
+    AFTER    all resolve to the single kind; the qualified plural was clean in BOTH phases
+
+**So `kubectl get <kind> <name>` has never worked for a generated kind**, for any name — not a NotFound, a
+refusal, because the per-kind category expanded to two resource types and kubectl will not do a by-name get
+across more than one. **And `kubectl get rc` returned Krateo config objects instead of
+`replicationcontrollers`** on a cluster where core RCs exist, from 46 generated CRDs, on every cluster that
+installs any generated provider.
+
+**The cost was measured as zero before the change was made, not assumed.** One consumer grepped three repos
+for bare `kubectl get <kind>` forms and found none; a second found several in public docs and read the
+change as a FIX rather than a cost; core-provider found no reader of category strings in their Go sources —
+after self-correcting a `\b`-pattern zero that had been an instrument failure. In this repo nothing reads
+these strings back: `"rc"`, `"rr"`, `restconfigs` and `Categories` have zero non-test, non-generator hits,
+and `restresources`'s two are the unrelated `composition.krateo.io/restresources-still-exist-finalizer`.
+
+**What a denylist could never have covered, and why this is by construction**: the same census found
+category `kyverno` (19 kyverno.io CRDs) shadowing `kyvernoes.composition.krateo.io`, and `authn` shadowing
+`authns.composition.krateo.io` — two other parties' CRDs colliding with each other.
+
+**Migration: none beyond the CRD update**, which changes `spec.names.categories` in place and touches no CR.
+Old categories persist on a cluster until its CRD chart is upgraded there.
+
+### A bare `oneOf`/`anyOf` keeps its description and warns when flattened (#563, PR #1092)
+
+**#563's premise was stale and the issue is corrected rather than closed quietly.** It reported, on 0.56.0,
+that a scalar `oneOf` renders as `{"type": "object", ...}` so the apiserver refuses every value the vendor
+accepts. **That is no longer true**: plumbing's crdgen already degrades a true union to a typeless
+`x-kubernetes-preserve-unknown-fields` node, gated on the apiserver's own validator, so the three shapes
+were already admitted. Measured on kind by the consumer who filed it: 16 of 16 arms pass, `"High"`, `3` and
+`["a","b"]` all admitted, and the create body preserves each JSON type (raw `"value":3`).
+
+**What was actually lost is what this release fixes**: the `description` beside the `oneOf`, and the absence
+of any warning when a union is flattened. The warning goes to render `GenerationWarnings`, a live channel.
+
+Three decisions worth knowing: a **typed parent** carrying `oneOf` variants renders exactly as before and
+those variants are still dropped silently (a separate concern; a consumer's scan of 3004 schema nodes found
+**zero** such cases in their assets, with 1219 typed nodes as the control); `integer|number` collapses to
+`number` rather than degrading, because an any-value would wrongly accept strings; and `integer|string`
+becomes `x-kubernetes-int-or-string` via crdgen.
+
+**THE LOOSENESS IS REAL AND HAS A MEASURED COST, recorded here because it is not fixed.** A typeless node
+admits **any** JSON, so an object and a boolean are admitted where the vendor's contract allows only three
+shapes (`null` is refused, by `required`). On a real create the vendor answers 422, and the controller then
+retries: **36 POSTs in 961 s, bursts of 6, restarting at every ~150-178 s resync, with no decay — about 120
+failing requests per hour against a quota shared across clusters**, indefinitely, until a human edits the
+value. That measurement also answers the open question on #768 (the retry budget resets; it is unbounded).
+
+**And an `x-kubernetes-validations` rule cannot fix it from the CRD.** Measured: the apiserver refuses ANY
+CEL rule on a typeless `preserve-unknown-fields` node — *"unable to convert structural schema to CEL
+declarations"* — including a rule of just `true`, and a rule on the parent cannot compile because CEL does
+not expose a typeless property at all (`undefined field 'value'`). **The cost budget is never reached; the
+refusal is categorical.** So restoring the vendor's contract needs a crdgen change or vendor-side validation
+in RDC, neither of which is in this release.
+
+### Six pieces of tooling, each written because a green signal meant nothing
+
+**`hack/instrument-traps.py` (PR #1091)** lints `hack/` and `.github/` for four CLI patterns that return a
+silent zero or a wrong number, three of them implemented:
+
+    git grep -E '\bX\b'            0 matches, no error -- POSIX ERE has no \b
+    git grep -c X ref -- p | $2    with a ref the output is ref:path:count, so $2 is the PATH
+    gh run list --commit <short>   0 runs; needs the full 40 hex chars
+
+**It exists because the first of those bit three times in one session despite being the first entry in the
+author's own notes.** A note needs you to remember at the moment you type the command; a lint does not. The
+fourth pattern (`perl -p` with a non-global `s///`, which fires once per LINE and so rewrites both a value
+and the comparison that reads it) was **left out deliberately**: it cannot be made precise statically, and a
+lint people learn to ignore is worse than none.
+
+**`hack/retracted-targets-are-not-retracted.py` (PR #1089)** fails a PR where a `use:` target in
+`retracted-versions.yaml` is itself retracted — an entry retracting X while pointing at a Y that someone
+retracted later, in a different entry. Both entries read correctly alone; the defect lives only in their
+relationship. **It parses YAML rather than matching text**, because this file's `use:` values are a measured
+mix of quoted and bare scalars (9 and 5), so a regex would have agreed with the right answer for the wrong
+reason.
+
+**Both of those checks run their own falsifier BEFORE reporting**, and a failure of the falsifier is VOID
+rather than clean. A structural check that inspects nothing is indistinguishable from one that found
+nothing, and a gate that cannot fail is worth less than no gate because it reports success.
+
+**Two wiring tests (PRs #1077, #1087)**, each closing a hole where deleting a line left CI green: the Update
+path's prune announcement (#972's whole subject is silent field loss) and Observe's latched-inferred-absence
+report (#1078). **The second reaches the latch through five real observes rather than seeding the count** —
+seeding would have proven nothing about whether the real path can reach that state, which is the mistake
+that put `SpecChangeUnconfirmable` into two pre-releases and then out of the 1.8.2 tag.
+
+**`release-sweep.sh` arm 0 (PR #1081)** splits 403 from 404, because the sweep reduced every probe to "is it
+200?" and so could not tell a package it cannot see from a version that was never published. That is not
+hypothetical: 0.33.0 and 0.34.0 were "verified" against `charts/rest-dynamic-controller`, a package that has
+never existed. **The first version of that arm printed "NO SUCH PACKAGE" on a 403 and was caught before
+shipping** — a published package with `visibility=private` answers 403 identically, so the label would have
+turned "I may not look" into a false claim about someone else's naming. **And the arm's falsifier now runs
+FIRST**: the previous order printed five apparent results before asking whether the instrument could say no.
+
+**The shared-workflow pin moved 63 commits forward to 3.5.1 (PR #1086)**, after a per-workflow contract
+audit rather than a changelog read. That audit is the reason the pin exists: `release-oci`'s `dry_run`
+default became `auto`, which resolves **by event** — a tag push publishes, every other event is a dry run.
+**This repo publishes its pre-release charts by dispatch**, so inheriting `auto` would have made every
+future rc dispatch run green and push nothing: the 0.91.0 shape again, a successful-looking run that
+released nothing. The call now passes `dry_run` explicitly, and `|| 'false'` rather than `|| ''` because
+that workflow refuses an empty value before anything is built, deliberately.
+
+### Two records corrected rather than left standing
+
+**`main.go`'s audit comment said the scope mismatch went unnoticed "which is why the rows arrived correctly"
+— an assertion of a verification nobody had run** (PR #1083). It now cites a dated run: `acmp` on demo,
+2026-12-02 08:06-08:08Z, rdc 0.90.0, one `rest.write` for the create (POST 201) and one for the delete
+(DELETE 204), both in `krateo_audit` with `event.name=audit`, joined to snowplow's records on
+`(uid, generation)`. **The clause was right all along**; the earlier "zero rows ever" reading was correct
+AND compatible with it, because that fleet had only just gained `OTEL_LOGS_ENABLED` and `emitAudit` fires
+only on an external write.
+
+**`retracted-versions.yaml`'s dated `use:`-target verification covered 11 entries and SEVEN targets; the
+file now has 12 and EIGHT** (PR #1088). 1.8.0's retraction added `use: "1.8.1"` after that probe ran.
+Nothing was wrong with the older run — **it was true of a smaller file**, which is the failure mode that
+section exists to name: a count written into prose does not follow the list it counts. Re-run: all eight
+pull, `99.99.99` absent as the control, one `helm show chart` per version written longhand rather than in a
+loop. **The re-run is recorded as WEAKER than what it refreshes**, above the numbers rather than after them:
+it is single-sourced, where the 2026-11-29 result had a fleet's independent tag enumeration beside it.
+
+### Also in this release
+
+A CODEOWNERS file naming the `maintainers` team (the team was verified to hold `push` on this repository, so
+the entry takes effect rather than sitting inert).
+
+### Dependencies
+
+`unstructured-runtime` unchanged at **v1.43.1**. `provider-runtime` unchanged at **v1.27.0**. RDC's
+`plumbing` unchanged at **v1.116.0** — which matters, because **v1.121.0 adds its own `CapNotes` Event-note
+clamp that would stack with RDC's own** (#1093, filed as a hazard for whoever bumps next, not a current
+defect: `CapNotes` has 0 occurrences in v1.116.0).
+
+### Not in this release
+
+**#768** — a deterministic 4xx create refusal is retried in unbounded bursts, ~120 requests/hour per CR.
+**#1058** — the `CannotInitializeManagedResource` event truncates at 1024 bytes and the cut lands on the
+newest clause. **#724** — the stuck latch reports without a followable remedy. **#1049** — the delete path
+still uses two deprecated runtime calls. **#1090** — a findby query parameter sharing a name with a spec
+field is sent as a list FILTER, so a vendor-side change to that property makes findby miss the resource and
+the controller re-create it; a consumer has excluded four GitHub filters by hand rather than ship the hazard.
+
 ## 2026-12-02 — 1.8.2
 
 **The dropped-edit condition 1.8.1 introduced now reaches the DEFAULT `compareScope`, where it previously
