@@ -122,6 +122,21 @@ func (g *OASSchemaGenerator) matchability() matchabilityResult {
 		return indeterminate(IndeterminateEnvelopeAmbiguous)
 	}
 
+	// Resolve allOf before looking identifiers up (issue 1120). The status builder reads this same
+	// response through prepareSchemaForCRD, which merges allOf; this path read it raw, so a property
+	// declared behind `{"allOf":[{"$ref":...}],"nullable":true}` was visible to one and invisible to the
+	// other, and the warning claimed an identifier was absent that the generated status carries.
+	//
+	// Done HERE and not inside extractRawResponseSchemaForAction: that extractor is deliberately raw,
+	// and its other caller (the identifiersMatchPolicy check) reads collection shape from it.
+	// prepareSchemaForCRD mutates in place, so it runs on a copy. unwrapFindByItems already returns
+	// copies; the explicit deepCopy keeps that from being load-bearing.
+	item = item.deepCopy()
+	if perr := prepareSchemaForCRD(item, g.generatorConfig); perr != nil {
+		// A schema that could not be fully resolved cannot establish absence.
+		return indeterminate(IndeterminateResponseUnreadable)
+	}
+
 	policy := strings.ToUpper(findBy.IdentifiersMatchPolicy)
 	var missing []string
 	for _, identifier := range identifiers {
