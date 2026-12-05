@@ -120,6 +120,12 @@ func prepareSchemaForCRDWithVisited(
 		var mergedRequired []string
 		var mergedEnum []interface{} // This is the case where there are only enum values and no properties
 
+		// Read BEFORE the loop: the loop inherits a Type into schema.Type, after which "had no type of its
+		// own" can no longer be told from "was typed".
+		wrapperUntyped := len(schema.Type) == 0
+		allMembersNullable := true
+		members := 0
+
 		for _, allOfSchema := range schema.AllOf {
 			// Recursively prepare each schema within the allOf list
 			if err := prepareSchemaForCRDWithVisited(ctx, allOfSchema, guard, visited, depth+1); err != nil {
@@ -128,6 +134,10 @@ func prepareSchemaForCRDWithVisited(
 
 			// Merge from the child schema
 			if allOfSchema != nil {
+				members++
+				if !allOfSchema.Nullable {
+					allMembersNullable = false
+				}
 				mergedProperties = append(mergedProperties, allOfSchema.Properties...)
 				mergedRequired = append(mergedRequired, allOfSchema.Required...)
 				if len(allOfSchema.Enum) > 0 && len(allOfSchema.Properties) == 0 {
@@ -148,6 +158,16 @@ func prepareSchemaForCRDWithVisited(
 					}
 				}
 			}
+		}
+
+		// NULLABILITY DECLARED ON THE MEMBERS (issue 1129). `{allOf: [{$ref: X}]}` with X declaring
+		// `nullable: true` is the usual way a vendor wraps a $ref, and the merge used to copy a member's
+		// properties, required and type but not its nullability -- so the document said null was legal and
+		// the CRD refused it. A null is valid against an allOf only if EVERY branch admits it, and the
+		// wrapper's own constraints must too: a wrapper with a type of its own and no `nullable` does not,
+		// so it is left alone. An explicit `nullable: true` on the wrapper is untouched (#1104).
+		if wrapperUntyped && members > 0 && allMembersNullable {
+			schema.Nullable = true
 		}
 
 		// Append the merged properties to the original schema
