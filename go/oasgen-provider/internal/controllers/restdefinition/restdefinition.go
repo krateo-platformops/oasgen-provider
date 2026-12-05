@@ -2615,18 +2615,35 @@ func snapshotStatus(cr *definitionv1alpha1.RestDefinition) statusSnapshot {
 	return statusSnapshot{status: *cr.Status.DeepCopy()}
 }
 
-// applyTo writes the snapshot's data fields onto target and merges a Creating condition.
+// applyTo writes the snapshot's data fields onto target, merges the snapshot's conditions into it, and
+// merges a Creating condition.
 //
 // Idempotent and derives nothing from target except its conditions, because persistStatusWithRetry runs
 // this once per write attempt and once more to mirror onto the caller's copy.
+//
+// CONDITIONS ARE MERGED IN BOTH DIRECTIONS (issue 1124). target is a freshly read object, so its list is
+// the base: replacing it wholesale would discard a condition another writer set between our read and this
+// write (provider-runtime is an active second writer, #579). But the snapshot's list is ALSO consulted,
+// because an upstream step that did cr.SetConditions(...) before the snapshot was taken expects it to be
+// persisted -- before this, StatusFieldsResolved was set and then silently dropped on every definition.
+//
+// A snapshot condition is merged onto target only when it is NEWER than target's condition of the same
+// type (or target has none). The snapshot also holds conditions cr was READ with at the top of the
+// reconcile; those are stale by now, and an unconditional merge would let a stale Synced=False overwrite a
+// newer Synced=True another writer set meanwhile -- the very clobber the paragraph above exists to avoid.
+// A condition an upstream step set has a LastTransitionTime of now, so it wins; a stale read copy has the
+// time it was read with, which is not after what the server holds. A re-application is skipped because
+// the condition is then no longer newer than itself, so applying twice equals applying once.
 func (cs statusSnapshot) applyTo(target *definitionv1alpha1.RestDefinition) {
 	next := *cs.status.DeepCopy()
-	// Conditions come from the TARGET, not the snapshot. target is a freshly read object, so replacing
-	// its condition list wholesale would discard one another writer set between our read and this write.
-	// The data fields are this phase's to own; the condition list is shared, so it is merged into rather
-	// than overwritten.
 	next.ConditionedStatus = target.Status.ConditionedStatus
 	target.Status = next
+	for _, c := range cs.status.Conditions {
+		// GetCondition yields a zero LastTransitionTime for an absent type, so absent also counts as older.
+		if c.LastTransitionTime.After(target.GetCondition(c.Type).LastTransitionTime.Time) {
+			target.SetConditions(c)
+		}
+	}
 	target.SetConditions(rtv1.Creating())
 }
 

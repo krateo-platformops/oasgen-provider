@@ -109,7 +109,8 @@ func TestCreatedStatusSnapshotIsTakenByValue(t *testing.T) {
 func TestCreatedStatusApplyToMergesConditionsRatherThanReplacing(t *testing.T) {
 	cr := restDefinitionForStatusTest()
 	cr.Status = fullyPopulatedStatus()
-	// A condition on the SNAPSHOT that must not be transplanted onto the target.
+	// A condition the caller set upstream of the write. Since issue 1124 it IS carried onto the target,
+	// merged alongside what the target holds (see status_conditions_carry_test.go).
 	cr.Status.ConditionedStatus = rtv1.ConditionedStatus{Conditions: []rtv1.Condition{{
 		Type: "FromTheSnapshot", Status: "True", LastTransitionTime: metav1.Now(), Reason: "Snapshot",
 	}}}
@@ -128,8 +129,8 @@ func TestCreatedStatusApplyToMergesConditionsRatherThanReplacing(t *testing.T) {
 
 	assert.True(t, types["SetByAnotherWriter"],
 		"a condition another writer set must survive; replacing the list would clobber it")
-	assert.False(t, types["FromTheSnapshot"],
-		"the snapshot's own conditions must not be transplanted onto a freshly read object")
+	assert.True(t, types["FromTheSnapshot"],
+		"a condition the caller set upstream must be carried (issue 1124), merged rather than replacing")
 	assert.NotEmpty(t, target.Status.Conditions, "applyTo must still merge its own Creating condition")
 
 	// And the data fields still land.
