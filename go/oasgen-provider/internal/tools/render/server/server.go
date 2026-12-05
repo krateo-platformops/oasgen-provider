@@ -336,6 +336,10 @@ func warning(err error) Problem {
 		p.Field = ge.Path
 	case errors.As(err, &ve):
 		p.Field = ve.Path
+	default:
+		if path, ok := oas2jsonschema.PathOf(err); ok {
+			p.Field = path
+		}
 	}
 	return p
 }
