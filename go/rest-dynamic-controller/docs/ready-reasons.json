@@ -1,4 +1,5 @@
 {
+  "writer": "RDC",
   "_census": {
     "files_searched": 139,
     "files_eligible": 139,
@@ -11,140 +12,45 @@
       "runtime: metav1.Condition literals with a Reason key outside the runtime condition package (must be none)"
     ]
   },
-  "reasons": [
-    {
-      "reason": "Pending",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "converging",
-      "terminal": false,
-      "writer": "RDC"
-    },
-    {
-      "reason": "Updating",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "converging",
-      "terminal": false,
-      "writer": "RDC"
-    },
-    {
-      "reason": "CreateRefusedPersistently",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": false,
-      "writer": "RDC"
-    },
-    {
-      "reason": "DriftNotConverging",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": true,
-      "writer": "RDC"
-    },
-    {
-      "reason": "SpecChangeNoUpdateVerb",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": false,
-      "writer": "RDC"
-    },
-    {
-      "reason": "SpecChangeOutsideCompareScope",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": false,
-      "writer": "RDC"
-    },
-    {
-      "reason": "CreateUnreachable",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": true,
-      "writer": "RDC"
-    },
-    {
-      "reason": "CreateFailed",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": true,
-      "writer": "RDC"
-    },
+  "_fields": {
+    "reasons": "Ready rows ONLY, by definition. A consumer may reject any row here whose type is not Ready.",
+    "_nonReadyRows": "Every non-Ready row, with the same key shape and its real type. Readers ignore every _-prefixed key; if a later schema version admits non-Ready types this section moves into reasons.",
+    "writer": "Who defines the reason. Top level: the writer whose file this is (RDC); per row, RDC when the literal is defined here and runtime when it is in unstructured-runtime.",
+    "clearsBy": "Present if and only if status is not True, in both sections, EXCEPT for the rows listed in _undetermined, which carry none because the code does not settle the value. controller: a later pass can clear it with nothing else changing. spec: needs an edit to a Krateo object spec, this object or one it is defined by (a RestDefinition edit counts for a reason written on a generated CR). outside: needs a change outside Krateo objects (the remote API state, a credentials Secret content, network, DNS, cert, an external system permission). deliberate: the intended resting state, nothing should clear it.",
+    "clearsBy: Unavailable": "controller. This is the step-2 semantics (converging) even though plumbing v1.128.0 terminal table still lists Unavailable as terminal until the switch ships.",
+    "clearsBy: DriftNotConverging": "spec. The constructor comment states the remedy is a declaration change (usually a responseTransform), and the controller stops issuing the update, so no later pass clears it.",
+    "clearsBy: CorrelationTokenMissing": "spec. Cleared only by someone setting the correlation spec field; the controller does not resolve it itself.",
+    "clearsBy: UpdateBody*": "spec for the three non-True rows. The removed set empties only if the CR stops expressing those keys or the update schema gains them (a RestDefinition edit), and Inspected == 0 with the prune having run means a shape existed and the assembled body was empty, which is a spec state.",
+    "clearsBy: reasons that appear on two types": "AuthorizationDenied is outside on both Ready and Synced; ReconcilePaused is Ready=True (no clearsBy) and Synced=False (deliberate), so they differ in status; CreateFailed and NoCreateVerbDeclared are undetermined on both types.",
+    "_undetermined": "Rows (type/reason) whose clearsBy the code does not settle, each with one sentence on why. They carry no clearsBy; guessing would be worse than saying so."
+  },
+  "_undetermined": {
+    "Ready/Pending": "undetermined: one row, four code paths. An async create in flight clears by itself, but a dependentLookup whose referent never appears (PendingReferent shares this exact type, status and reason) waits until another object is created or the lookup is edited, and the reason cannot tell them apart.",
+    "Ready/CreateRefusedPersistently": "undetermined: the vendor refused the create (a 4xx) for long enough to report, and the code cannot tell a request this CR got wrong (spec) from a refusal that depends on the API's own state (outside); the message says only \"last status N\".",
+    "Ready/CreateFailed": "undetermined: an endpoint-allowlist refusal clears when the operator changes the controller's allowlist (outside Krateo objects) or when the definition names a permitted host (spec); both are real remedies and the code records only that the policy digest changed.",
+    "Synced/CreateFailed": "undetermined: the Synced copy of Ready/CreateFailed (createEndpointRefusedResult writes both), so it has the same two remedies, an allowlist change (outside) or a definition naming a permitted host (spec).",
+    "Ready/UpdateFailed": "undetermined: the same allowlist refusal as CreateFailed with the same two remedies (allowlist change is outside, a definition naming a permitted host is spec); unlike CreateFailed nothing re-drives it when the policy changes.",
+    "Ready/NoIdentifierRecorded": "undetermined: the create reported success but the response carried none of the declared identifiers; whether the fix is a declaration (spec: identifiers or a findby) or the vendor returning them (outside) is not decided anywhere in the code, and the message only says not to delete the resource.",
+    "Ready/NoCreateVerbDeclared": "undetermined: with a findby declared it also becomes Ready if the external resource appears (outside) with no edit, without one only a declared create verb clears it (spec), and the reason is the same in both shapes.",
+    "Synced/NoCreateVerbDeclared": "undetermined: the Synced copy of Ready/NoCreateVerbDeclared, written in the same call with the same message, so the same two shapes (findby: outside or spec; no findby: spec).",
+    "Ready/DispatchedButNotObserved": "undetermined: the message names a mismatched correlation.echoedAt as the \"most likely cause\" (spec), but a vendor slow to list the invocation, or never listing it, is outside, and a later observe that finds the token clears it with no change.",
+    "Ready/ObserveFailed": "undetermined: the runtime writes it for ANY error returned from observe and retries with backoff, so the cause (transient network, a 4xx from a bad spec, a permanent API refusal) is unconstrained by the reason.",
+    "Ready/CreateOutcomeUnanswerable": "undetermined: the runtime says it does not clear by itself and a human must remove the krateo.io/external-create-pending annotation or delete the object, and an annotation edit on this object is neither a spec edit nor a change outside Krateo objects in the shared vocabulary.",
+    "Ready/CreateOutcomeUnresolved": "undetermined: it clears when the existence check finally answers (controller, or outside if the API was down) or when a human removes the marker annotation; the runtime states both routes and the reason does not say which applies.",
+    "Ready/DeletionWaitsOnCreateOutcome": "undetermined: the delete is held until the existence check answers (controller or outside) or a human verifies the external state and removes the marker annotation; the runtime states no single remedy.",
+    "Ready/CreateNotDeclared": "undetermined: raised when the external resource is absent and the definition declares no create verb; it clears if a create verb is declared (spec) or the resource appears externally (outside), and the runtime comment says only that the API's author can change it.",
+    "Synced/ReconcileError": "undetermined: the message is whatever error the reconcile returned, so the cause can be anything (network, a remote 4xx or 5xx, a bad spec) and the reason carries no information about which.",
+    "Synced/ManagementPolicyInvalid": "undetermined: clears when the krateo.io/management-policy annotation is corrected, which is an edit to this object's metadata and not covered by the shared vocabulary's spec definition (an edit to a Krateo object's spec).",
+    "Synced/DeletionPolicyInvalid": "undetermined: clears when the krateo.io/deletion-policy annotation is corrected, an edit to this object's metadata and not covered by the shared vocabulary's spec definition.",
+    "Observed/NoResponseBody": "undetermined: the observe obtained no body (the API answers with a status code alone, or an error path returned none), and nothing in the code says whether that is permanent for the endpoint (a declaration) or a vendor state.",
+    "ResolverDigestRecorded/DigestFieldAbsent": "undetermined: the message offers two remedies, re-apply the RestDefinition so the CRD is regenerated or upgrade the provider that generated it; the first is not an edit to anything and the second is outside Krateo objects."
+  },
+  "_nonReadyRows": [
     {
       "reason": "CreateFailed",
       "type": "Synced",
       "status": "False",
       "verdict": "unevaluated",
-      "terminal": true,
-      "writer": "RDC"
-    },
-    {
-      "reason": "UpdateFailed",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": true,
-      "writer": "RDC"
-    },
-    {
-      "reason": "AuthorizationDenied",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": true,
-      "writer": "RDC"
-    },
-    {
-      "reason": "NoIdentifierRecorded",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": true,
-      "writer": "RDC"
-    },
-    {
-      "reason": "AssumedUpToDate",
-      "type": "Ready",
-      "status": "True",
-      "verdict": "healthy",
-      "terminal": false,
-      "writer": "RDC"
-    },
-    {
-      "reason": "NoCreateVerbDeclared",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": true,
-      "writer": "RDC"
-    },
-    {
-      "reason": "ResourceNotUpToDate",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "converging",
-      "terminal": false,
-      "writer": "RDC"
-    },
-    {
-      "reason": "CorrelationTokenMissing",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
-      "terminal": false,
-      "writer": "RDC"
-    },
-    {
-      "reason": "DispatchedButNotObserved",
-      "type": "Ready",
-      "status": "False",
-      "verdict": "failed",
       "terminal": true,
       "writer": "RDC"
     },
@@ -178,6 +84,7 @@
       "status": "False",
       "verdict": "unevaluated",
       "terminal": false,
+      "clearsBy": "spec",
       "writer": "RDC"
     },
     {
@@ -186,6 +93,7 @@
       "status": "Unknown",
       "verdict": "unevaluated",
       "terminal": false,
+      "clearsBy": "spec",
       "writer": "RDC"
     },
     {
@@ -194,6 +102,7 @@
       "status": "Unknown",
       "verdict": "unevaluated",
       "terminal": false,
+      "clearsBy": "spec",
       "writer": "RDC"
     },
     {
@@ -226,6 +135,195 @@
       "status": "False",
       "verdict": "unevaluated",
       "terminal": true,
+      "clearsBy": "outside",
+      "writer": "RDC"
+    },
+    {
+      "reason": "ReconcileSuccess",
+      "type": "Synced",
+      "status": "True",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ReconcileError",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "ReconcilePaused",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "clearsBy": "deliberate",
+      "writer": "runtime"
+    },
+    {
+      "reason": "ReconcileDeferred",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "clearsBy": "controller",
+      "writer": "runtime"
+    },
+    {
+      "reason": "ManagementPolicyInvalid",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    },
+    {
+      "reason": "DeletionPolicyInvalid",
+      "type": "Synced",
+      "status": "False",
+      "verdict": "unevaluated",
+      "terminal": false,
+      "writer": "runtime"
+    }
+  ],
+  "reasons": [
+    {
+      "reason": "Pending",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "Updating",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "clearsBy": "controller",
+      "writer": "RDC"
+    },
+    {
+      "reason": "CreateRefusedPersistently",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "DriftNotConverging",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "clearsBy": "spec",
+      "writer": "RDC"
+    },
+    {
+      "reason": "SpecChangeNoUpdateVerb",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "clearsBy": "spec",
+      "writer": "RDC"
+    },
+    {
+      "reason": "SpecChangeOutsideCompareScope",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "clearsBy": "spec",
+      "writer": "RDC"
+    },
+    {
+      "reason": "CreateUnreachable",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "clearsBy": "spec",
+      "writer": "RDC"
+    },
+    {
+      "reason": "CreateFailed",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "UpdateFailed",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "AuthorizationDenied",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "clearsBy": "outside",
+      "writer": "RDC"
+    },
+    {
+      "reason": "NoIdentifierRecorded",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "AssumedUpToDate",
+      "type": "Ready",
+      "status": "True",
+      "verdict": "healthy",
+      "terminal": false,
+      "writer": "RDC"
+    },
+    {
+      "reason": "NoCreateVerbDeclared",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
+      "writer": "RDC"
+    },
+    {
+      "reason": "ResourceNotUpToDate",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "converging",
+      "terminal": false,
+      "clearsBy": "controller",
+      "writer": "RDC"
+    },
+    {
+      "reason": "CorrelationTokenMissing",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": false,
+      "clearsBy": "spec",
+      "writer": "RDC"
+    },
+    {
+      "reason": "DispatchedButNotObserved",
+      "type": "Ready",
+      "status": "False",
+      "verdict": "failed",
+      "terminal": true,
       "writer": "RDC"
     },
     {
@@ -234,6 +332,7 @@
       "status": "False",
       "verdict": "converging",
       "terminal": false,
+      "clearsBy": "controller",
       "writer": "runtime"
     },
     {
@@ -242,6 +341,7 @@
       "status": "False",
       "verdict": "converging",
       "terminal": false,
+      "clearsBy": "controller",
       "writer": "runtime"
     },
     {
@@ -250,6 +350,7 @@
       "status": "False",
       "verdict": "converging",
       "terminal": false,
+      "clearsBy": "controller",
       "writer": "runtime"
     },
     {
@@ -282,6 +383,7 @@
       "status": "False",
       "verdict": "failed",
       "terminal": false,
+      "clearsBy": "controller",
       "writer": "runtime"
     },
     {
@@ -321,54 +423,6 @@
       "type": "Ready",
       "status": "True",
       "verdict": "healthy",
-      "terminal": false,
-      "writer": "runtime"
-    },
-    {
-      "reason": "ReconcileSuccess",
-      "type": "Synced",
-      "status": "True",
-      "verdict": "unevaluated",
-      "terminal": false,
-      "writer": "runtime"
-    },
-    {
-      "reason": "ReconcileError",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "terminal": false,
-      "writer": "runtime"
-    },
-    {
-      "reason": "ReconcilePaused",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "terminal": false,
-      "writer": "runtime"
-    },
-    {
-      "reason": "ReconcileDeferred",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "terminal": false,
-      "writer": "runtime"
-    },
-    {
-      "reason": "ManagementPolicyInvalid",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
-      "terminal": false,
-      "writer": "runtime"
-    },
-    {
-      "reason": "DeletionPolicyInvalid",
-      "type": "Synced",
-      "status": "False",
-      "verdict": "unevaluated",
       "terminal": false,
       "writer": "runtime"
     }

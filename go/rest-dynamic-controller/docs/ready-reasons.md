@@ -31,10 +31,36 @@ table and updating the two numbers.
 | `status` | `True`, `False`, or `Unknown` (two runtime rows) |
 | `verdict` | `healthy`, `converging`, `failed`, or `unevaluated` |
 | `terminal` | true when only a definition change clears it |
+| `clearsBy` | what clears a reason that is not `True`: `controller`, `spec`, `outside` or `deliberate` (see below). ABSENT on a `True` row, and absent on the rows listed in `_undetermined` |
 | `writer` | `RDC` if the literal is defined here, `runtime` if in `unstructured-runtime` |
 
 `writer` says who DEFINES the reason, not who calls it: this controller also sets the runtime's
 `Unavailable`, `Creating`, `Available` and `Deleting` itself.
+
+## Shape (migrated to the v1 shape, pending validation by the authn session)
+
+* The top level carries `writer` (`RDC`: whose file this is), `reasons`, `_nonReadyRows`, `_census`,
+  `_fields`, `_undetermined`. A reader ignores every `_`-prefixed key.
+* `reasons` is **Ready-only by definition**: a consumer may reject any row in it whose `type` is not `Ready`
+  (28 rows). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`; 17 rows)
+  lives in `_nonReadyRows` with the same key shape and its real `type`, so that a later schema version that
+  admits non-Ready types is a move and not a rewrite. The census test reads both sections.
+* `clearsBy` is present if and only if `status != "True"` (37 rows across both sections), with one exception
+  stated below. The vocabulary is shared with every other writer's file:
+  * `controller`: a later pass can clear it with nothing else changing (retries, backoff, convergence).
+  * `spec`: needs an edit to a Krateo object's spec, this object or one it is defined by (a RestDefinition
+    edit counts for a reason written on a generated CR).
+  * `outside`: needs a change outside Krateo objects: the remote API's state, a credentials Secret's content,
+    network, DNS, cert, an external system's permission.
+  * `deliberate`: the intended resting state; nothing should clear it.
+* **`_undetermined`** lists the rows (19) whose `clearsBy` the code that writes the reason does not settle,
+  each with one sentence on why. They carry no `clearsBy` rather than a guess, so for them "present iff not
+  `True`" does not hold; the test asserts that exact set. Typical causes: one reason with two real remedies
+  in different classes (`CreateFailed`: change the allowlist, which is `outside`, or name a permitted host
+  in the definition, which is `spec`), a cause the reason does not constrain (`ObserveFailed`,
+  `ReconcileError`), and a remedy that is an annotation edit, which the `spec` definition does not cover.
+* `Unavailable` is `controller` (converging) although plumbing's terminal table still lists it as terminal
+  until the switch ships.
 
 ## `type` must be `Ready` for a parent rollup to see the reason
 

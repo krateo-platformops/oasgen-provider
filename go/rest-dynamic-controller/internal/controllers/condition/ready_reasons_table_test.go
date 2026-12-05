@@ -54,8 +54,12 @@ type censusRecord struct {
 }
 
 type reasonsFile struct {
+	Writer  string       `json:"writer"`
 	Census  censusRecord `json:"_census"`
 	Reasons []reasonRow  `json:"reasons"`
+	// NonReady holds every row whose type is not Ready. `reasons` is Ready-only by definition, so the
+	// census below must see BOTH sections or a moved row would read as "the table lost a reason".
+	NonReady []reasonRow `json:"_nonReadyRows"`
 }
 
 // censusPatterns names what each arm looks for; the JSON carries them so a consumer can see what a
@@ -385,7 +389,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	if err := json.Unmarshal(raw, &rf); err != nil {
 		t.Fatalf("parsing the table: %v", err)
 	}
-	rows := rf.Reasons
+	rows := append(append([]reasonRow{}, rf.Reasons...), rf.NonReady...)
 
 	// ---- Denominator: files that COULD declare a reason, counted by the go tool (a different
 	// instrument from the walk above), versus files the arms actually parsed.
