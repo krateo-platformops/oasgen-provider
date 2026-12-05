@@ -1221,6 +1221,19 @@ type Resource struct {
 	// +kubebuilder:validation:Enum=fullSpec;identifiersAndStatus;updatable
 	// +optional
 	CompareScope string `json:"compareScope,omitempty"`
+	// PruneUpdateBody controls the update-body prune (issue 960): when the CR carries a nested key that the
+	// UPDATE operation's request-body schema does not list and does not require, the controller does not send
+	// it. That keeps a create-only or read-only nested field from riding along on every spec edit.
+	//
+	// ABSENT MEANS TRUE, and the CRD carries NO `default:` on purpose: an apiserver-materialised default is
+	// visible to CEL validation and would permanently satisfy has(self.pruneUpdateBody). Set it to false
+	// ONLY when the vendor tolerates keys its own document does not list and you need them sent.
+	//
+	// Either way the outcome is visible: the UpdateBodyComplete condition on each resource names the paths
+	// that were dropped ("K of M request-body paths"), or says the prune is OFF. Being reconcile behaviour
+	// rather than CRD shape, it is mutable.
+	// +optional
+	PruneUpdateBody *bool `json:"pruneUpdateBody,omitempty"`
 	// ConfigurationFields: the list of fields to use as configuration fields
 	// MUTABLE since this change, on the principle #666 settled: gate on DATA LOSS, not on symmetry.
 	//

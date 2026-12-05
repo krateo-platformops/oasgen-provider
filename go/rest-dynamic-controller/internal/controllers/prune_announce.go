@@ -9,8 +9,11 @@ import (
 
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
+	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	customcondition "github.com/krateo-platformops/rest-dynamic-controller/internal/controllers/condition"
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
 )
 
@@ -113,19 +116,75 @@ func renderPruneMessage(hasEmptied bool, emptiedText string, nRemoved int, remov
 	return fmt.Sprintf("%sThe update request omits %d field(s): %s. %s", head, nRemoved, removedText, tail)
 }
 
-// announcePrune says what the update prune removed, once per change in the removed set, and reports whether
-// it spoke. The convention is remote_only_keys.go's, which is the nearest comparable step: an Event plus a
-// log.Info, edge-triggered by an annotation, never a Ready condition (a reason a consumer does not map
-// holds a parent at Creating for as long as the state lasts, and this state is not unhealthy), and a failure
-// to record the fingerprint never fails the update.
+// announcePrune says what the update prune removed: an Event, once per change in the removed set, plus the
+// UpdateBodyComplete condition (below). It reports whether it spoke an Event. The Event convention is
+// remote_only_keys.go's, which is the nearest comparable step: an Event plus a log.Info, edge-triggered by an
+// annotation, and a failure to record the fingerprint never fails the update.
+//
+// THERE IS A CONDITION, BUT NEVER A Ready ONE, and the second half is the load-bearing part (issue 972). A
+// Ready=False carrying a reason a consumer does not map holds a parent at Creating for as long as the state
+// lasts -- composition-dynamic-controller's krateoEval treats an unrecognised not-True Ready reason as
+// "converging" -- and this state is not unhealthy: a prune is a STEADY state, so "as long as it lasts" is
+// indefinitely. That is why this was an Event only until issue 972. krateoEval reads ONLY a child's Ready
+// condition and skips every other type, so a dedicated type (condition.TypeUpdateBodyComplete) reaches a
+// reader of the CR's status without touching a parent. Do not move it onto Ready, and do not add a Ready
+// reason for it. Unlike the Event it is written on EVERY update, not once per change, because a condition
+// is state, not an announcement; setConditionIfChanged-style guarding keeps it from writing when the
+// message is unchanged.
 //
 // It takes the request configuration so it reads the report from where the builder left it, and it returns
-// nothing the caller could substitute for the body. Silence is the state of "nothing removed"; a removal
-// that later stops clears the stored fingerprint, so if it returns it is announced again.
+// nothing the caller could substitute for the body. Silence on the Event channel is the state of "nothing
+// removed"; a removal that later stops clears the stored fingerprint, so if it returns it is announced again.
 func (h *handler) announcePrune(ctx context.Context, mg *unstructured.Unstructured, conf *restclient.RequestConfiguration, log logging.Logger) bool {
 	if mg == nil || conf == nil {
 		return false
 	}
+	spoke := h.announcePruneEvent(ctx, mg, conf, log)
+	// AFTER the annotation patch above: patchAnnotations rebinds *mg to the server's copy, which would drop
+	// a condition set before it. Update's closing UpdateStatus persists this one.
+	if cond, ok := pruneConditionFor(conf.Pruned); ok {
+		if _, err := setUpdateBodyCondition(mg, cond); err != nil {
+			log.Debug("Could not set the update-body condition", "error", err)
+		}
+	}
+	return spoke
+}
+
+// pruneConditionFor is the whole decision as a VALUE, so a test can assert what the CR receives. ok is false
+// when no update prune applies to this call (no body, no shape), in which case no condition is written.
+func pruneConditionFor(r restclient.PruneReport) (metav1.Condition, bool) {
+	switch {
+	case r.Disabled:
+		return customcondition.UpdateBodyPruneDisabled(), true
+	case !r.Ran:
+		return metav1.Condition{}, false
+	case r.Inspected == 0:
+		return customcondition.UpdateBodyNothingInspected(), true
+	case len(r.Removed) == 0 && len(r.Emptied) == 0:
+		return customcondition.UpdateBodyComplete(r.Inspected), true
+	default:
+		return customcondition.UpdateBodyPruned(r.Removed, r.Emptied, r.Inspected), true
+	}
+}
+
+// setUpdateBodyCondition applies the condition only when status, reason or MESSAGE differ. The message is
+// compared because it names the paths: setConditionIfChanged keys on status and reason alone, so a changed
+// set of pruned paths would otherwise keep a stale message.
+func setUpdateBodyCondition(mg *unstructured.Unstructured, want metav1.Condition) (bool, error) {
+	for _, existing := range unstructuredtools.GetConditions(mg) {
+		if existing.Type == want.Type && existing.Status == want.Status &&
+			existing.Reason == want.Reason && existing.Message == want.Message {
+			return false, nil
+		}
+	}
+	if err := unstructuredtools.SetConditions(mg, want); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// announcePruneEvent is the Event half of announcePrune.
+func (h *handler) announcePruneEvent(ctx context.Context, mg *unstructured.Unstructured, conf *restclient.RequestConfiguration, log logging.Logger) bool {
 	fp := pruneFingerprint(conf.Pruned)
 	stored := mg.GetAnnotations()[annotationPruneAnnounced]
 	if fp == "" {

@@ -203,6 +203,19 @@ type PruneReport struct {
 	// prune does not elide such a parent: it is sent as `{}`, which is a different request from an absent
 	// key and which a vendor that replaces an object wholesale reads as "clear it".
 	Emptied []string
+	// Inspected is the DENOMINATOR (issue 972): how many keys the walk examined in the assembled body, at
+	// every depth the schema enumerates. A key the prune kept and a key it removed each count once, and a
+	// removed object counts as its one key (its descendants are not walked), exactly as Removed lists it.
+	// A subtree under a free-form object counts as its one key, because the walk does not enter it. It
+	// exists so "0 removed" is never read alone: 0 of 12 inspected and 0 of 0 inspected are different
+	// statements, and only the first is a clean result.
+	Inspected int
+	// Ran is true when a shape was supplied and the walk was attempted, even over an empty body or an Open
+	// shape. False means no update prune applies to this call at all (no body, no shape).
+	Ran bool
+	// Disabled is true when the prune was switched off by spec.resource.pruneUpdateBody=false. The body was
+	// sent whole. Set by the builder, not by the walk.
+	Disabled bool
 }
 
 // IsEmpty reports whether the prune removed nothing.
@@ -211,12 +224,13 @@ func (r PruneReport) IsEmpty() bool { return len(r.Removed) == 0 && len(r.Emptie
 // pruneCollector gathers the report while pruneValue walks. It is the only place paths are recorded, so the
 // report cannot disagree with what the walk actually did.
 type pruneCollector struct {
-	removed map[string]struct{}
-	emptied map[string]struct{}
+	removed   map[string]struct{}
+	emptied   map[string]struct{}
+	inspected int
 }
 
 func (c *pruneCollector) report() PruneReport {
-	return PruneReport{Removed: sortedKeys(c.removed), Emptied: sortedKeys(c.emptied)}
+	return PruneReport{Removed: sortedKeys(c.removed), Emptied: sortedKeys(c.emptied), Inspected: c.inspected, Ran: true}
 }
 
 func sortedKeys(m map[string]struct{}) []string {
@@ -242,12 +256,16 @@ func joinPath(parent, key string) string {
 // one: the report is collected where each key is omitted, so it cannot drift from what was pruned. The
 // returned body is identical to Prune's.
 func (s *BodyShape) PruneWithReport(body map[string]interface{}) (map[string]interface{}, PruneReport) {
-	if s == nil || s.Open || body == nil {
+	if s == nil {
 		return body, PruneReport{}
+	}
+	if s.Open || body == nil {
+		return body, PruneReport{Ran: true}
 	}
 	c := &pruneCollector{removed: map[string]struct{}{}, emptied: map[string]struct{}{}}
 	out := make(map[string]interface{}, len(body))
 	for k, v := range body {
+		c.inspected++
 		if child, ok := s.Properties[k]; ok {
 			out[k] = child.pruneValue(v, k, c)
 			continue
@@ -265,6 +283,7 @@ func (s *BodyShape) pruneValue(v interface{}, path string, c *pruneCollector) in
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(val))
 		for k, item := range val {
+			c.inspected++
 			if child, ok := s.Properties[k]; ok {
 				out[k] = child.pruneValue(item, joinPath(path, k), c)
 				continue
