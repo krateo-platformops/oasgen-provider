@@ -980,6 +980,12 @@ func (h *handler) observeAssumedUpToDate(ctx context.Context, mg *unstructured.U
 		log.Debug("Keeping the recorded create refusal over the assumed up-to-date condition",
 			"kind", mg.GetKind(), "reason", refusal.Reason)
 		cond = *refusal
+		// #1115. The one case where re-driving create is correct rather than a duplicate: the create was
+		// REFUSED (nothing exists) and the policy that refused it has since changed. ResourceUpToDate stays
+		// true (see above). Bounded: a re-refusal re-stamps the new digest, so the next pass is equal.
+		if h.policyChangedSinceRefusal(ctx, mg, cs, refusal, log) {
+			obs.ResourceExists = false
+		}
 	}
 	if err := unstructuredtools.SetConditions(mg, cond); err != nil {
 		log.Error(err, "Setting condition")
@@ -2002,6 +2008,10 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 			return h.createAuthorizationDeniedResult(mg, "create", err, log), nil
 		}
 		if res, handled, cerr := h.createEndpointRefusedResult(ctx, mg, err, log); handled || cerr != nil {
+			if handled {
+				// #1115: remember which policy refused, so a later change to it can lift the refusal.
+				h.recordRefusedPolicy(ctx, mg, cli.PolicyDigest(), log)
+			}
 			return res, cerr
 		}
 		log.Error(err, "Performing REST call")

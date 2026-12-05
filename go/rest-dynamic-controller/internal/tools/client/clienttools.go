@@ -134,6 +134,10 @@ type UnstructuredClientInterface interface {
 	// and fragment -- centrally, so no caller has to remember that a vendor path routinely carries an
 	// identifier and at least one carries a token-shaped segment.
 	ServerURL() string
+	// PolicyDigest fingerprints the effective endpoint host policy of THIS client (operator allowlist plus
+	// this document's hosts). A recorded create refusal is stamped with it so Observe can tell that the
+	// policy has since changed (#1115).
+	PolicyDigest() string
 	//Validate(req *http.Request) (bool, []error) // TODO: to be re-enabled when libopenapi-validator is stable (to be renamed to ValidateRequest)
 }
 
@@ -267,6 +271,9 @@ func (u *UnstructuredClient) isInResource(cmpMode string, responseValue interfac
 // It checks if the required parameters are present and returns an error if any required parameter is missing.
 // ServerURL implements UnstructuredClientInterface.
 func (u *UnstructuredClient) ServerURL() string { return u.Server }
+
+// PolicyDigest implements UnstructuredClientInterface.
+func (u *UnstructuredClient) PolicyDigest() string { return u.HostPolicy.Digest() }
 
 // mergeParameters returns the effective parameter set for an operation: the path item's parameters, with
 // the operation's own entries overriding any that match on both `name` and `in`.
