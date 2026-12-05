@@ -50,11 +50,35 @@ DOES declare an update verb will now also report an edit to a field its update b
 reads as **failed**. That is the verdict `finishObservation`'s tail already gave, so the change makes these
 two paths consistent with every other path rather than inventing behaviour. It is still visible.
 
-**A consumer censused their 32 RestDefinitions against both branches and found NO kind newly reports**
-(their chart `554ccfd`, both branches checked separately, 34 get/findby operations all declaring 200 with a
-body). The one near-miss is instructive: GitHub's check-team-repo `GET` answers **204 with no media type**,
-which is branch 2 — and their `get` verb sends `Accept: application/vnd.github.v3.repository+json`, so the
-vendor answers 200 with a body instead. **That kind's branch-2 reachability depends on a request header.**
+**A consumer MEASURED both branches rather than reading them off their documents, and this is the stronger
+of two results they gave me today.** Branch 1 is a declaration fact — a kind declaring neither `get` nor
+`findby` is the path that reads `AssumedUpToDate`, and nothing at runtime changes it: **0 of their 32
+RestDefinitions.** Branch 2 is about what the vendor SENDS, so they probed it:
+
+```
+2026-12-05 06:18-06:19Z, 35 calls, RDC's exact request shape, curl without -L
+  29 of 34 get/findby ops MEASURED   all 200, with a body, application/json; charset=utf-8
+                                     0 non-JSON content types, 0 redirects
+  TeamRepo without its RD Accept     204, 0 bytes
+  5 UNMEASURED, each with a cause    2 no such object in the org (org writes forbidden by scope),
+                                     1 token lacks admin:org_hook, 1 org policy disables deploy keys,
+                                     1 fixture 409, re-runnable
+```
+
+**So branch 2 is 0 of 29 measured, not 0 of 34**, and the five gaps are named rather than folded into the
+zero. **The redirect question is settled the same way: 0 redirects measured, so RDC's host policy on
+redirects never came into play here** — which was a divergence between the probe and the real client that
+would otherwise have been left as an assumption.
+
+**TeamRepo is now the measured example rather than the suspected one.** GitHub's check-team-repo `GET`
+answers **204 with 0 bytes** when the request omits `Accept: application/vnd.github.v3.repository+json`,
+and 200 with a body when it is sent. **That kind sits on branch 2 and is kept off it by a request header**,
+which is a thing a future edit to a RestDefinition could silently undo.
+
+**An earlier conclusion from a different fleet was withdrawn today for exactly the flaw this probe avoids**:
+it was computed from the OAS's DECLARATION of what a GET returns, where `returned(f)` is decided by what the
+vendor actually sends. Their vendor returns `nodecidr` for a declared `nodeCidr`, permanently. **No census
+of documents can answer this question**, which is why the number above has a timestamp on it.
 
 **And an empty 200 body can never reach branch 2**: `restclient.go` errors on an empty body whose status
 requires one, naming the status. `statusAllowsEmpty` is exactly 204/205/304.
