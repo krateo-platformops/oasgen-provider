@@ -24,9 +24,11 @@ import (
 
 // refusedCreateEnv builds the noverb fixture in the state a refused create leaves: no external-create-succeeded
 // stamp (the runtime does not stamp one for Requested:false), the pending and not-requested markers set.
-func refusedCreateEnv(t *testing.T) *assumedEnv {
+func refusedCreateEnv(t *testing.T) *assumedEnv { return refusedCreateEnvFor(t, "noverb") }
+
+func refusedCreateEnvFor(t *testing.T, path string) *assumedEnv {
 	t.Helper()
-	a := newAssumedEnv(t, "noverb")
+	a := newAssumedEnv(t, path)
 	cr := a.e.cr()
 	ann := cr.GetAnnotations()
 	delete(ann, "krateo.io/external-create-succeeded")
@@ -92,11 +94,40 @@ func TestAssumedUpToDateStillWrittenWhenNothingWasRefused(t *testing.T) {
 	assert.Equal(t, customcondition.ReasonAssumedUpToDate, a.e.ready().Reason)
 }
 
-// A spec-change condition must still win over a recorded refusal.
-func TestASpecChangeStillWinsOverARecordedRefusal(t *testing.T) {
+// Issue 1115. On a kind declaring NO update verb the recorded refusal WINS over a spec-change condition: the
+// edit cannot be applied, and CreateFailed names the remedy. a.e.ready reads the persisted object back.
+func TestARecordedRefusalWinsOverASpecChangeOnAKindWithNoUpdateVerb(t *testing.T) {
 	a := refusedCreateEnv(t)
 	_, _, cerr := a.e.h.createEndpointRefusedResult(context.Background(), a.e.cr(), realRefusal(t), a.e.h.logger)
 	require.NoError(t, cerr)
+	a.e.edit("retention", "90d", 2)
+
+	obs := a.observe()
+
+	ready := a.e.ready()
+	require.NotNil(t, ready)
+	assert.Equal(t, customcondition.ReasonCreateFailed, ready.Reason, "SUBJECT: got %s: %s", ready.Reason, ready.Message)
+	assert.Equal(t, metav1.ConditionFalse, ready.Status)
+	assert.True(t, obs.ResourceExists && obs.ResourceUpToDate, "CONTROL: return value unchanged")
+}
+
+// CONTROL ARM (passes before and after the change): a kind that DECLARES update keeps the old ordering.
+func TestASpecChangeStillWinsOverARecordedRefusalOnAKindWithAnUpdateVerb(t *testing.T) {
+	a := refusedCreateEnvFor(t, "noverb-updatable")
+	require.True(t, declaresUpdate(&a.e.info.Resource), "SETUP: the fixture must declare update")
+	_, _, cerr := a.e.h.createEndpointRefusedResult(context.Background(), a.e.cr(), realRefusal(t), a.e.h.logger)
+	require.NoError(t, cerr)
+	require.Equal(t, customcondition.ReasonCreateFailed, a.e.ready().Reason, "SETUP: refusal recorded")
+	a.e.edit("retention", "90d", 2)
+
+	a.observe()
+
+	assert.Equal(t, customcondition.ReasonSpecChangeOutsideCompareScope, a.e.ready().Reason)
+}
+
+// A create-only kind with a spec edit and NO refusal still reports the spec change.
+func TestASpecChangeIsReportedOnAKindWithNoUpdateVerbAndNoRefusal(t *testing.T) {
+	a := refusedCreateEnv(t)
 	a.e.edit("retention", "90d", 2)
 
 	a.observe()
