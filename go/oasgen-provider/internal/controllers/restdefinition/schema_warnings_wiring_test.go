@@ -124,7 +124,20 @@ func TestGenerateAndApplyCRDsLeavesConditionsAloneWhenWarning(t *testing.T) {
 	require.NoError(t, e.generateAndApplyCRDs(context.Background(), cr, render.TargetGVK(cr, docs.Default()), docs, false))
 
 	require.NotEmpty(t, cr.Status.SchemaWarnings, "the control: this arm is only meaningful if a warning occurred")
-	require.Equal(t, before, cr.Status.ConditionedStatus.DeepCopy(),
+	// Every condition EXCEPT the render's own StatusFieldsResolved (issue 1111), which this render now
+	// sets by design. Ready and Synced -- readiness -- must stay untouched.
+	after := cr.Status.ConditionedStatus.DeepCopy()
+	kept := after.Conditions[:0]
+	for _, c := range after.Conditions {
+		if c.Type != TypeStatusFieldsResolved {
+			kept = append(kept, c)
+		}
+	}
+	after.Conditions = kept
+	if len(after.Conditions) == 0 {
+		after.Conditions = nil
+	}
+	require.Equal(t, before, after,
 		"recording warnings must not alter any condition -- failing a working install over a declaration "+
 			"naming a missing field is worse than the warning")
 }
