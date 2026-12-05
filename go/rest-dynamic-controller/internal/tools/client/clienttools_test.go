@@ -638,10 +638,25 @@ func TestUnstructuredClient_UpdatableBodyPaths(t *testing.T) {
 // percent-encoded EXACTLY ONCE.
 //
 // The real case is RepoContent's read verb: a git ref named "builder/sock-shop" is sent as ?ref=.
-// Escaped once it is "builder%2Fsock-shop", which GitHub decodes back to the branch name. Escaped
-// twice it is "builder%252Fsock-shop", which GitHub reads as a literal ref named "builder%2Fsock-shop"
-// and answers 404 — the defect the github-provider-kog plugin works around by PathUnescape-ing in a
-// loop until the value stops changing.
+// Escaped once it is "builder%2Fsock-shop", which GitHub decodes back to the branch name.
+//
+// WHAT IS MEASURED HERE IS THE SINGLE-ESCAPE HALF, and only for a QUERY value. The double-escape
+// consequence below is NOT measured by this test or anywhere in this repo.
+//
+// THE DOUBLE-ESCAPE CLAIM IS ATTRIBUTED, NOT ASSERTED. As of 2026-09-09, krateo-blueprints'
+// github-provider-kog carried a loop that PathUnescape-d a value until it stopped changing
+// (d681870, removed in a2c6e85). Its author's reading was that a twice-escaped
+// "builder%252Fsock-shop" is taken by GitHub as a literal ref named "builder%2Fsock-shop" and
+// answers 404. THAT PLUGIN NO LONGER EXISTS, so this comment describes what someone else once
+// believed and worked around -- not a defect in buildPath, and not a live workaround.
+//
+// The earlier wording said the plugin "works around" the defect, in the present tense, about code
+// deleted months before anyone read the sentence. A peer then cited this comment back to me while
+// asking about PATH parameters, and I let it stand: `?ref=` is a QUERY value, escaped by
+// params.Encode(), which is a DIFFERENT channel from the url.PathEscape applied per path parameter
+// at clienttools.go:57. Two escaping channels, one comment, and the comment named neither.
+//
+// If the double-escape behaviour ever needs to be relied on, measure it against GitHub first.
 func TestBuildPath_QueryValueEscapedExactlyOnce(t *testing.T) {
 	baseUrl := "https://api.github.com"
 	path := "/repos/{owner}/{repo}/contents/{path}"
