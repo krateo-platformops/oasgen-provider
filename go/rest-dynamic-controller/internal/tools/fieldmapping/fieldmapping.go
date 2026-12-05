@@ -308,9 +308,19 @@ func equalPath(a, b []string) bool {
 // the payload first and the per-field mappings read the normalized shape. Both directions therefore give
 // the document program the "API-shaped" view.
 //
-// A nil program, or a body with nothing in it, is a no-op: there is nothing to transform, and inventing a
-// body from a jq program that expected one would turn a GET into a request it was never meant to be. A
-// compile or run failure is returned as an error so the caller fails the reconcile — sending a partially
+// A nil or empty program is a no-op, and so is a body that is not a document (nil): there is nothing
+// to transform, and inventing a body from a jq program that expected one would hand a body to a call
+// that never had one.
+//
+// AN EMPTY MAP IS A BODY, NOT THE ABSENCE OF ONE (issue 1130). It used to be skipped here, on the reasoning
+// that it protected a GET. It could not: builder.BuildCallConfig initialises Body to an empty map for EVERY
+// verb, so an empty map says "the author set nothing", not "this verb has no body", and the skip only
+// stopped a transform whose whole purpose is to inject members (required-but-nullable keys that must be
+// present as null) from ever running on a CR that sets none of them. Whether the verb carries a body at
+// all is a property of the call, which this function cannot see; the caller decides, in
+// controllers.buildTransformedCallConfig, before it gets here.
+//
+// A compile or run failure is returned as an error so the caller fails the reconcile -- sending a partially
 // transformed body would be worse than not sending one, which is the same call the response path makes.
 //
 // prog.Inline is the only field read: definitiongetter.resolveJQRefs has already materialized any module
@@ -319,8 +329,7 @@ func ApplyRequestTransform(ctx context.Context, prog *getter.JQProgram, body int
 	if prog == nil || prog.Inline == "" {
 		return body, nil
 	}
-	m, ok := body.(map[string]interface{})
-	if !ok || len(m) == 0 {
+	if _, ok := body.(map[string]interface{}); !ok {
 		return body, nil
 	}
 	compiled, err := jqengine.Compile(prog.Inline)

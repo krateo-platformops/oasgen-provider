@@ -50,10 +50,27 @@ func buildTransformedCallConfig(
 	// Applied to the assembled body immediately before the call -- AFTER the per-field mappings have
 	// composed it, so the program sees the finished article. A failure must fail the caller rather than
 	// send a partially transformed body.
+	//
+	// A call that carries no body is left alone when nothing was assembled (issue 1130). BuildCallConfig
+	// hands every verb an initialised empty map, so "empty" cannot tell a create whose CR set no optional
+	// field (the transform SHOULD run: it may inject required-but-nullable members) from a DELETE that has
+	// no body (it must NOT acquire one from a program written for the create). The verb's own declaration
+	// does: ReqParams.Body is non-nil only for the methods that take a body. A body that WAS assembled is
+	// transformed whatever the verb, as before.
+	if m, isMap := conf.Body.(map[string]interface{}); isMap && len(m) == 0 && !callCarriesBody(callInfo) {
+		return conf, nil
+	}
 	body, err := fieldmapping.ApplyRequestTransform(ctx, callInfo.RequestTransform, conf.Body)
 	if err != nil {
 		return nil, err
 	}
 	conf.Body = body
 	return conf, nil
+}
+
+// callCarriesBody reports whether the verb's method takes a request body at all (POST, PUT, PATCH), as
+// APICallBuilder declared it. It is what separates an empty body worth transforming from the empty map
+// BuildCallConfig gives a DELETE or a read.
+func callCarriesBody(callInfo *builder.CallInfo) bool {
+	return callInfo != nil && callInfo.ReqParams != nil && callInfo.ReqParams.Body != nil
 }

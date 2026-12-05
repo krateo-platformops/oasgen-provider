@@ -1,10 +1,18 @@
 package restResources
 
 import (
+	"context"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/text"
+	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/builder"
+	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // TestNoBodySendingCallSiteBypassesTheHelper encodes the invariant issue 718 is actually about.
@@ -152,5 +160,39 @@ func TestDispatchGoesThroughTheHelper(t *testing.T) {
 	if strings.Contains(s, "builder.BuildCallConfig(") {
 		t.Error("dispatch.go calls builder.BuildCallConfig directly again, which is how it lost the " +
 			"transform in the first place")
+	}
+}
+
+// TestBuildTransformedCallConfigEmptyBody pins the caller's half of issue 1130. BuildCallConfig gives every
+// verb an initialised empty map, so the helper must tell a body-taking verb (transform runs, it may inject
+// required-but-nullable members) from one that takes none (a DELETE must not acquire a body).
+func TestBuildTransformedCallConfigEmptyBody(t *testing.T) {
+	prog := &getter.JQProgram{Inline: `. + {required_status_checks: null, enforce_admins: null}`}
+	mg := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{}}}
+	build := func(method string, body text.StringSet) *restclient.RequestConfiguration {
+		ci := &builder.CallInfo{
+			Method:           method,
+			ReqParams:        &builder.RequestedParams{Body: body},
+			RequestTransform: prog,
+		}
+		conf, err := buildTransformedCallConfig(context.Background(), ci, mg, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		return conf
+	}
+
+	for _, method := range []string{"PUT", "POST", "PATCH"} {
+		conf := build(method, text.StringSet{})
+		want := map[string]interface{}{"required_status_checks": nil, "enforce_admins": nil}
+		if !reflect.DeepEqual(conf.Body, want) {
+			t.Errorf("%s with an empty assembled body: transform did not run, got %#v want %#v", method, conf.Body, want)
+		}
+	}
+
+	// A DELETE (no body slot, so ReqParams.Body is nil) with nothing assembled gets no body invented.
+	conf := build("DELETE", nil)
+	if m, ok := conf.Body.(map[string]interface{}); !ok || len(m) != 0 {
+		t.Errorf("DELETE acquired a body from the requestTransform: %#v", conf.Body)
 	}
 }
