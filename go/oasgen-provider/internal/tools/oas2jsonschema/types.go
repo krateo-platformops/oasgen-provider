@@ -191,7 +191,9 @@ type Correlation struct {
 	ObserveMethod    string
 	ObservePath      string
 	ObserveItemsPath string
-	EchoedAt         string
+	// ObserveQueries are correlation.observe.queries: static query parameters on the observe call.
+	ObserveQueries []StaticValue
+	EchoedAt       string
 }
 
 // FieldMappingEntry is a library-agnostic representation of a single RestDefinition fieldMapping entry,

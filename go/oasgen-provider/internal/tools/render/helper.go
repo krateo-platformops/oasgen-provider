@@ -266,6 +266,7 @@ func toDomainCorrelation(c *definitionv1alpha1.Correlation) *oas2jsonschema.Corr
 		ObserveMethod:    c.Observe.Method,
 		ObservePath:      c.Observe.Path,
 		ObserveItemsPath: c.Observe.ItemsPath,
+		ObserveQueries:   toDomainStaticQueries(c.Observe.Queries),
 		EchoedAt:         c.EchoedAt,
 	}
 }
