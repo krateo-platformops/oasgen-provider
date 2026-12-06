@@ -77,3 +77,66 @@ func TestTerminalAgreesWithPlumbing(t *testing.T) {
 		}
 	}
 }
+
+// knownTerminalControllerConflict is PENDING A FIX, not an accepted divergence (issue 1161). Each row here
+// is terminal in plumbing's table today, and that is the DEFECT: the row's own sentence in
+// docs/ready-reasons.json says the controller clears it (a later observe finds the token), so it is not
+// terminal, and a terminal reason makes a Helm wait FAIL an install that would have recovered. The
+// resolution is to remove the row from plumbing's terminal table; plumbing is another repository, so this
+// entry exists only until that lands. Do not "fix" it by dropping controller from the row's routes or by
+// rewriting its sentence. The stale-exception check below fails once plumbing stops listing the row, which
+// is the signal to delete the entry.
+var knownTerminalControllerConflict = map[string]string{
+	"Ready/DispatchedButNotObserved": "terminal in plumbing today (the defect); its sentence says a later observe finds the token and clears it (controller). Remove it from plumbing's terminal table, then delete this entry",
+}
+
+// TestTerminalRowsDoNotClaimController: a reason in plumbing's terminal table is one a Helm wait fails
+// the install on, so "a later reconcile clears it" contradicts it. For a terminal Ready row in this
+// file, clearsBy must not be controller, and an undetermined row must not list controller among its
+// routes. Read from the same table as TestTerminalAgreesWithPlumbing.
+func TestTerminalRowsDoNotClaimController(t *testing.T) {
+	f := loadSchemaFile(t)
+	undet := f.undeterminedRows(t)
+	terminal := map[string]bool{}
+	for _, r := range conditions.TerminalReadyReasons() {
+		terminal[r.Reason] = true
+	}
+	if len(terminal) == 0 {
+		t.Fatal("plumbing's terminal table is empty; the check would pass over nothing")
+	}
+	checked := 0
+	for _, r := range f.Reasons {
+		if r.Type != "Ready" || !terminal[r.Reason] {
+			continue
+		}
+		checked++
+		if r.ClearsBy == nil {
+			t.Errorf("%s is terminal in plumbing and has no clearsBy", r.key())
+			continue
+		}
+		conflict := *r.ClearsBy == "controller"
+		if *r.ClearsBy == "undetermined" {
+			for _, route := range undet[r.key()].Routes {
+				if route == "controller" {
+					conflict = true
+				}
+			}
+		}
+		_, known := knownTerminalControllerConflict[r.key()]
+		switch {
+		case conflict && known:
+			// documented, see knownTerminalControllerConflict
+		case conflict:
+			t.Errorf("%s is in plumbing's terminal table but claims the controller can clear it (clearsBy %s)", r.key(), *r.ClearsBy)
+		case known:
+			t.Errorf("%s is a known terminal/controller conflict but no longer conflicts; remove the exception", r.key())
+		}
+	}
+	// Ready/CreateRefusedPersistently is terminal by decision and undetermined [outside spec]: it must be
+	// among the rows inspected, or this test measured nothing about the row it exists for.
+	if checked == 0 || !terminal["CreateRefusedPersistently"] {
+		t.Fatalf("%d terminal rows of ours inspected (CreateRefusedPersistently terminal=%v); the check measured nothing",
+			checked, terminal["CreateRefusedPersistently"])
+	}
+	t.Logf("%d of our Ready rows are in plumbing's %d-reason terminal table; none claims controller", checked, len(terminal))
+}

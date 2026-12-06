@@ -3,6 +3,7 @@
 package condition
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -29,12 +30,36 @@ type schemaRow struct {
 }
 
 type schemaFile struct {
-	SchemaVersion *int              `json:"schemaVersion"`
-	Inherited     inheritedFrom     `json:"_inheritedFrom"`
-	Writer        string            `json:"writer"`
-	Reasons       []schemaRow       `json:"reasons"`
-	NonReady      []schemaRow       `json:"_nonReadyRows"`
-	Undetermined  map[string]string `json:"_undetermined"`
+	SchemaVersion *int                       `json:"schemaVersion"`
+	Inherited     inheritedFrom              `json:"_inheritedFrom"`
+	Writer        string                     `json:"writer"`
+	Reasons       []schemaRow                `json:"reasons"`
+	NonReady      []schemaRow                `json:"_nonReadyRows"`
+	Undetermined  map[string]json.RawMessage `json:"_undetermined"`
+}
+
+// undeterminedRow is the v1 value of an `_undetermined` entry: exactly {routes, why}.
+type undeterminedRow struct {
+	Routes []string `json:"routes"`
+	Why    string   `json:"why"`
+}
+
+// undeterminedRows decodes every `_undetermined` value STRICTLY (unknown members are an error), so a
+// plain string, a missing member or a third member fails here rather than decoding to a zero value.
+func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
+	t.Helper()
+	out := map[string]undeterminedRow{}
+	for k, raw := range f.Undetermined {
+		var row undeterminedRow
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&row); err != nil {
+			t.Errorf("_undetermined[%s] is not exactly {routes, why}: %v (value %s)", k, err, raw)
+			continue
+		}
+		out[k] = row
+	}
+	return out
 }
 
 // Denominators. wantReadyRows is the number of Ready rows this controller constructs (the 12 Ready rows
@@ -271,7 +296,8 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 			}
 		}
 	}
-	for k, why := range f.Undetermined {
+	for k, row := range f.undeterminedRows(t) {
+		why := row.Why
 		if !strings.HasPrefix(why, "undetermined: ") {
 			t.Errorf("_undetermined[%s] must start with \"undetermined: \" and give one sentence of why", k)
 		}
@@ -439,6 +465,39 @@ func TestTerminalIsDefinedInTheMarkdown(t *testing.T) {
 	for k := range ours {
 		if !have[k] {
 			t.Errorf("markdown terminal table names %s, which is not a row", k)
+		}
+	}
+}
+
+// TestUndeterminedRoutesShape: every `_undetermined` value is exactly {routes, why}; routes holds at
+// least two DISTINCT values from controller|spec|metadata|outside, sorted. A row whose sentence names
+// one route is not undetermined and must not be padded to fit: it carries a single clearsBy instead.
+func TestUndeterminedRoutesShape(t *testing.T) {
+	f := loadSchemaFile(t)
+	rows := f.undeterminedRows(t)
+	if len(rows) != wantUndetermined {
+		t.Fatalf("%d _undetermined rows decoded, want %d", len(rows), wantUndetermined)
+	}
+	valid := map[string]bool{"controller": true, "spec": true, "metadata": true, "definition": true, "outside": true}
+	for k, row := range rows {
+		if len(row.Routes) < 2 {
+			t.Errorf("%s has %d routes; fewer than two means it is not undetermined (do not pad)", k, len(row.Routes))
+		}
+		if !sort.StringsAreSorted(row.Routes) {
+			t.Errorf("%s routes %v are not sorted", k, row.Routes)
+		}
+		seen := map[string]bool{}
+		for _, r := range row.Routes {
+			if !valid[r] {
+				t.Errorf("%s has route %q, not one of controller|spec|metadata|definition|outside", k, r)
+			}
+			if seen[r] {
+				t.Errorf("%s repeats route %q", k, r)
+			}
+			seen[r] = true
+		}
+		if strings.TrimSpace(row.Why) == "" {
+			t.Errorf("%s has an empty why", k)
 		}
 	}
 }
