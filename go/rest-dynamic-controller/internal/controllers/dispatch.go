@@ -202,6 +202,11 @@ func (h *handler) observeDispatch(ctx context.Context, mg *unstructured.Unstruct
 	if conf == nil {
 		return controller.ExternalObservation{}, true, fmt.Errorf("correlation.observe: could not build the call configuration")
 	}
+	// FINDBY QUERY ANNOUNCEMENT (issue 1090). This is an Observe path with no uncommitted in-memory status
+	// before this point (the missing-token branch above returned), so the full once-per-change announcer is
+	// safe. The paginated walk below (WalkPaginated, with its synthesised findby verb) reuses this same conf
+	// and builds nothing of its own, so it is covered by this one call.
+	h.announceFindByQuery(ctx, mg, conf, log)
 
 	// ONE PREDICATE, TWO ROUTES TO IT. Both produce (item, found) and fall into the same tail below, so
 	// the fire-once logic that acts on `found` exists in exactly one place.
