@@ -26,7 +26,7 @@ func TestResolvedMessageNamesNOfNMatchingTheDeclaredCount(t *testing.T) {
 	declared := declaredStatusFields([]string{"id", "name"}, []string{"html_url", "owner.login"})
 	require.Len(t, declared, 4)
 
-	c := statusFieldsConditionFor("Repo", declared, nil)
+	c := statusFieldsConditionFor("Repo", declared, nil, nil)
 
 	assertIdentity(t, c, metav1.ConditionTrue, "StatusFieldsResolved")
 	assert.Contains(t, c.Message, "all 4 of 4 declared status field(s) resolved")
@@ -34,8 +34,8 @@ func TestResolvedMessageNamesNOfNMatchingTheDeclaredCount(t *testing.T) {
 }
 
 func TestZeroDeclaredMessageDiffersFromNOfNAndIsNotZeroOfZero(t *testing.T) {
-	zero := statusFieldsConditionFor("Repo", declaredStatusFields(nil, nil), nil)
-	some := statusFieldsConditionFor("Repo", declaredStatusFields([]string{"id"}, nil), nil)
+	zero := statusFieldsConditionFor("Repo", declaredStatusFields(nil, nil), nil, nil)
+	some := statusFieldsConditionFor("Repo", declaredStatusFields([]string{"id"}, nil), nil, nil)
 
 	assertIdentity(t, zero, metav1.ConditionTrue, "StatusFieldsResolved")
 	assert.NotEmpty(t, zero.Message)
@@ -48,14 +48,14 @@ func TestZeroDeclaredMessageDiffersFromNOfNAndIsNotZeroOfZero(t *testing.T) {
 func TestDeclaredStatusFieldsDedupes(t *testing.T) {
 	// A name in both stanzas is one property and one warning; it must be one in the denominator.
 	assert.Equal(t, []string{"id", "name"}, declaredStatusFields([]string{"id"}, []string{"id", "name"}))
-	c := statusFieldsConditionFor("Repo", declaredStatusFields([]string{"id"}, []string{"id", "name"}), nil)
+	c := statusFieldsConditionFor("Repo", declaredStatusFields([]string{"id"}, []string{"id", "name"}), nil, nil)
 	assert.Contains(t, c.Message, "all 2 of 2")
 }
 
 func TestResolvedMessageDoesNotClaimWhatWasNotChecked(t *testing.T) {
 	// An unparseable path is skipped by the generator without a StatusFieldNotFound, so declared minus
 	// defaulted would count it as resolved.
-	c := statusFieldsConditionFor("Repo", []string{"id", "a[0].b"}, nil)
+	c := statusFieldsConditionFor("Repo", []string{"id", "a[0].b"}, nil, nil)
 	assertIdentity(t, c, metav1.ConditionTrue, "StatusFieldsResolved")
 	assert.Contains(t, c.Message, "1 of 2 declared status field(s) resolved")
 	assert.Contains(t, c.Message, "1 with an invalid path")
@@ -63,7 +63,7 @@ func TestResolvedMessageDoesNotClaimWhatWasNotChecked(t *testing.T) {
 
 	// A failed status-schema build examines no field at all.
 	failed := oas2jsonschema.WithCode(oas2jsonschema.CodeStatusSchemaGenerationFailed, errors.New("boom"))
-	c = statusFieldsConditionFor("Repo", []string{"id", "name"}, []error{failed})
+	c = statusFieldsConditionFor("Repo", []string{"id", "name"}, nil, []error{failed})
 	assertIdentity(t, c, metav1.ConditionTrue, "StatusFieldsResolved")
 	assert.Contains(t, c.Message, "none of its 2 declared status field(s) were checked")
 	assert.NotContains(t, c.Message, "all ")
@@ -71,7 +71,7 @@ func TestResolvedMessageDoesNotClaimWhatWasNotChecked(t *testing.T) {
 
 func TestDefaultedPathIsUnchanged(t *testing.T) {
 	w := oas2jsonschema.SchemaGenerationError{Path: "additionalStatusFields.nope", Code: oas2jsonschema.CodeStatusFieldNotFound, Message: "m"}
-	c := statusFieldsConditionFor("Repo", []string{"id", "nope"}, []error{w})
+	c := statusFieldsConditionFor("Repo", []string{"id", "nope"}, nil, []error{w})
 
 	assertIdentity(t, c, metav1.ConditionFalse, "StatusFieldsDefaultedToString")
 	assert.Equal(t,

@@ -282,7 +282,30 @@ func statusFieldsFor(rc *ResourceConfig) []string {
 	if rc == nil {
 		return nil
 	}
-	return StatusFieldsOf(rc.Identifiers, rc.AdditionalStatusFields)
+	kept, _ := PartitionReservedStatusFields(rc.AdditionalStatusFields)
+	return StatusFieldsOf(rc.Identifiers, kept)
+}
+
+// ReservedStatusFieldNames are the status properties crdgen injects itself (plumbing crdgen
+// mergeConditionedStatus), so an additionalStatusFields entry of the same name cannot be generated:
+// crdgen overwrites `conditions` unconditionally and only keeps an author's `observedGeneration` when
+// it is an integer. The match is EXACT and case-sensitive because crdgen's keys are -- `Conditions`
+// and `observedgeneration` are different properties and do not collide.
+var ReservedStatusFieldNames = []string{"conditions", "observedGeneration"}
+
+// PartitionReservedStatusFields splits additionalStatusFields into the entries that are generated
+// (kept, order preserved) and the reserved ones dropped, in declaration order, duplicates kept so
+// the count is of entries. It is the ONE place that decides, shared by the generator and the controller's
+// condition so the schema and the report cannot disagree.
+func PartitionReservedStatusFields(additional []string) (kept, dropped []string) {
+	for _, n := range additional {
+		if slices.Contains(ReservedStatusFieldNames, n) {
+			dropped = append(dropped, n)
+		} else {
+			kept = append(kept, n)
+		}
+	}
+	return kept, dropped
 }
 
 // StatusFieldsOf is the ONE place that answers "which status fields did a definition declare": the
