@@ -44,16 +44,28 @@ func findByQueryFingerprint(names []string) string {
 
 // findByQueryMessage states the fact before the remedy, names the verb and the parameters, and keeps the
 // remedy last so a clamp cannot cut it. The list is capped to leave room for the fixed text.
+//
+// THE REMEDY NAMES ITS PRECONDITION: the mapping must be sourced from the parameter's OWN field. A mapping
+// sourced from a different field removes the parameter's own property from the generated CRD (the spec
+// builder drops a property a request-direction fieldMapping supplies), so a CR that still sets it is
+// refused by a strict client. Measured by a consumer, on a CRD generated both ways. This is an Event on a
+// live resource, read by someone who may not have the definition open, so the remedy is stated whole.
 func findByQueryMessage(names []string) string {
+	room := eventMessageBudget - len(renderFindByQuery(len(names), ""))
+	return renderFindByQuery(len(names), capList(names, ", ", room))
+}
+
+// renderFindByQuery is the fixed prose around the (already capped) parameter list. Split out so a test can
+// measure the headroom it leaves for the list, as TestFixedTextLeavesRoomForTheLists does for its siblings.
+func renderFindByQuery(count int, list string) string {
 	const tail = "The findby request no longer sends them, so it may match more than it did. If a parameter is a " +
-		"safe filter, supply it explicitly with an inQuery fieldMapping on the findby verb; leave it out if " +
-		"the vendor can change that property on the resource, because the filter would then exclude it and a duplicate would be created."
-	render := func(list string) string {
-		return fmt.Sprintf("The findby verb declares %d query parameter(s) that share a name with a field "+
-			"and are no longer filled from it automatically: %s. %s", len(names), list, tail)
-	}
-	room := eventMessageBudget - len(render(""))
-	return render(capList(names, ", ", room))
+		"safe filter, supply it explicitly with an inQuery fieldMapping on the findby verb, sourced from the " +
+		"parameter's own field (inCustomResource: spec.<name>): a mapping sourced from a different field " +
+		"removes that field from the generated CRD, so a CR that sets it loses the value silently and a " +
+		"strict client is refused. Leave it out if the vendor can change that property on the resource, " +
+		"because the filter would then exclude it and a duplicate would be created."
+	return fmt.Sprintf("The findby verb declares %d query parameter(s) that share a name with a field "+
+		"and are no longer filled from it automatically: %s. %s", count, list, tail)
 }
 
 // announceFindByQuery says which findby query parameters were not auto-filled: an Event once per change in

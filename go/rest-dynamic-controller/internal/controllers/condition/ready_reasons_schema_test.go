@@ -425,7 +425,7 @@ func TestTerminalIsDefinedInTheMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	md := string(b)
-	if !strings.Contains(md, "Definition: a reason is terminal when") {
+	if !strings.Contains(md, "Definition: terminal is a CLASSIFICATION") {
 		t.Errorf("docs/ready-reasons.md no longer states what terminal means")
 	}
 	re := regexp.MustCompile("(?m)^\\| `([A-Za-z]+/[A-Za-z]+)` \\| (true|false) \\|")
