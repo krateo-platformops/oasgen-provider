@@ -68,7 +68,7 @@ func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
 const (
 	wantReadyRows    = 16
 	wantNonReadyRows = 11
-	wantUndetermined = 10
+	wantUndetermined = 11
 	wantInherited    = 12
 	// wantInheritedNonReady: the runtime's non-Ready rows (all Synced), named as Type/Reason in
 	// _inheritedFrom.nonReadyReasons. A separate set from the 12 Ready names so the two cannot be confused.
@@ -302,7 +302,7 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 			t.Errorf("_undetermined[%s] must start with \"undetermined: \" and give one sentence of why", k)
 		}
 	}
-	// DENOMINATOR: 4 True rows, 23 non-True rows, of which 13 carry a derived value and 10 are undetermined.
+	// DENOMINATOR: 4 True rows, 23 non-True rows, of which 12 carry a derived value and 11 are undetermined.
 	// (Before the runtime's rows left the file: 8, 37, 20 and 17.)
 	if trueRows != 4 || nonTrue != 23 || withClearsBy != 23-wantUndetermined || undet != wantUndetermined {
 		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 23, %d, %d", trueRows, nonTrue, withClearsBy, undet, 23-wantUndetermined, wantUndetermined)
@@ -478,7 +478,7 @@ func TestUndeterminedRoutesShape(t *testing.T) {
 	if len(rows) != wantUndetermined {
 		t.Fatalf("%d _undetermined rows decoded, want %d", len(rows), wantUndetermined)
 	}
-	valid := map[string]bool{"controller": true, "spec": true, "metadata": true, "outside": true}
+	valid := map[string]bool{"controller": true, "spec": true, "metadata": true, "definition": true, "outside": true}
 	for k, row := range rows {
 		if len(row.Routes) < 2 {
 			t.Errorf("%s has %d routes; fewer than two means it is not undetermined (do not pad)", k, len(row.Routes))
@@ -489,7 +489,7 @@ func TestUndeterminedRoutesShape(t *testing.T) {
 		seen := map[string]bool{}
 		for _, r := range row.Routes {
 			if !valid[r] {
-				t.Errorf("%s has route %q, not one of controller|spec|metadata|outside", k, r)
+				t.Errorf("%s has route %q, not one of controller|spec|metadata|definition|outside", k, r)
 			}
 			if seen[r] {
 				t.Errorf("%s repeats route %q", k, r)

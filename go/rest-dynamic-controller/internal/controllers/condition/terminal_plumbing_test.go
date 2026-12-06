@@ -78,12 +78,16 @@ func TestTerminalAgreesWithPlumbing(t *testing.T) {
 	}
 }
 
-// knownTerminalControllerConflict lists terminal rows whose own sentence in docs/ready-reasons.json names
-// the controller as one way the reason clears. That contradicts plumbing's terminal table, and neither side
-// is edited here: the sentence is kept verbatim and the table is not ours. Every entry MUST still conflict
-// (a stale exception fails). Resolving it is a decision for whoever owns the row.
+// knownTerminalControllerConflict is PENDING A FIX, not an accepted divergence (issue 1161). Each row here
+// is terminal in plumbing's table today, and that is the DEFECT: the row's own sentence in
+// docs/ready-reasons.json says the controller clears it (a later observe finds the token), so it is not
+// terminal, and a terminal reason makes a Helm wait FAIL an install that would have recovered. The
+// resolution is to remove the row from plumbing's terminal table; plumbing is another repository, so this
+// entry exists only until that lands. Do not "fix" it by dropping controller from the row's routes or by
+// rewriting its sentence. The stale-exception check below fails once plumbing stops listing the row, which
+// is the signal to delete the entry.
 var knownTerminalControllerConflict = map[string]string{
-	"Ready/DispatchedButNotObserved": "its sentence says a later observe that finds the token clears it with no change (controller), yet plumbing lists it as terminal",
+	"Ready/DispatchedButNotObserved": "terminal in plumbing today (the defect); its sentence says a later observe finds the token and clears it (controller). Remove it from plumbing's terminal table, then delete this entry",
 }
 
 // TestTerminalRowsDoNotClaimController: a reason in plumbing's terminal table is one a Helm wait fails
