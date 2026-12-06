@@ -87,6 +87,63 @@ func TestFindByFieldMappingScopesTheMatchabilityWarning(t *testing.T) {
 		requireOneWarning(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
 	})
 
+	// Three more containment directions, each defeating a DIFFERENT wrong comparison. Do not collapse them.
+	// All were run against the shipped build by a consumer before being added; they are synthetic.
+	for _, tc := range []struct{ name, dest string }{
+		// Defeats HasPrefix on the last segment (the identifier is a prefix of "nameX").
+		{"prefix containment: spec.metadata.nameX", "spec.metadata.nameX"},
+		// Defeats HasSuffix, and any matcher comparing only the final segment (it IS exactly "name").
+		{"suffix containment: spec.zzmetadata.name", "spec.zzmetadata.name"},
+		// Defeats splitting on "." and testing segment membership (the identifier is an interior segment).
+		{"child-path containment: spec.metadata.name.child", "spec.metadata.name.child"},
+	} {
+		t.Run(tc.name+" does not supply the identifier", func(t *testing.T) {
+			fb := findByVerb("/v1/nodes", "", "")
+			fb.FieldMapping = []FieldMappingEntry{{InResponse: "request.name", InCustomResource: tc.dest}}
+			g := matchGen([]string{"name"}, []Verb{
+				{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"}, fb,
+				{Action: ActionGet, Method: "GET", Path: "/v1/nodes/{uuid}"},
+			}, ironicShapedDoc())
+			requireOneWarning(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
+		})
+	}
+
+	// Dotted-identifier rows. Identifier "metadata.name", destination compared after stripping spec./status.
+	// Measured against the shipped build by a consumer before being added; synthetic.
+	dotted := func(dest string) []error {
+		fb := findByVerb("/v1/nodes", "", "")
+		fb.FieldMapping = []FieldMappingEntry{{InResponse: "request.name", InCustomResource: dest}}
+		g := matchGen([]string{"metadata.name"}, []Verb{
+			{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"}, fb,
+			{Action: ActionGet, Method: "GET", Path: "/v1/nodes/{uuid}"},
+		}, ironicShapedDoc())
+		return g.warnIdentifiersMissingFromFindByResponse(g.matchability())
+	}
+	// POSITIVE CONTROLS: without a row where the matcher says YES, every "does not supply" row passes
+	// against an implementation that always returns false. Covers the dotted form, not just "name".
+	t.Run("control: exact dotted destination supplies the identifier", func(t *testing.T) {
+		assert.Empty(t, dotted("spec.metadata.name"))
+	})
+	t.Run("control: exact dotted destination under status. supplies the identifier", func(t *testing.T) {
+		assert.Empty(t, dotted("status.metadata.name"))
+	})
+	for _, tc := range []struct{ name, dest string }{
+		// Defeats a case-INSENSITIVE compare (exact case is already a shipped decision: reserved-name check).
+		{"case-only: spec.Metadata.Name", "spec.Metadata.Name"},
+		// Defeats a case-insensitive compare on the leaf alone; sharper than the row above because every
+		// other segment is intact.
+		{"leaf case only: spec.metadata.NAME", "spec.metadata.NAME"},
+		// REVERSE direction: the DESTINATION is contained in the IDENTIFIER (not the identifier in the
+		// destination, as in every other row). Defeats strings.HasPrefix(identifier, dest).
+		{"reverse containment, destination is a prefix of the identifier: spec.metadata.nam", "spec.metadata.nam"},
+		// Defeats a punctuation-normalising compare ("." and "_" treated as the same separator).
+		{"separator: spec.metadata_name", "spec.metadata_name"},
+	} {
+		t.Run(tc.name+" does not supply the identifier", func(t *testing.T) {
+			requireOneWarning(t, dotted(tc.dest))
+		})
+	}
+
 	t.Run("status. prefix is stripped", func(t *testing.T) {
 		fb := findByVerb("/v1/nodes", "", "")
 		fb.FieldMapping = []FieldMappingEntry{{InResponse: "request.name", InCustomResource: "status.name"}}
