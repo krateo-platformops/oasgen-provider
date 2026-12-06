@@ -76,12 +76,32 @@ func (h *handler) announceFindByQuery(ctx context.Context, mg *unstructured.Unst
 	if fp == stored {
 		return false
 	}
-	h.eventRecorder.Event(mg, event.Warning(reasonFindByQueryNotFilled, "Observe", fmt.Errorf("%s", findByQueryMessage(conf.FindByQueryNotFilled))))
-	log.Info("The findby verb declares query parameters that are no longer filled from a field of the same name",
-		"kind", mg.GetKind(), "name", mg.GetName(), "verb", "findby",
-		"parameters", strings.Join(conf.FindByQueryNotFilled, ","))
+	h.emitFindByQuery(mg, conf, log)
 	if err := h.patchAnnotations(ctx, mg, map[string]interface{}{annotationFindByQueryAnnounced: fp}); err != nil {
 		log.Debug("Could not record the findby query announcement", "error", err)
 	}
 	return true
+}
+
+// emitFindByQuery is the Event and the log line, with no bookkeeping.
+func (h *handler) emitFindByQuery(mg *unstructured.Unstructured, conf *restclient.RequestConfiguration, log logging.Logger) {
+	h.eventRecorder.Event(mg, event.Warning(reasonFindByQueryNotFilled, "Observe", fmt.Errorf("%s", findByQueryMessage(conf.FindByQueryNotFilled))))
+	log.Info("The findby verb declares query parameters that are no longer filled from a field of the same name",
+		"kind", mg.GetKind(), "name", mg.GetName(), "verb", "findby",
+		"parameters", strings.Join(conf.FindByQueryNotFilled, ","))
+}
+
+// announceFindByQueryEventOnly is for the findby call sites that must NOT write to the object.
+//
+// It speaks the same Event and log line as announceFindByQuery but records no annotation: announceFindByQuery
+// patches metadata and rebinds *mg to the server's copy, which the existence check forbids (its contract is
+// "writes nothing") and which would drop the in-memory status the delete-recovery path is about to write. The
+// price is no once-per-change edge: it speaks on each pass through that path, and relies on the event
+// recorder to aggregate identical Events. Both paths are rare (create recovery for about 2 minutes; a delete
+// whose identifier is unresolved), so that is bounded.
+func (h *handler) announceFindByQueryEventOnly(mg *unstructured.Unstructured, conf *restclient.RequestConfiguration, log logging.Logger) {
+	if mg == nil || conf == nil || len(conf.FindByQueryNotFilled) == 0 {
+		return
+	}
+	h.emitFindByQuery(mg, conf, log)
 }

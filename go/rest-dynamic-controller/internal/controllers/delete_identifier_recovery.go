@@ -180,6 +180,10 @@ func (h *handler) recoverDeleteIdentifier(
 	if reqConfiguration.BuildErr != nil {
 		return false, fmt.Errorf("assembling the findby request: %w", reqConfiguration.BuildErr)
 	}
+	// FINDBY QUERY ANNOUNCEMENT (issue 1090), event-only: the object is being deleted and this function
+	// writes status IN MEMORY afterwards, which the annotation-recording announcer's patch (it rebinds *mg to
+	// the server's copy) would discard. See announceFindByQueryEventOnly.
+	h.announceFindByQueryEventOnly(mg, reqConfiguration, log)
 	if missing := pathparsing.UnresolvedPathParams(callInfo.Path, reqConfiguration.Parameters); len(missing) > 0 {
 		return false, fmt.Errorf("the findby path %q is itself unresolved (%v)", callInfo.Path, missing)
 	}
