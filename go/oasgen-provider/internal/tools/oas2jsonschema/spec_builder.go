@@ -775,7 +775,13 @@ func (g *OASSchemaGenerator) removeExcludedSpecFields(schema *Schema, requiredPa
 	// Asked of statusFieldsFor rather than re-derived: it is the function that decides what the status
 	// schema is built from, so this cannot drift from the thing it is reasoning about.
 	statusSatisfiable := make(map[string]bool)
-	for _, f := range statusFieldsFor(g.resourceConfig) {
+	statusFields, serr := statusFieldsFor(g.resourceConfig)
+	if serr != nil {
+		// Generate refuses a reserved identifier before this runs; a direct caller still gets the
+		// refusal rather than an empty satisfiable set (issue 1154).
+		return []error{serr}
+	}
+	for _, f := range statusFields {
 		statusSatisfiable[f] = true
 	}
 

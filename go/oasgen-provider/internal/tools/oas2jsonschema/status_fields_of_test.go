@@ -10,7 +10,13 @@ import (
 // set. statusFieldsFor is what the generator reads; StatusFieldsOf is what the controller reads.
 func TestStatusFieldsOfIsWhatTheGeneratorEnumerates(t *testing.T) {
 	rc := &ResourceConfig{Identifiers: []string{"id", "name"}, AdditionalStatusFields: []string{"name", "html_url"}}
-	assert.Equal(t, statusFieldsFor(rc), StatusFieldsOf(rc.Identifiers, rc.AdditionalStatusFields))
-	assert.Equal(t, []string{"id", "name", "name", "html_url"}, StatusFieldsOf(rc.Identifiers, rc.AdditionalStatusFields))
-	assert.Empty(t, StatusFieldsOf(nil, nil))
+	fromGenerator, err := statusFieldsFor(rc)
+	assert.NoError(t, err)
+	fromController, err := StatusFieldsOf(rc.Identifiers, rc.AdditionalStatusFields)
+	assert.NoError(t, err)
+	assert.Equal(t, fromGenerator, fromController)
+	assert.Equal(t, []string{"id", "name", "name", "html_url"}, fromController)
+	empty, err := StatusFieldsOf(nil, nil)
+	assert.NoError(t, err)
+	assert.Empty(t, empty)
 }

@@ -73,6 +73,15 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 		return nil, err
 	}
 
+	// A reserved IDENTIFIER (conditions, observedGeneration) is refused, and FIRST, for the same reason:
+	// it is a property of the declaration alone. It must be fatal here rather than left to
+	// BuildStatusSchema, whose failure is downgraded to a warning below -- and a kind generated without
+	// its identifier serves and can never match (issue 1154). The additionalStatusFields counterpart is
+	// dropped and reported, not refused; see StatusFieldsOf.
+	if _, err := statusFieldsFor(g.resourceConfig); err != nil {
+		return nil, err
+	}
+
 	// Generate Spec Schema
 	specSchema, warnings, err := g.BuildSpecSchema()
 	if err != nil {

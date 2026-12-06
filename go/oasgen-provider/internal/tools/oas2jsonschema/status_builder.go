@@ -14,7 +14,10 @@ import (
 func (g *OASSchemaGenerator) BuildStatusSchema() ([]byte, []error, error) {
 	var warnings []error
 
-	allStatusFields := statusFieldsFor(g.resourceConfig)
+	allStatusFields, err := statusFieldsFor(g.resourceConfig)
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(allStatusFields) == 0 {
 		return nil, []error{SchemaGenerationError{Code: CodeNoStatusSchema, Message: "no identifiers or additional status fields defined, skipping status schema generation"}}, nil
 	}
@@ -278,9 +281,12 @@ func (g *OASSchemaGenerator) addPropertyByPathRec(ctx context.Context, schema *S
 // caller, not of this function, and one appended-to Identifiers anywhere upstream would turn this into
 // silent corruption of the resource config. Same class as the childPath fix in
 // rest-dynamic-controller#216.
-func statusFieldsFor(rc *ResourceConfig) []string {
+//
+// The error is StatusFieldsOf's refusal of a reserved IDENTIFIER and is passed up unchanged: it is not
+// a failure to enumerate, it is the generator declining to build this kind (issue 1154).
+func statusFieldsFor(rc *ResourceConfig) ([]string, error) {
 	if rc == nil {
-		return nil
+		return nil, nil
 	}
 	kept, _ := PartitionReservedStatusFields(rc.AdditionalStatusFields)
 	return StatusFieldsOf(rc.Identifiers, kept)
@@ -312,8 +318,48 @@ func PartitionReservedStatusFields(additional []string) (kept, dropped []string)
 // identifiers, then the additionalStatusFields, not de-duplicated (a name in both stanzas appears twice).
 // statusFieldsFor delegates here, and the controller calls it for the StatusFieldsResolved denominator
 // (issue 1136), so the count and the generator cannot enumerate different sets.
-func StatusFieldsOf(identifiers, additionalStatusFields []string) []string {
-	return slices.Concat(identifiers, additionalStatusFields)
+//
+// IT REFUSES A RESERVED IDENTIFIER (issue 1154), and that is deliberately NOT what happens to a reserved
+// additionalStatusFields entry. The two inputs have different consequences, so they get different
+// treatment, and a future reader must not unify them for tidiness:
+//
+//   - A reserved additionalStatusFields entry is cosmetic: it only decides whether a status property is
+//     mirrored. PartitionReservedStatusFields DROPS it and the controller reports it on
+//     StatusFieldsResolved; the kind still serves. That path is not touched here -- additionalStatusFields
+//     is concatenated as given, so the caller decides what to pass (the generator passes the kept set,
+//     the controller the declared set for its denominator).
+//   - A reserved IDENTIFIER is load-bearing: an identifier is how the controller locates the external
+//     resource. Dropping one would yield a kind that serves and can never match -- it reconciles forever
+//     with every health signal green. That is strictly worse than no CRD, so generation is refused.
+//
+// The refusal is an error, never an empty slice: a silent zero-value return reads as success to every
+// layer above. The check sits here, in the single source for both consumers, so a third caller cannot
+// skip it.
+func StatusFieldsOf(identifiers, additionalStatusFields []string) ([]string, error) {
+	var reserved []string
+	for _, id := range identifiers {
+		if slices.Contains(ReservedStatusFieldNames, id) {
+			reserved = append(reserved, id)
+		}
+	}
+	if len(reserved) > 0 {
+		quoted := make([]string, len(reserved))
+		for i, n := range reserved {
+			quoted[i] = fmt.Sprintf("%q", n)
+		}
+		return nil, SchemaGenerationError{
+			Path: "identifiers." + reserved[0],
+			Code: CodeReservedIdentifierRefused,
+			Message: fmt.Sprintf(
+				"no CRD was generated: identifier(s) %s name a status property the CRD generator "+
+					"owns (%s). An identifier is how the controller locates the resource, so it cannot be "+
+					"dropped. Rename the identifier to the field the vendor actually returns",
+				strings.Join(quoted, ", "), strings.Join(ReservedStatusFieldNames, ", ")),
+			Got:      reserved,
+			Expected: "identifiers that do not name a generator-owned status property",
+		}
+	}
+	return slices.Concat(identifiers, additionalStatusFields), nil
 }
 
 // statusFieldPath names where a status-field warning came from, so the rendered message locates itself.
