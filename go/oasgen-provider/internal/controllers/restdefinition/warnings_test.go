@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/plumbing/kubeutil/eventrecorder"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func errs(n int) []error {
@@ -62,4 +64,32 @@ func TestTheEventMessageExplainsTheConsequenceNotJustTheCount(t *testing.T) {
 	assert.Contains(t, msg, "the CRD was still generated",
 		"and it must say the resource is not broken, or this reads as a failure it is not")
 	assert.True(t, strings.Contains(msg, "warning number 0"), "and it names them")
+}
+
+// The count comes FIRST so that it survives the recorder's byte cap. See the comment on
+// warningEventMessage. The warnings are long on purpose: a few of ~500 bytes overflow 1024, so the
+// recorder really does cut, and the question is what is left of the front of the message.
+func TestWarningEventMessageCountSurvivesTruncation(t *testing.T) {
+	const total = 40
+	long := make([]error, 0, total)
+	for i := 0; i < total; i++ {
+		long = append(long, fmt.Errorf("warning %d: %s", i, strings.Repeat("x", 500)))
+	}
+
+	msg := warningEventMessage(long)
+	require.Greater(t, len(msg), eventrecorder.EventsAPINoteLimit,
+		"setup control: the message must overflow the cap, or the truncation below proves nothing")
+
+	// The count is the first thing in the message, and it is the whole total, not the number named.
+	prefix := fmt.Sprintf("%d schema warning(s)", total)
+	assert.True(t, strings.HasPrefix(msg, prefix), msg[:60])
+
+	// And it is what is left after the same truncation the real recorder applies.
+	cut := eventrecorder.TruncateNote(msg, eventrecorder.EventsAPINoteLimit)
+	assert.LessOrEqual(t, len(cut), eventrecorder.EventsAPINoteLimit)
+	assert.NotEqual(t, msg, cut, "setup control: truncation must actually have happened")
+	assert.True(t, strings.HasPrefix(cut, prefix),
+		"the honest total must survive truncation even when the list does not")
+	assert.NotContains(t, cut, "see the controller log",
+		"the end of the message is what truncation drops; the count must not depend on it")
 }

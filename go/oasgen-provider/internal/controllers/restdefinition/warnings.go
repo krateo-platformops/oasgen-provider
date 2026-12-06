@@ -51,6 +51,29 @@ func summariseWarnings(warnings []error) string {
 // the RestDefinition reports Ready, findby never matches, nothing errors -- so a message saying only
 // "2 warnings occurred" gives an operator no reason to act. "a field named here may never resolve at
 // runtime" is the part that sends someone to look.
+//
+// THE COUNT MUST STAY FIRST. Do not move it after the list, and do not "fix" a long message by trimming
+// or reordering what is in front of the list.
+//
+// Why: this Event is the ONLY channel for these warnings (Ready and Synced carry nothing about them),
+// and an Event note is bounded. plumbing/kubeutil/eventrecorder has a 1024-byte limit
+// (EventsAPINoteLimit, note.go): TruncateNote keeps a PREFIX of the note and appends a marker stating
+// the true byte total, so what survives is the START of this message. With "N schema warning(s)" first,
+// the honest total survives truncation even when the list after it does not. N is len(warnings), the
+// whole slice, NOT the number of entries named after it.
+//
+// Two bounds exist and they are different things. maxWarningsInEvent caps how many warnings are NAMED
+// and says so ("+N more"); it does not make the message fit, because one warning can be several hundred
+// bytes and a few of them exceed 1024. The BYTE bound lives in plumbing's recorder, and it truncates
+// rather than drops AT THE VERSION THIS MODULE PINS (plumbing v1.129.0). At v1.102.0 note.go does not
+// exist: a case-insensitive "truncat" finds 0 hits in kubeutil/eventrecorder there against 20 at
+// v1.129.0, with eventrecorder.go present at both as the control. An oversized note at the older pin was
+// rejected by the apiserver and the Event was lost, so anyone reading this against an older pin should
+// expect a MISSING Event, not a truncated one.
+//
+// So a cap on the message is not the fix for length, and a safety pass that adds one, or reorders the
+// count behind the list, removes the property that keeps the total honest.
+// TestWarningEventMessageCountSurvivesTruncation pins the ordering.
 func warningEventMessage(warnings []error) string {
 	return fmt.Sprintf(
 		"%d schema warning(s) while generating this CRD; the CRD was still generated, but a field "+
