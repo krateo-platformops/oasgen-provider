@@ -28,7 +28,7 @@
     "terminal": "Not a row key in v1 (rows have exactly reason, type, status, writer, plus clearsBy when status is not True). Its definition and values are in docs/ready-reasons.md.",
     "verdict": "Not a row key in v1: a verdict is a READER's classification (the composition rollup's), not the writer's fact. The Ready rows' verdicts are in docs/ready-reasons.md. The rows in _nonReadyRows are outside the v1 contract and still carry theirs (always unevaluated).",
     "_inheritedFrom": "Rows another writer owns and this controller emits through unstructured-runtime, whose own released file at the named tag carries them. Names only, so a cross-repo registry does not count them twice under two writers; the completeness test reads both lists. reasons: Ready reason names. nonReadyReasons: non-Ready rows as Type/Reason. The two sets are kept apart so the guard can tell a missing Ready row from a missing Synced row.",
-    "_undetermined routes": "The values allowed in an _undetermined row's routes, sorted, at least two distinct. controller: a later pass clears it with nothing else changing. spec: an edit to the spec of this object or of one it is defined by. metadata: an edit to this object's annotations or labels (does not bump metadata.generation). definition: a change to, or a re-apply of, the generating RestDefinition, which is a Krateo object but not this CR's spec or metadata. outside: a change outside Krateo objects (remote API state, a Secret's content, network, a provider upgrade). Unlike clearsBy there is no deliberate or undetermined route."
+    "_undetermined routes": "The values allowed in an _undetermined row's routes, sorted, at least two distinct. controller: a later pass clears it with nothing else changing. spec: an edit to the spec of this object or of one it is defined by (a RestDefinition edit counts for a reason written on a generated CR). metadata: an edit to this object's annotations or labels (does not bump metadata.generation). outside: a change outside Krateo objects (remote API state, a Secret's content, network, a provider upgrade). Unlike clearsBy there is no deliberate or undetermined route."
   },
   "_undetermined": {
     "Ready/Pending": {
@@ -105,8 +105,8 @@
     },
     "ResolverDigestRecorded/DigestFieldAbsent": {
       "routes": [
-        "definition",
-        "outside"
+        "outside",
+        "spec"
       ],
       "why": "undetermined: the message offers two remedies, re-apply the RestDefinition so the CRD is regenerated or upgrade the provider that generated it; the first is not an edit to anything and the second is outside Krateo objects."
     }

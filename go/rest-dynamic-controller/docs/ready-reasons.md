@@ -71,10 +71,10 @@ reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready r
     network, DNS, cert, an external system's permission.
   * `deliberate`: the intended resting state; nothing should clear it.
   * `undetermined`: the code that writes the reason does not settle it.
-    Its routes (in `_undetermined`, sorted, at least two) come from five values: `controller` (a later pass
-    clears it), `spec` (edit this object's spec or one it is defined by), `metadata` (edit annotations or
-    labels), `definition` (change or re-apply the generating RestDefinition, a Krateo object that is neither
-    this CR's spec nor its metadata) and `outside` (a change outside Krateo objects).
+    Its routes (in `_undetermined`, sorted, at least two) come from four values: `controller` (a later pass
+    clears it), `spec` (edit this object's spec or one it is defined by; a RestDefinition edit counts for a
+    reason written on a generated CR), `metadata` (edit annotations or labels) and `outside` (a change
+    outside Krateo objects).
 * **`_undetermined`** names every row (11) whose `clearsBy` is `undetermined`, with its possible routes in one
   sentence. The relation is both ways: `clearsBy == "undetermined"` if and only if the row is listed there.
   Typical causes: one reason with two real remedies in different classes (`CreateFailed`: change the
