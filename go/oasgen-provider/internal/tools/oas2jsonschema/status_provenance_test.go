@@ -29,7 +29,9 @@ func TestStatusWarningNamesTheStanzaItCameFrom(t *testing.T) {
 		{Name: "unrelated", Schema: &Schema{Type: []string{"string"}}},
 	}}
 
-	_, warnings := g.composeStatusSchema(statusFieldsFor(g.resourceConfig), responseSchema)
+	fields, ferr := statusFieldsFor(g.resourceConfig)
+	require.NoError(t, ferr)
+	_, warnings := g.composeStatusSchema(fields, responseSchema)
 	require.Len(t, warnings, 2, "both names are absent from the response, so both warn")
 
 	paths := map[string]bool{}
@@ -65,7 +67,8 @@ func TestStatusFieldsForDoesNotWriteThroughIdentifiers(t *testing.T) {
 		AdditionalStatusFields: []string{"first", "second", "third"},
 	}
 
-	combined := statusFieldsFor(rc)
+	combined, cerr := statusFieldsFor(rc)
+	require.NoError(t, cerr)
 	assert.Equal(t, []string{"id", "first", "second", "third"}, combined,
 		"identifiers first, then additionalStatusFields")
 
@@ -77,5 +80,7 @@ func TestStatusFieldsForDoesNotWriteThroughIdentifiers(t *testing.T) {
 // TestStatusFieldsForNilConfig guards the nil path, since the helper is reachable from a generator built
 // without a resource config in tests.
 func TestStatusFieldsForNilConfig(t *testing.T) {
-	assert.Nil(t, statusFieldsFor(nil))
+	got, err := statusFieldsFor(nil)
+	assert.NoError(t, err)
+	assert.Nil(t, got)
 }

@@ -22,8 +22,17 @@ func assertIdentity(t *testing.T, c rtv1.Condition, status metav1.ConditionStatu
 	assert.Equal(t, reason, c.Reason)
 }
 
+// mustDeclaredStatusFields adapts declaredStatusFields' (set, error) return for callers whose inputs
+// are known not to name a reserved identifier (issue 1154).
+func mustDeclaredStatusFields(t *testing.T, identifiers, additional []string) []string {
+	t.Helper()
+	out, err := declaredStatusFields(identifiers, additional)
+	require.NoError(t, err)
+	return out
+}
+
 func TestResolvedMessageNamesNOfNMatchingTheDeclaredCount(t *testing.T) {
-	declared := declaredStatusFields([]string{"id", "name"}, []string{"html_url", "owner.login"})
+	declared := mustDeclaredStatusFields(t, []string{"id", "name"}, []string{"html_url", "owner.login"})
 	require.Len(t, declared, 4)
 
 	c := statusFieldsConditionFor("Repo", declared, nil, nil)
@@ -34,8 +43,8 @@ func TestResolvedMessageNamesNOfNMatchingTheDeclaredCount(t *testing.T) {
 }
 
 func TestZeroDeclaredMessageDiffersFromNOfNAndIsNotZeroOfZero(t *testing.T) {
-	zero := statusFieldsConditionFor("Repo", declaredStatusFields(nil, nil), nil, nil)
-	some := statusFieldsConditionFor("Repo", declaredStatusFields([]string{"id"}, nil), nil, nil)
+	zero := statusFieldsConditionFor("Repo", mustDeclaredStatusFields(t, nil, nil), nil, nil)
+	some := statusFieldsConditionFor("Repo", mustDeclaredStatusFields(t, []string{"id"}, nil), nil, nil)
 
 	assertIdentity(t, zero, metav1.ConditionTrue, "StatusFieldsResolved")
 	assert.NotEmpty(t, zero.Message)
@@ -47,8 +56,8 @@ func TestZeroDeclaredMessageDiffersFromNOfNAndIsNotZeroOfZero(t *testing.T) {
 
 func TestDeclaredStatusFieldsDedupes(t *testing.T) {
 	// A name in both stanzas is one property and one warning; it must be one in the denominator.
-	assert.Equal(t, []string{"id", "name"}, declaredStatusFields([]string{"id"}, []string{"id", "name"}))
-	c := statusFieldsConditionFor("Repo", declaredStatusFields([]string{"id"}, []string{"id", "name"}), nil, nil)
+	assert.Equal(t, []string{"id", "name"}, mustDeclaredStatusFields(t, []string{"id"}, []string{"id", "name"}))
+	c := statusFieldsConditionFor("Repo", mustDeclaredStatusFields(t, []string{"id"}, []string{"id", "name"}), nil, nil)
 	assert.Contains(t, c.Message, "all 2 of 2")
 }
 

@@ -109,6 +109,13 @@ const (
 	// on a false absence releases a finalizer over a live external resource.
 	CodeAbsenceIsAuthoritativeRefused GenerationCode = "AbsenceIsAuthoritativeRefused"
 
+	// CodeReservedIdentifierRefused indicates that an identifier names a status property the CRD
+	// generator injects itself (conditions, observedGeneration). Fatal (issue 1154): an identifier is how
+	// the controller locates the resource, so dropping it would yield a kind that serves and can never
+	// match. The sibling for additionalStatusFields is NOT fatal: that entry is dropped and reported as
+	// ReservedStatusFieldIgnored on StatusFieldsResolved (issue 1146).
+	CodeReservedIdentifierRefused GenerationCode = "ReservedIdentifierRefused"
+
 	// The codes below name warnings that were emitted as bare fmt.Errorf values and so reached the render
 	// output with no class (issue 984). Their messages are unchanged; only the identifier is new.
 

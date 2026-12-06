@@ -1520,8 +1520,13 @@ func (e *external) generateAndApplyCRDs(ctx context.Context, cr *definitionv1alp
 	// issue 708 measured that field non-empty on 23 of 25 healthy definitions. Set on every render, so it
 	// clears when the declaration is fixed. See fabricated_status_fields.go.
 	_, ignoredStatusFields := oas2jsonschema.PartitionReservedStatusFields(cr.Spec.Resource.AdditionalStatusFields)
-	cr.SetConditions(statusFieldsConditionFor(cr.Spec.Resource.Kind,
-		declaredStatusFields(cr.Spec.Resource.Identifiers, cr.Spec.Resource.AdditionalStatusFields),
+	declared, derr := declaredStatusFields(cr.Spec.Resource.Identifiers, cr.Spec.Resource.AdditionalStatusFields)
+	if derr != nil {
+		// Unreachable after a successful render (it refuses a reserved identifier), so reaching it means
+		// the two disagree; fail rather than report a condition over a set that was never enumerated.
+		return derr
+	}
+	cr.SetConditions(statusFieldsConditionFor(cr.Spec.Resource.Kind, declared,
 		ignoredStatusFields, rendered.GenerationWarnings))
 
 	// A RESPONSE fieldMapping REMOVES ITS SOURCE KEY from the observed body unless the mapping is in place

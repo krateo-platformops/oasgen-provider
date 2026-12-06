@@ -9,7 +9,9 @@ import (
 // issue 1146: the generator never builds a status property for a name crdgen injects itself.
 func TestStatusFieldsForDropsReservedAdditionalNames(t *testing.T) {
 	rc := &ResourceConfig{Identifiers: []string{"id"}, AdditionalStatusFields: []string{"html_url", "conditions", "observedGeneration"}}
-	assert.Equal(t, []string{"id", "html_url"}, statusFieldsFor(rc))
+	got, err := statusFieldsFor(rc)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"id", "html_url"}, got)
 }
 
 func TestPartitionReservedStatusFieldsIsExactCase(t *testing.T) {

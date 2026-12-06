@@ -95,7 +95,13 @@ func (g *OASSchemaGenerator) warnDottedStatusFieldShadowsParameter(specSchemaJSO
 	// declaration wins, matching mappingSuppliedParams' own first-seen rule, so the message is stable
 	// across renders rather than depending on map iteration order.
 	shadowed := map[string]string{}
-	for _, f := range statusFieldsFor(g.resourceConfig) {
+	statusFields, serr := statusFieldsFor(g.resourceConfig)
+	if serr != nil {
+		// Generate refuses a reserved identifier before this runs; a direct caller still gets the
+		// refusal rather than a silently empty set (issue 1154).
+		return []error{serr}
+	}
+	for _, f := range statusFields {
 		segments, err := pathparsing.ParsePath(f)
 		if err != nil || len(segments) < 2 {
 			// A parse failure is reported by composeStatusSchema; a single-segment entry renders a leaf

@@ -45,7 +45,7 @@ func TestResolvedStatusFieldsGetHealthyConditionNotDefect(t *testing.T) {
 	require.Equal(t, ReasonStatusFieldsResolved, got.Reason)
 	require.Equal(t, TypeStatusFieldsResolved, got.Type)
 	// issue 1136: the True states its denominator, taken from what the fixture declares (one identifier).
-	n := len(declaredStatusFields(cr.Spec.Resource.Identifiers, cr.Spec.Resource.AdditionalStatusFields))
+	n := len(mustDeclaredStatusFields(t, cr.Spec.Resource.Identifiers, cr.Spec.Resource.AdditionalStatusFields))
 	require.Equal(t, 1, n, "the fixture declares one identifier; the count below is only meaningful against a known N")
 	require.Contains(t, got.Message, "all 1 of 1 declared status field(s) resolved", got.Message)
 }

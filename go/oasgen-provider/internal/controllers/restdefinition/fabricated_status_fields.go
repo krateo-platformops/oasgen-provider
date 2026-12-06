@@ -82,16 +82,24 @@ func statusFieldsDefaultedCondition(kind string, fields []string) rtv1.Condition
 // oas2jsonschema.StatusFieldsOf, the one the generator builds the status schema from; only the
 // de-duplication is added here, because a name in both stanzas is ONE property and one warning, so
 // counting it twice would overstate what was checked.
-func declaredStatusFields(identifiers, additional []string) []string {
+//
+// The error is StatusFieldsOf's refusal of a reserved identifier (issue 1154). The render has already
+// refused such a definition before this runs, so it is not expected here; it is returned rather than
+// swallowed so that no caller can read a refused definition as "declares no status fields".
+func declaredStatusFields(identifiers, additional []string) ([]string, error) {
+	all, err := oas2jsonschema.StatusFieldsOf(identifiers, additional)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	var out []string
-	for _, n := range oas2jsonschema.StatusFieldsOf(identifiers, additional) {
+	for _, n := range all {
 		if !seen[n] {
 			seen[n] = true
 			out = append(out, n)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // statusFieldsResolvedCondition is the True counterpart. Its Message states a DENOMINATOR, because a bare
