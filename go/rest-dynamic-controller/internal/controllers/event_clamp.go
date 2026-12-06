@@ -23,7 +23,7 @@ import (
 //	Layer 1, this file: a clamp on the recorder itself. It guarantees NOTHING IS EVER REFUSED, at every
 //	  call site including the ones nobody budgeted, because it sits on the only path an event can take.
 //	  But it cuts the TAIL, and the messages that carry a list put their REMEDY last: prune_announce ends
-//	  "add them to it if they must be sent", remote_only_keys ends "either model the missing keys in the
+//	  "give each an explicit inBody fieldMapping or list it in the update schema", remote_only_keys ends "either model the missing keys in the
 //	  CR or confirm the CR is meant to own the whole field". A clamp alone would deliver an Event that
 //	  is accepted and has lost exactly the actionable half.
 //

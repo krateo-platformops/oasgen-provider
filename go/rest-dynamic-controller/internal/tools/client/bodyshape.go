@@ -221,6 +221,75 @@ type PruneReport struct {
 // IsEmpty reports whether the prune removed nothing.
 func (r PruneReport) IsEmpty() bool { return len(r.Removed) == 0 && len(r.Emptied) == 0 }
 
+// ReconcileWith returns the report corrected against the body that was actually assembled (issue 1152).
+//
+// The prune reports what IT removed, but writers that run after it (explicit field mappings) can put a
+// path back. A Removed path is kept only if the assembled body does not carry it; an Emptied parent is kept
+// only if the assembled body still carries it as an empty object. Inspected, Ran and Disabled are untouched,
+// so the "N of M" denominator is unchanged. Paths use the report's own convention: dotted, array indexes
+// normalised to `[]`, where `[]` matches any element (a path is present if ANY element carries it).
+func (r PruneReport) ReconcileWith(body map[string]interface{}) PruneReport {
+	if r.Disabled || !r.Ran {
+		return r
+	}
+	var removed, emptied []string
+	for _, p := range r.Removed {
+		if !pathPresent(body, strings.Split(p, "."), false) {
+			removed = append(removed, p)
+		}
+	}
+	for _, p := range r.Emptied {
+		if pathPresent(body, strings.Split(p, "."), true) {
+			emptied = append(emptied, p)
+		}
+	}
+	r.Removed, r.Emptied = removed, emptied
+	return r
+}
+
+// pathPresent reports whether some node at the path exists in v (and, when wantEmptyObject, is an empty map).
+func pathPresent(v interface{}, segs []string, wantEmptyObject bool) bool {
+	if len(segs) == 0 {
+		if !wantEmptyObject {
+			return true
+		}
+		m, ok := v.(map[string]interface{})
+		return ok && len(m) == 0
+	}
+	seg := segs[0]
+	// a segment may carry trailing `[]` marks (`items[]`): descend into the key, then into each element.
+	depth := 0
+	for strings.HasSuffix(seg, "[]") {
+		seg = strings.TrimSuffix(seg, "[]")
+		depth++
+	}
+	m, ok := v.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	child, ok := m[seg]
+	if !ok {
+		return false
+	}
+	return descend(child, depth, segs[1:], wantEmptyObject)
+}
+
+func descend(v interface{}, depth int, rest []string, wantEmptyObject bool) bool {
+	if depth == 0 {
+		return pathPresent(v, rest, wantEmptyObject)
+	}
+	arr, ok := v.([]interface{})
+	if !ok {
+		return false
+	}
+	for _, el := range arr {
+		if descend(el, depth-1, rest, wantEmptyObject) {
+			return true
+		}
+	}
+	return false
+}
+
 // pruneCollector gathers the report while pruneValue walks. It is the only place paths are recorded, so the
 // report cannot disagree with what the walk actually did.
 type pruneCollector struct {

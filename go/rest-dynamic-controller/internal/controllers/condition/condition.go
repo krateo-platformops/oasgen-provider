@@ -681,7 +681,9 @@ func UpdateBodyPruned(removed []string, emptied []string, inspected int) metav1.
 	if len(emptied) > 0 {
 		msg += fmt.Sprintf(". Sent as {} because every key under them was pruned: %s", strings.Join(emptied, ", "))
 	}
-	msg += ". Add them to the update schema if they must be sent, or set spec.resource.pruneUpdateBody=false if the vendor accepts keys its document does not list"
+	msg += ". They were not sent. That is intended if the omission is deliberate (for example a field the vendor masks on read). " +
+		"If they must be sent, give each an explicit inBody fieldMapping, list it in the update schema, " +
+		"or set spec.resource.pruneUpdateBody=false if the vendor accepts keys its document does not list"
 	return metav1.Condition{
 		Type:               TypeUpdateBodyComplete,
 		Status:             metav1.ConditionFalse,
