@@ -20,6 +20,12 @@ const ReasonStatusFieldsDefaulted rtv1.ConditionReason = "StatusFieldsDefaultedT
 // ReasonStatusFieldsResolved is the healthy counterpart.
 const ReasonStatusFieldsResolved rtv1.ConditionReason = "StatusFieldsResolved"
 
+// ReasonReservedStatusFieldIgnored marks a definition whose additionalStatusFields names a property
+// the CRD generator injects itself (conditions, observedGeneration). The entry is DROPPED and the kind
+// is still generated and served, so this reason is deliberately NOT terminal in any consumer's table
+// (issue 1146).
+const ReasonReservedStatusFieldIgnored rtv1.ConditionReason = "ReservedStatusFieldIgnored"
+
 // TypeStatusFieldsResolved is the condition type this is reported on.
 //
 // WHY A CONDITION AND NOT status.schemaWarnings. The generated CRD carries the property NAME either
@@ -145,9 +151,37 @@ func statusSchemaBuildFailed(warnings []error) bool {
 
 // statusFieldsConditionFor is the whole decision as a VALUE, so a test can assert what the CR receives.
 // declared is the set from declaredStatusFields.
-func statusFieldsConditionFor(kind string, declared []string, generationWarnings []error) rtv1.Condition {
+// ignored is the reserved additionalStatusFields entries the generator dropped
+// (oas2jsonschema.PartitionReservedStatusFields).
+func statusFieldsConditionFor(kind string, declared, ignored []string, generationWarnings []error) rtv1.Condition {
+	if len(ignored) > 0 {
+		return reservedStatusFieldIgnoredCondition(declared, ignored)
+	}
 	if fields := defaultedStatusFields(generationWarnings); len(fields) > 0 {
 		return statusFieldsDefaultedCondition(kind, fields)
 	}
 	return statusFieldsResolvedCondition(kind, declared, generationWarnings)
+}
+
+// reservedStatusFieldIgnoredCondition reports the dropped entries with a DENOMINATOR over the declared
+// set. The generated CRD is unaffected apart from the missing entry; remove the entry to clear it.
+func reservedStatusFieldIgnoredCondition(declared, ignored []string) rtv1.Condition {
+	quoted := make([]string, len(ignored))
+	for i, n := range ignored {
+		quoted[i] = fmt.Sprintf("%q", n)
+	}
+	is, it := "is", "it"
+	if len(ignored) > 1 {
+		is, it = "are", "them"
+	}
+	return rtv1.Condition{
+		Type:               TypeStatusFieldsResolved,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonReservedStatusFieldIgnored,
+		Message: fmt.Sprintf(
+			"%d of %d declared status field(s) ignored: %s %s owned by the CRD generator and cannot "+
+				"be declared. Remove %s from additionalStatusFields.",
+			len(ignored), len(declared), strings.Join(quoted, ", "), is, it),
+	}
 }

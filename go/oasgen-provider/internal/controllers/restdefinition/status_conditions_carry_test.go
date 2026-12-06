@@ -54,7 +54,7 @@ func cond(typ string, status metav1.ConditionStatus, reason string, at time.Time
 // The reproduction: a non-Creating condition set on cr upstream of the write must be on the server after.
 func TestCreatePhaseWriteKeepsAConditionTheCallerSet(t *testing.T) {
 	caller := restDefinitionForStatusTest()
-	caller.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil))
+	caller.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil, nil))
 
 	got := persistedConditions(t, restDefinitionForStatusTest(), caller)
 
@@ -87,7 +87,7 @@ func TestCreatePhaseWriteDoesNotClobberAConcurrentWritersConditions(t *testing.T
 	caller := restDefinitionForStatusTest()
 	// ...while the caller still holds the older False it read at the top of the reconcile.
 	caller.Status.Conditions = []rtv1.Condition{cond("Synced", metav1.ConditionFalse, "ReconcileError", now.Add(-time.Minute))}
-	caller.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil))
+	caller.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil, nil))
 
 	got := persistedConditions(t, server, caller)
 
@@ -103,7 +103,7 @@ func TestCreatePhaseWriteDoesNotClobberAConcurrentWritersConditions(t *testing.T
 // the caller) must leave the same conditions as applying it once.
 func TestCreatedStatusApplyToIsIdempotentOverConditions(t *testing.T) {
 	cr := restDefinitionForStatusTest()
-	cr.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil))
+	cr.SetConditions(statusFieldsConditionFor("ActionsVariableRepo", []string{"id"}, nil, nil))
 	st := snapshotStatus(cr)
 
 	once := &definitionv1alpha1.RestDefinition{}
