@@ -26,6 +26,139 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-06 — 1.9.0
+
+**This release opens with a breaking change, and it fails silently.** A findby query parameter is no
+longer filled from a spec field that happens to share its name. A definition that relied on that fill
+raises no error and no failed reconcile after upgrading: the only evidence is a duplicate at the vendor.
+Read the first subsection before upgrading. Everything after it is a diagnostic, a correctness fix, or
+added coverage.
+
+### BREAKING: findby query parameters are no longer auto-filled by name (issue 1090, PR #1163)
+
+On a findby verb, a declared query parameter used to be filled from a spec or status field of the same
+name. It no longer is. **On findby a query parameter is a filter.** A filter whose value the vendor can
+change on the target excludes the target, so findby reports not-found, the create path runs, and **a
+duplicate is created at the vendor.** There is no error and no failed reconcile; the only evidence is the
+vendor's data. The generator cannot tell a safe filter from an unsafe one, so the author now says which
+one is sent.
+
+A parameter that must be sent is supplied explicitly, by one of:
+
+- an `inQuery` `fieldMapping` on the findby verb,
+- a static `queries` entry, or
+- `configurationFields`.
+
+**An `inQuery` mapping must name its own field as the source.** The mapping says from which spec field
+the value comes; a mapping whose source is a *different* field removes the parameter's own property from
+the generated CRD, so a CR that sets it loses the value silently and a strict client is refused. Map the
+parameter to the field of the same name unless the value genuinely comes from elsewhere.
+
+The scope is findby and query only, gated on the call's action. Path, header, cookie and body are
+unchanged on every verb, and the other verbs keep their query auto-fill. The controller reports the
+withheld parameters on a Warning Event and a log line, once per change, at every findby call site
+(including the correlation observe, the existence check and the delete identifier recovery; the last two
+are event-only so they never write to the object).
+
+### A render-time warning for an unmapped findby query parameter (issues 1090 and 1178, PR #1176, PR #1180)
+
+Because the break above is silent, the generator now names each findby query parameter that nothing
+supplies explicitly, as `FindByQueryParameterUnmapped`, through the existing generation-warnings channel.
+It covers **declared findby verbs and `correlation.observe`**, and **the two paths do not share their
+exclusions.**
+
+| path | a parameter is NOT warned about when it has |
+|---|---|
+| a declared findby verb (four) | an explicit `inQuery` `fieldMapping`, `excludedSpecFields`, a static `queries` entry, or `configurationFields` |
+| `correlation.observe` (three) | `correlation.observe.queries`, `excludedSpecFields`, or `configurationFields` |
+
+**An observe has no `fieldMapping` channel at all.** Its call is built by hand and sets no field mapping,
+so an `inQuery` mapping on the dispatch verb applies to the dispatch request only and does **not** supply
+an observe query parameter. The observe warning has its own path,
+`spec.resource.verbsDescription[i].correlation.observe.queries`, and its remedy does not offer a
+`fieldMapping`. **An observe query parameter therefore cannot be supplied per resource at all:**
+`observe.queries` and `configurationFields` are both chart-level. A parameter in `excludedSpecFields` is
+not warned about because no field of that name exists, so nothing changed for it. A mapping on a *different*
+verb does not suppress the warning; each of these has its own test arm.
+
+Both the render warning and the runtime Event now say which field the `inQuery` mapping must be sourced
+from (see the previous section for why). Both sources share one exclusion function, so the two paths
+cannot drift.
+
+### `terminal` no longer claims a wait fails early (PR #1176)
+
+> `Correction (2026-12-06)`
+> The 1.8.7 entry above, "Four ready-reasons rows are now terminal", says terminal means a wait **fails**
+> the install instead of holding until its timeout. **That was wrong for `kubectl wait`.** A measured
+> `kubectl wait` against both 1.8.7 and 1.8.6 ran the full 120 s and exited non-zero in each case, so a
+> terminal reason does not shorten it. No waiter in this tree, or in plumbing v1.129.0, is known to read the
+> flag.
+
+`docs/ready-reasons.md` now defines the term accordingly, and the test that pinned the old sentence was
+updated. The flags on the four rows are unchanged.
+
+### A kind whose identifier names a generator-owned status field is refused (issue 1154, PR #1159)
+
+This closes the 1.8.7 known issue that **an identifier named `observedGeneration` still reached the
+schema unfiltered.** `StatusFieldsOf` now returns an error for a reserved identifier, and generation
+refuses the kind with code `ReservedIdentifierRefused` rather than emitting a CRD whose status writes are
+all refused. The `additionalStatusFields` behaviour from 1.8.7 (drop and report) is unchanged: an
+identifier cannot be silently dropped, because it is how the resource is found.
+
+### The update-prune report names pruned array elements, capped at 20 (issue 1160, PR #1173)
+
+This addresses the 1.8.7 known issue on `[]` paths. The reconciliation used to treat an array path as
+sent if any element carried it, so the whole path left the report while other elements still lost it. The
+prune walk now also records the element index (`items[3].junk`), and the reconciliation checks each
+element at its own index. The `UpdateBodyComplete` message lists at most 20 element paths, then `+N more`,
+with the true total always leading. The cap is required: `metav1.Condition.Message` is limited to 32768
+characters and the apiserver rejects the whole status write above it. What gets pruned does not change,
+and the Event fingerprint and message are unchanged.
+
+### `_undetermined` ready-reasons rows carry `{routes, why}` (issue 1161, PR #1172, PR #1179)
+
+Ten of the eleven `_undetermined` rows moved to the `{routes, why}` shape with their sentence verbatim.
+`ResolverDigestRecorded/DigestFieldAbsent` names a classifiable route, so it left `_undetermined`; it
+carries `["outside", "spec"]`, because a RestDefinition edit counts as `spec` for a reason written on a
+generated CR. The routes vocabulary stays closed at four values (PR #1179 dropped a proposed fifth). New
+tests check the strict shape and that terminal rows do not claim the `controller` route, with one
+documented exception, `Ready/DispatchedButNotObserved`.
+
+### plumbing v1.102.0 → v1.129.0, oasgen-provider (PR #1170)
+
+Only plumbing moved; the `go` and toolchain lines are unchanged. Two render facts are pinned alongside it:
+a `const` (null and string) reaches no enum through the RestDefinition path, and an untyped node keeps its
+`default` and `description`. The rest-dynamic-controller had already moved to v1.129.0 in 1.8.7.
+
+### A comment that drew a false conclusion was corrected (PR #1162)
+
+Comment only, with zero non-comment lines in the diff. The comment on `DeclaredVerbsOf` said `*ApiRef` rows
+were "defensive and unexercised", on the strength of a count taken from the shipped charts. The count was
+true; the conclusion was not, because in at least one real fleet the RestDefinitions are not shipped
+through a chart, and there the `updateApiRef` and `deleteApiRef` rows are exercised. **These rows are
+load-bearing:** removing one would make that kind report `UpdateNotDeclared`.
+
+### Coverage added (PRs #1165, #1169, #1174, #1175)
+
+**`findByMappingSupplies` (PR #1165).** Seven more destination shapes and two positive controls, each
+defeating a different wrong comparison (prefix, suffix and the like), all checked against the shipped
+build before being added.
+
+**`createApiRef` and `deleteApiRef` with no verb (PR #1169).** Both now have an end-to-end arm through the
+real runtime. For delete, the arm asserts that Delete is called, that the finalizer stays held while
+Delete answers "in progress", and that no `DeleteNotDeclared` event appears. Dropping either row from
+`DeclaredVerbsOf` fails exactly the matching arm.
+
+**Status-field reachability (PR #1174, issue 1171).** Three synthetic response schemas against one
+document: a key declared nowhere warns, a key defined but not `$ref`-reachable warns and renders a string
+placeholder, and a reachable key does not warn and renders typed. The warning-count-first ordering of the
+`SchemaWarnings` Event message is now documented and pinned, because the total must survive plumbing's
+1024-byte note truncation.
+
+**Ready-reasons identity (PR #1175, issue 1164).** The test no longer compares recorded file counts; it
+asserts the code-to-table identity in both directions, prints the number of reasons, and fails on an empty
+discovered set instead of passing vacuously.
+
 ## 2026-12-06 — 1.8.7
 
 **One change can fail an install that previously proceeded.** Four `Ready` reasons are now **terminal**,
