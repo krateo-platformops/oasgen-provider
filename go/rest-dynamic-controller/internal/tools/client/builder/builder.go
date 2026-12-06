@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
@@ -205,10 +206,12 @@ func BuildCallConfig(ctx context.Context, callInfo *CallInfo, mg *unstructured.U
 	}
 
 	// 3. Apply values from the main resource's spec (spec takes precedence over status in case of duplicates).
-	skipped := processFields(callInfo, specFields, reqConfiguration, mapBody)
+	skipped, withheld := processFields(callInfo, specFields, reqConfiguration, mapBody)
 
 	// 4. Apply values from the main resource's status
-	skipped = append(skipped, processFields(callInfo, statusFields, reqConfiguration, mapBody)...)
+	skippedStatus, withheldStatus := processFields(callInfo, statusFields, reqConfiguration, mapBody)
+	skipped = append(skipped, skippedStatus...)
+	withheld = append(withheld, withheldStatus...)
 
 	// PRUNE WHAT AUTO-POPULATION COPIED (issue 960), HERE AND NOT AT THE END. processFields assigns a whole
 	// nested value under its top-level key, so a nested field the create schema has and the update schema
@@ -259,6 +262,10 @@ func BuildCallConfig(ctx context.Context, callInfo *CallInfo, mg *unstructured.U
 	// writer added below is covered automatically, where a check at the discovery site would have to be
 	// taught about it.
 	refuseUnwrittenComposites(reqConfiguration, skipped)
+
+	// 5c. THE FINDBY QUERY PARAMETERS NOT AUTO-FILLED (issue 1090), reported against the ASSEMBLED query for
+	// the same reason as 5b: a parameter an explicit writer supplied is not withheld, it is mapped.
+	reqConfiguration.FindByQueryNotFilled = unfilledFindByQuery(reqConfiguration, withheld)
 
 	// 6. Drop the CR-side source of every Resolver entry from the body. A resolver's
 	// inCustomResource is a POINTER the controller dereferences (a secretRef's {name,key}, an
@@ -720,9 +727,40 @@ func nonScalarParamErr(kind, field string, value any) error {
 		kind, field, value, fmt.Sprintf("%v", value), field+".<leaf>", field, field, field)
 }
 
+// unfilledFindByQuery returns, sorted and de-duplicated, the names in withheld that no writer put in the
+// assembled query. Nil when there are none.
+func unfilledFindByQuery(cfg *restclient.RequestConfiguration, withheld []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range withheld {
+		if _, present := cfg.Query[name]; present || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // processFields processes the given fields map (spec or status fields) and populates the request configuration accordingly.
-func processFields(callInfo *CallInfo, fields map[string]interface{}, reqConfiguration *restclient.RequestConfiguration, mapBody map[string]interface{}) []skippedComposite {
+//
+// The second result lists the QUERY parameters a findby verb declares that a field of the same name would
+// have filled and that were deliberately NOT filled (issue 1090).
+//
+// A FINDBY QUERY PARAMETER IS NEVER FILLED FROM A FIELD BY NAME. On findby the parameter is a list FILTER,
+// and a filter whose value the vendor can change on the target (visibility, state, permission...) excludes
+// the target: findby reports not-found, the create path runs, and a duplicate is created. The generator
+// cannot tell such a parameter from a safe one (an org, a page size); only the author can, so the author
+// supplies it explicitly through fieldMapping (inQuery), which runs after this function.
+//
+// THE SCOPE IS EXACTLY findby x query, and it is gated on callInfo.Action. Path parameters on findby are
+// identity and normally required, so withholding them would break kinds rather than fix any; header,
+// cookie and body are unchanged, and every other verb keeps its query auto-fill. Do not widen this to
+// finish a job: the table in issue 1090 is the specification.
+func processFields(callInfo *CallInfo, fields map[string]interface{}, reqConfiguration *restclient.RequestConfiguration, mapBody map[string]interface{}) ([]skippedComposite, []string) {
 	var skipped []skippedComposite
+	var withheld []string
 	for field, value := range fields {
 		if field == "" {
 			continue
@@ -738,7 +776,9 @@ func processFields(callInfo *CallInfo, fields map[string]interface{}, reqConfigu
 			}
 		}
 
-		if callInfo.ReqParams.Query.Contains(field) {
+		if callInfo.ReqParams.Query.Contains(field) && callInfo.Action == apiaction.FindBy {
+			withheld = append(withheld, field)
+		} else if callInfo.ReqParams.Query.Contains(field) {
 			if _, ok := reqConfiguration.Query[field]; !ok { // Avoid overwriting existing values
 				if rendered, ok := scalarParamValue(value); ok {
 					reqConfiguration.Query[field] = rendered
@@ -813,7 +853,7 @@ func processFields(callInfo *CallInfo, fields map[string]interface{}, reqConfigu
 		}
 	}
 
-	return skipped
+	return skipped, withheld
 }
 
 // stripResolverSources removes, from the request body, the CR-side path that each Resolver entry reads

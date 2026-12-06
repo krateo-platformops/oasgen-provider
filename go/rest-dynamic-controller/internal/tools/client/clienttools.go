@@ -190,6 +190,12 @@ type RequestConfiguration struct {
 	// consults it, so it cannot change what is sent. Zero when nothing was pruned.
 	Pruned PruneReport
 
+	// FindByQueryNotFilled names the query parameters a findby verb declares that a spec or status field of
+	// the same name would have filled before issue 1090, and that were NOT filled because nothing supplied
+	// them explicitly. Sorted; nil when none. Information for the caller that announces it: nothing on the
+	// request path consults it. Carried here for the same reason as BuildErr and Pruned.
+	FindByQueryNotFilled []string
+
 	Parameters map[string]string // Path parameters
 	Query      map[string]string
 	Headers    map[string]string
