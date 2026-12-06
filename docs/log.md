@@ -47,12 +47,23 @@ A parameter that must be sent is supplied explicitly, by one of:
 
 - an `inQuery` `fieldMapping` on the findby verb,
 - a static `queries` entry, or
-- `configurationFields`.
+- `spec.resource.configurationFields`.
+
+**The path is `spec.resource.configurationFields`.** There is no top-level `spec.configurationFields`, so an
+empty result at that path is not evidence of anything; two fleets checked the wrong path first and one
+briefly concluded it was unaffected.
 
 **An `inQuery` mapping must name its own field as the source.** The mapping says from which spec field
 the value comes; a mapping whose source is a *different* field removes the parameter's own property from
 the generated CRD, so a CR that sets it loses the value silently and a strict client is refused. Map the
 parameter to the field of the same name unless the value genuinely comes from elsewhere.
+
+**Check for a live key, not a mention.** Auditing exposure by grepping for `excludedSpecFields`,
+`inQuery`, `queries` or `configurationFields` counts occurrences, and an occurrence is often only prose in
+a comment: one fleet found those words in several files and no live key under any of them after parsing the
+YAML. The error is asymmetric. On the findby side a false count makes a reader look for a problem they do
+not have; **on the suppressor side it makes them stop looking for one they do.** Verify by parsing the
+YAML and testing for the key at its full path, not by grepping it.
 
 The scope is findby and query only, gated on the call's action. Path, header, cookie and body are
 unchanged on every verb, and the other verbs keep their query auto-fill. The controller reports the
@@ -69,15 +80,15 @@ exclusions.**
 
 | path | a parameter is NOT warned about when it has |
 |---|---|
-| a declared findby verb (four) | an explicit `inQuery` `fieldMapping`, `excludedSpecFields`, a static `queries` entry, or `configurationFields` |
-| `correlation.observe` (three) | `correlation.observe.queries`, `excludedSpecFields`, or `configurationFields` |
+| a declared findby verb (four) | an explicit `inQuery` `fieldMapping`, `excludedSpecFields`, a static `queries` entry, or `spec.resource.configurationFields` |
+| `correlation.observe` (three) | `correlation.observe.queries`, `excludedSpecFields`, or `spec.resource.configurationFields` |
 
 **An observe has no `fieldMapping` channel at all.** Its call is built by hand and sets no field mapping,
 so an `inQuery` mapping on the dispatch verb applies to the dispatch request only and does **not** supply
 an observe query parameter. The observe warning has its own path,
 `spec.resource.verbsDescription[i].correlation.observe.queries`, and its remedy does not offer a
 `fieldMapping`. **An observe query parameter therefore cannot be supplied per resource at all:**
-`observe.queries` and `configurationFields` are both chart-level. A parameter in `excludedSpecFields` is
+`observe.queries` and `spec.resource.configurationFields` are both chart-level. A parameter in `excludedSpecFields` is
 not warned about because no field of that name exists, so nothing changed for it. A mapping on a *different*
 verb does not suppress the warning; each of these has its own test arm.
 
