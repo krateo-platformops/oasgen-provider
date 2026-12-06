@@ -78,10 +78,13 @@ func (g *OASSchemaGenerator) warnFindByQueryParametersUnmapped() []error {
 					"findby query parameter %q has no explicit mapping. Before this version it was filled "+
 						"from a spec or status field of the same name; it is no longer, so the findby request "+
 						"is now sent without it and may match more than it did. If it is a safe filter, add a "+
-						"fieldMapping entry with inQuery: %s on the findby verb; leave it out if the vendor "+
-						"can change that property on the resource, because the filter would then exclude it "+
-						"and a duplicate would be created",
-					param.Name, param.Name)))
+						"fieldMapping entry with inQuery: %s on the findby verb, sourced from the parameter's "+
+						"own field (inCustomResource: spec.%s): an inQuery mapping sourced from a DIFFERENT "+
+						"field removes the parameter's own property from the generated spec (a separate "+
+						"warning reports that), so a CR that sets it loses the value silently and a strict "+
+						"client is refused. Leave it out if the vendor can change that property on the "+
+						"resource, because the filter would then exclude it and a duplicate would be created",
+					param.Name, param.Name, param.Name)))
 		}
 	}
 	return out

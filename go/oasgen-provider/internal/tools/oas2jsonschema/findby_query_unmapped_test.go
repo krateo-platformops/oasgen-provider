@@ -81,6 +81,20 @@ func TestAnUnmappedFindByQueryParameterIsNamed(t *testing.T) {
 	assert.Equal(t, "spec.resource.verbsDescription[1].fieldMapping", p)
 }
 
+// The remedy names its precondition: the mapping must be sourced from the parameter's OWN field, because a
+// mapping sourced from a different field removes the parameter's property from the generated spec.
+func TestTheRemedyNamesSelfSourcing(t *testing.T) {
+	g := unmappedGen(nil, findByWith(nil), unmappedDoc(qparam("sort")))
+	errs := g.warnFindByQueryParametersUnmapped()
+	require.Len(t, errs, 1)
+	m := errs[0].Error()
+	assert.Contains(t, m, "sourced from the parameter's own field (inCustomResource: spec.sort)")
+	assert.Contains(t, m, "DIFFERENT field removes the parameter's own property from the generated spec")
+	assert.Contains(t, m, "a strict client is refused")
+	assert.Contains(t, m, "Leave it out if the vendor can change that property",
+		"the second clause must survive")
+}
+
 // Exclusion 1: an explicit mapping is the fixed state. Includes the escaped binding spelling.
 func TestAMappedFindByQueryParameterIsNotWarned(t *testing.T) {
 	for _, tc := range []struct{ name, inQuery string }{{"plain", "sort"}, {"escaped", `["sort"]`}} {
