@@ -26,6 +26,129 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-06 — 1.8.7
+
+**One change can fail an install that previously proceeded.** Four `Ready` reasons are now **terminal**,
+so a Helm or `kubectl` wait on a resource in one of those states fails immediately instead of waiting out
+its own timeout. Everything else is a correctness fix or added coverage. Two **false reports** are gone: a
+render warning that fired on a correctly-declared kind, and an update-prune report that named a path which
+had in fact been sent.
+
+### Four ready-reasons rows are now terminal (issue 1144, PR #1157)
+
+`CorrelationTokenMissing`, `SpecChangeNoUpdateVerb`, `SpecChangeOutsideCompareScope` and
+`CreateRefusedPersistently` are marked terminal. **Terminal means a wait FAILS the install rather than
+holding until its timeout** — the point is to turn a silent 10-minute hang into an immediate, named
+failure.
+
+`docs/ready-reasons.md` now carries a written definition of the term, names plumbing's
+`conditions/terminal.go` as its owner, and says what to do when the two disagree. A new test compares our
+rows against plumbing's table by reason: **17 of 17 `Ready` rows checked against a 29-reason table, 13
+agree, 4 diverge (all 4 listed as known exceptions), 2 `Synced` rows skipped.** It fails on a zero
+denominator, on an unlisted disagreement, and on a listed exception that stops disagreeing.
+
+> `Note (2026-12-06)`
+> **`CreateRefusedPersistently` is terminal by decision, not by derivation.** Its `clearsBy` is not
+> `spec`, and its own helper in `condition.go` says the retry budget resets every resync — so deriving
+> terminality from `clearsBy` gives the opposite answer. The cost accepted: a resource whose vendor policy
+> later changes, which issue 1115's re-drive would have recovered, now fails the install instead of
+> waiting. A reader finding that row in six months should not read it as an oversight.
+
+> `Note (2026-12-06)`
+> `conditions/terminal.go` does not exist in plumbing v1.116.0. This cross-check only became possible
+> after the bump below.
+
+### The update-prune report no longer names a path that was sent (issue 1152, PR #1155)
+
+`UpdateBodyPathsPruned` could name a path the request did carry. The prune report was taken before the
+writers that run after it — an explicit `inBody` field mapping puts a pruned path back, deliberately and
+by write order, and the report never learned. A consumer measured this on the wire: the body was correct
+and the condition accused it.
+
+The report is now reconciled against the **assembled** body, positionally, after every writer. A removed
+path survives in the report only if the assembled body genuinely lacks it. **`Inspected` is untouched, so
+the "N of M" denominator keeps its meaning.** A future writer added below the reconciliation is covered
+automatically.
+
+The remediation text changed with it. It no longer assumes an accidental omission: it states that the
+paths were not sent, says that is intended when the omission is deliberate — a field the vendor masks on
+read, for instance — and leads the conditional remedies with an explicit `inBody` mapping, which writes
+unconditionally. **The prefix up to the colon is unchanged.** The same change was applied to the Event tail.
+
+> `Known issue (2026-12-06, issue 1152)`
+> The reconciliation matches array paths with the `[]` convention and treats a path as sent if **any**
+> element carries it. A writer supplying `items[0].name` while the prune removed `items[].name` from other
+> elements stops the report naming it. This **under**-reports, where the previous behaviour over-reported
+> unconditionally; accepted deliberately.
+
+> `Correction (2026-12-06)`
+> Issue 1152 also described the `Disabled` / `BodyShape` pair as a second live defect. **It is latent.**
+> `APICallBuilder` already uses `if/else if`, so the opt-out branch leaves the shape nil by construction
+> and the two are never both set. Only a hand-built `CallInfo` reaches the combination. The fix is still
+> correct — the arm becomes reachable the moment a future caller sets both — but no consumer was affected.
+
+### `IdentifierNotInFindByResponse` no longer fires on a correct kind (issue 1139, PR #1149)
+
+The warning claimed an identifier was absent from the findby response without consulting the findby's own
+`fieldMapping`, which is exactly how a correct kind supplies one. It also asserted a duplicate-creation
+consequence that could not happen. It now consults the mapping and states a condition rather than a
+consequence.
+
+**The property that matters is that it checks the mapping's DESTINATION, not merely its presence.** A fix
+that suppressed the warning whenever a findby declared any mapping would pass every corpus in the estate
+and be wrong; two unit arms pin the difference, one of them mapping to a destination that *contains* the
+identifier (`spec.surname` against `name`) so a `Contains`-style comparison cannot satisfy it.
+
+> `Runtime verification (2026-12-06)`
+> A consumer re-rendered a 36-kind corpus: `IdentifierNotInFindByResponse` on `AlertRule` went **1 → 0**,
+> the only warning pair that moved, with 36/36 CRDs byte-identical. The control that makes the zero
+> readable: a planted nonexistent identifier produced 4 warnings on **both** versions, so the warning
+> machinery demonstrably still runs. They also ran a three-arm mutation — mapping removed warns, mapping
+> retargeted warns — establishing the behaviour through the whole render pipeline.
+
+### A reserved `additionalStatusFields` name is dropped and reported (issue 1146, PR #1153)
+
+`additionalStatusFields` could name a status property the CRD generator owns. `observedGeneration` is the
+dangerous one: the generator injects it **only when absent**, so a declared one keeps the author's
+`{type: string}` and every status write is then refused. `conditions` is harmless, because the generator
+overwrites it unconditionally.
+
+A colliding entry is now **dropped**, and named on `StatusFieldsResolved=False` with reason
+`ReservedStatusFieldIgnored`. The kind still serves. Matching is **exact-case**, so `Conditions` and
+`observedgeneration` do not collide and are kept as ordinary user fields. Reporting on a condition rather
+than in `schemaWarnings` was deliberate: `schemaWarnings` is non-empty on 23 of 25 otherwise-healthy
+definitions, so a correct diagnosis placed there is effectively unread.
+
+> `Known issue (2026-12-06, issue 1154)`
+> This guards the `additionalStatusFields` path only. `StatusFieldsOf` takes both that and the identifiers
+> list, so **an identifier named `observedGeneration` still reaches the schema unfiltered.** Same defect,
+> different door.
+
+### `ready-reasons.json` matches the validator's v1 contract (PR #1148)
+
+The machine-readable reasons file now carries the shape the validator expects. `terminal` is no longer a
+JSON key; it lives in `docs/ready-reasons.md`, which is what PR #1157 above edits.
+
+### plumbing v1.116.0 → v1.129.0, rest-dynamic-controller only (PR #1150)
+
+No `.go` changes. **8 of the 10 imported plumbing packages are byte-identical in non-test code**; the
+exception used as the positive control, `kubeutil/eventrecorder`, has additions only (`TruncateNote`,
+`CapNotes`, `EventsAPINoteLimit`) with `Create` and `CreateWithThrottle` signatures unchanged. Exactly one
+transitive dependency line moved. oasgen-provider's own plumbing pin is **unchanged**, deliberately.
+
+### Coverage for two paths no consumer corpus exercises (PR #1151, PR #1156)
+
+**The `allOf` + `nullable` wrapper (PR #1151).** The 1.8.6 fix had unit fixtures but no document-driven
+test, and no consumer corpus can reach the shape — four estate censuses found zero all-nullable wrappers,
+one of them reporting zero near-misses across 2844 `allOf` nodes. A render-level test now covers it, with
+a mutation check: revert the merge gate and the test fails.
+
+**The `has()`-conditional null form (PR #1156).** A consumer's chart raises its floor to this release on
+the strength of 1.8.6's empty-body behaviour, so the form they ship is now pinned byte-for-byte: `{}`
+input yields four nulls, and an explicit `enforce_admins: false` **survives** rather than being
+overwritten. The second arm is load-bearing — it fails under the unconditional `. + {k: null}` form,
+which the first arm cannot distinguish.
+
 ## 2026-12-05 — 1.8.6
 
 **Two CRD schema changes that make a consumer re-render, three new or sharpened conditions that none of
