@@ -3,6 +3,7 @@ package restclient
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
@@ -199,6 +200,12 @@ type PruneReport struct {
 	// Removed is every key the prune dropped, by path. A dropped key whose value was an object is listed
 	// once at its own path, not once per descendant.
 	Removed []string
+	// RemovedAt is the same set at ELEMENT granularity (issue 1160): `items[3].junk`, one entry per array
+	// element that lost the key, in natural order (`[2]` before `[10]`). It exists for the condition message,
+	// which must say WHICH elements were pruned. Removed stays normalised and is what the Event fingerprint
+	// reads, because an index progresses with the array and a fingerprint built from one resets itself
+	// (issue 970). Every RemovedAt entry normalises to exactly one Removed entry; ReconcileWith keeps them so.
+	RemovedAt []string
 	// Emptied is every parent that carried at least one key in the body and had ALL of them removed. The
 	// prune does not elide such a parent: it is sent as `{}`, which is a different request from an absent
 	// key and which a vendor that replaces an object wholesale reads as "clear it".
@@ -224,18 +231,23 @@ func (r PruneReport) IsEmpty() bool { return len(r.Removed) == 0 && len(r.Emptie
 // ReconcileWith returns the report corrected against the body that was actually assembled (issue 1152).
 //
 // The prune reports what IT removed, but writers that run after it (explicit field mappings) can put a
-// path back. A Removed path is kept only if the assembled body does not carry it; an Emptied parent is kept
+// path back. A removed path is kept only if the assembled body does not carry it; an Emptied parent is kept
 // only if the assembled body still carries it as an empty object. Inspected, Ran and Disabled are untouched,
-// so the "N of M" denominator is unchanged. Paths use the report's own convention: dotted, array indexes
-// normalised to `[]`, where `[]` matches any element (a path is present if ANY element carries it).
+// so the "N of M" denominator is unchanged.
+//
+// REMOVED IS RECONCILED PER ELEMENT (issue 1160), against RemovedAt. It used to resolve `items[].junk` as
+// present if ANY element carried it, so a writer that restored the key on one element erased the whole path
+// from the report while the others still lost it. Each `items[i].junk` is now checked at its own index, and
+// Removed is re-derived from the survivors, so the two lists cannot disagree. Emptied keeps the `[]`
+// convention (dotted, indexes normalised, `[]` matches any element).
 func (r PruneReport) ReconcileWith(body map[string]interface{}) PruneReport {
 	if r.Disabled || !r.Ran {
 		return r
 	}
-	var removed, emptied []string
-	for _, p := range r.Removed {
-		if !pathPresent(body, strings.Split(p, "."), false) {
-			removed = append(removed, p)
+	var removedAt, emptied []string
+	for _, p := range r.RemovedAt {
+		if !elementPathPresent(body, p) {
+			removedAt = append(removedAt, p)
 		}
 	}
 	for _, p := range r.Emptied {
@@ -243,8 +255,75 @@ func (r PruneReport) ReconcileWith(body map[string]interface{}) PruneReport {
 			emptied = append(emptied, p)
 		}
 	}
-	r.Removed, r.Emptied = removed, emptied
+	set := map[string]struct{}{}
+	for _, p := range removedAt {
+		set[normaliseIndexes(p)] = struct{}{}
+	}
+	r.Removed, r.RemovedAt, r.Emptied = sortedKeys(set), removedAt, emptied
 	return r
+}
+
+// RemovedPaths is what a message should name: the element-level list when the walk produced one, else the
+// normalised list (a report assembled by hand).
+func (r PruneReport) RemovedPaths() []string {
+	if len(r.RemovedAt) > 0 {
+		return r.RemovedAt
+	}
+	return r.Removed
+}
+
+// normaliseIndexes turns `items[3].tags[12].color` into `items[].tags[].color`.
+func normaliseIndexes(p string) string {
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		b.WriteByte(p[i])
+		if p[i] != '[' {
+			continue
+		}
+		j := i + 1
+		for j < len(p) && p[j] >= '0' && p[j] <= '9' {
+			j++
+		}
+		if j > i+1 && j < len(p) && p[j] == ']' {
+			i = j - 1
+		}
+	}
+	return b.String()
+}
+
+// elementPathPresent reports whether the node at a CONCRETE path (`items[3].junk`) exists in body.
+func elementPathPresent(body map[string]interface{}, path string) bool {
+	var v interface{} = body
+	for _, seg := range strings.Split(path, ".") {
+		var idx []int
+		for strings.HasSuffix(seg, "]") {
+			open := strings.LastIndex(seg, "[")
+			if open < 0 {
+				return false
+			}
+			n, err := strconv.Atoi(seg[open+1 : len(seg)-1])
+			if err != nil {
+				return false
+			}
+			idx = append([]int{n}, idx...)
+			seg = seg[:open]
+		}
+		m, ok := v.(map[string]interface{})
+		if !ok {
+			return false
+		}
+		if v, ok = m[seg]; !ok {
+			return false
+		}
+		for _, n := range idx {
+			arr, ok := v.([]interface{})
+			if !ok || n >= len(arr) {
+				return false
+			}
+			v = arr[n]
+		}
+	}
+	return true
 }
 
 // pathPresent reports whether some node at the path exists in v (and, when wantEmptyObject, is an empty map).
@@ -294,12 +373,13 @@ func descend(v interface{}, depth int, rest []string, wantEmptyObject bool) bool
 // report cannot disagree with what the walk actually did.
 type pruneCollector struct {
 	removed   map[string]struct{}
+	removedAt map[string]struct{}
 	emptied   map[string]struct{}
 	inspected int
 }
 
 func (c *pruneCollector) report() PruneReport {
-	return PruneReport{Removed: sortedKeys(c.removed), Emptied: sortedKeys(c.emptied), Inspected: c.inspected, Ran: true}
+	return PruneReport{Removed: sortedKeys(c.removed), RemovedAt: naturalSorted(c.removedAt), Emptied: sortedKeys(c.emptied), Inspected: c.inspected, Ran: true}
 }
 
 func sortedKeys(m map[string]struct{}) []string {
@@ -312,6 +392,46 @@ func sortedKeys(m map[string]struct{}) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// naturalSorted sorts element paths so `[2]` precedes `[10]`; a plain sort would put `[10]` first and the
+// 20-path cap would then show a different 20 than the first 20 elements.
+func naturalSorted(m map[string]struct{}) []string {
+	out := sortedKeys(m)
+	sort.SliceStable(out, func(i, j int) bool { return naturalLess(out[i], out[j]) })
+	return out
+}
+
+func naturalLess(a, b string) bool {
+	for a != "" && b != "" {
+		if isDigit(a[0]) && isDigit(b[0]) {
+			ia, ib := digitRun(a), digitRun(b)
+			na, nb := strings.TrimLeft(a[:ia], "0"), strings.TrimLeft(b[:ib], "0")
+			if len(na) != len(nb) {
+				return len(na) < len(nb)
+			}
+			if na != nb {
+				return na < nb
+			}
+			a, b = a[ia:], b[ib:]
+			continue
+		}
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		a, b = a[1:], b[1:]
+	}
+	return len(a) < len(b)
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func digitRun(s string) int {
+	i := 0
+	for i < len(s) && isDigit(s[i]) {
+		i++
+	}
+	return i
 }
 
 func joinPath(parent, key string) string {
@@ -331,12 +451,12 @@ func (s *BodyShape) PruneWithReport(body map[string]interface{}) (map[string]int
 	if s.Open || body == nil {
 		return body, PruneReport{Ran: true}
 	}
-	c := &pruneCollector{removed: map[string]struct{}{}, emptied: map[string]struct{}{}}
+	c := &pruneCollector{removed: map[string]struct{}{}, removedAt: map[string]struct{}{}, emptied: map[string]struct{}{}}
 	out := make(map[string]interface{}, len(body))
 	for k, v := range body {
 		c.inspected++
 		if child, ok := s.Properties[k]; ok {
-			out[k] = child.pruneValue(v, k, c)
+			out[k] = child.pruneValue(v, k, k, c)
 			continue
 		}
 		out[k] = v
@@ -344,7 +464,8 @@ func (s *BodyShape) PruneWithReport(body map[string]interface{}) (map[string]int
 	return out, c.report()
 }
 
-func (s *BodyShape) pruneValue(v interface{}, path string, c *pruneCollector) interface{} {
+// pruneValue walks v. path is the NORMALISED path (`items[].junk`), at is the CONCRETE one (`items[3].junk`).
+func (s *BodyShape) pruneValue(v interface{}, path, at string, c *pruneCollector) interface{} {
 	if s == nil || s.Open {
 		return v
 	}
@@ -354,7 +475,7 @@ func (s *BodyShape) pruneValue(v interface{}, path string, c *pruneCollector) in
 		for k, item := range val {
 			c.inspected++
 			if child, ok := s.Properties[k]; ok {
-				out[k] = child.pruneValue(item, joinPath(path, k), c)
+				out[k] = child.pruneValue(item, joinPath(path, k), joinPath(at, k), c)
 				continue
 			}
 			if _, req := s.Required[k]; req {
@@ -363,6 +484,7 @@ func (s *BodyShape) pruneValue(v interface{}, path string, c *pruneCollector) in
 			}
 			// absent from this schema and not required -- pruned.
 			c.removed[joinPath(path, k)] = struct{}{}
+			c.removedAt[joinPath(at, k)] = struct{}{}
 		}
 		if len(val) > 0 && len(out) == 0 {
 			c.emptied[path] = struct{}{}
@@ -374,7 +496,7 @@ func (s *BodyShape) pruneValue(v interface{}, path string, c *pruneCollector) in
 		}
 		out := make([]interface{}, len(val))
 		for i, item := range val {
-			out[i] = s.Items.pruneValue(item, path+"[]", c)
+			out[i] = s.Items.pruneValue(item, path+"[]", at+"["+strconv.Itoa(i)+"]", c)
 		}
 		return out
 	default:

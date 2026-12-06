@@ -673,11 +673,28 @@ func UpdateBodyComplete(inspected int) metav1.Condition {
 	}
 }
 
+// MaxPrunedPathsListed caps how many removed paths the UpdateBodyComplete message names (issue 1160).
+//
+// A CAP IS A CORRECTNESS REQUIREMENT HERE, NOT TIDINESS. metav1.Condition.Message is declared
+// +kubebuilder:validation:MaxLength=32768 (k8s.io/apimachinery types.go, the version this module compiles
+// against), and over that bound the apiserver REJECTS the condition, so the whole status update fails and
+// takes every other condition in the same write with it. The removed list is per array ELEMENT, bounded
+// only by paths x elements, and these schemas mostly set no maxItems. A fixed COUNT, rather than a byte
+// budget, is deliberate: a byte budget prints a different number of rows for one defect depending on the
+// length of the field names. The true total is always stated in front of the list.
+const MaxPrunedPathsListed = 20
+
 // UpdateBodyPruned: the prune dropped `removed` of `inspected` paths. The paths are named: a count alone is
-// not actionable. `emptied` lists parents sent as {} because every key under them was dropped.
+// not actionable. At most MaxPrunedPathsListed are listed, then `+N more` where N is the total minus those
+// listed; the count in front is always the true total. `emptied` lists parents sent as {} because every key
+// under them was dropped; those are normalised paths, bounded by the schema and not by array length.
 func UpdateBodyPruned(removed []string, emptied []string, inspected int) metav1.Condition {
+	listed := strings.Join(removed, ", ")
+	if len(removed) > MaxPrunedPathsListed {
+		listed = fmt.Sprintf("%s, +%d more", strings.Join(removed[:MaxPrunedPathsListed], ", "), len(removed)-MaxPrunedPathsListed)
+	}
 	msg := fmt.Sprintf("%d of %d request-body paths were pruned from the last update because the update "+
-		"schema does not list them: %s", len(removed), inspected, strings.Join(removed, ", "))
+		"schema does not list them: %s", len(removed), inspected, listed)
 	if len(emptied) > 0 {
 		msg += fmt.Sprintf(". Sent as {} because every key under them was pruned: %s", strings.Join(emptied, ", "))
 	}
