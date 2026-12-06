@@ -164,7 +164,7 @@ func pruneConditionFor(r restclient.PruneReport) (metav1.Condition, bool) {
 	case len(r.Removed) == 0 && len(r.Emptied) == 0:
 		return customcondition.UpdateBodyComplete(r.Inspected), true
 	default:
-		return customcondition.UpdateBodyPruned(r.Removed, r.Emptied, r.Inspected), true
+		return customcondition.UpdateBodyPruned(r.RemovedPaths(), r.Emptied, r.Inspected), true
 	}
 }
 
