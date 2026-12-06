@@ -1,0 +1,53 @@
+openapi: 3.0.0
+info: {title: reachprobe, version: "1.0"}
+components:
+  schemas:
+    # Read by the first kind. The key it will be asked for is declared nowhere in this document.
+    AlphaResponse:
+      type: object
+      properties:
+        id: {type: string}
+        label: {type: string}
+    # Read by the second kind. It has no $ref to Detail, so Detail's keys exist in the document but are
+    # not reachable from here.
+    BetaResponse:
+      type: object
+      properties:
+        id: {type: string}
+        label: {type: string}
+    # Defined in the document, and referenced only by the unrelated /details path below.
+    Detail:
+      type: object
+      properties:
+        region: {type: string}
+    # Read by the third kind. Its key is declared and reachable through a $ref.
+    GammaResponse:
+      type: object
+      properties:
+        id: {type: string}
+        owner: {$ref: '#/components/schemas/Owner'}
+    Owner:
+      type: object
+      properties:
+        login: {type: string}
+paths:
+  /alphas/{id}:
+    get:
+      operationId: getAlpha
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/AlphaResponse'}}}}}
+  /betas/{id}:
+    get:
+      operationId: getBeta
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/BetaResponse'}}}}}
+  /gammas/{id}:
+    get:
+      operationId: getGamma
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/GammaResponse'}}}}}
+  /details/{id}:
+    get:
+      operationId: getDetail
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Detail'}}}}}
