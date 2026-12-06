@@ -32,10 +32,19 @@ import (
 // delete. Tests: TestAKindWithAnUpdateApiRefAndNoUpdateVerbStillHasUpdateCalled (end to end) and the
 // *ApiRef rows of TestDeclaredVerbsOfMapsEachAction.
 //
-// POPULATION, measured by the consumer fleets: updateApiRef appears 0 times across both consumer charts, and
-// so does deleteApiRef in the fleet that checked. These rows are therefore DEFENSIVE and UNEXERCISED by any
-// real definition today: deliberate, not forgotten. The plain delete mapping, by contrast, has population:
-// one fleet has exactly two kinds that declare no delete verb.
+// POPULATION. Scope this claim carefully: the measurement behind it covered CHART TEMPLATES, and in at
+// least one consumer fleet the RestDefinitions are not shipped through the chart at all. Measured at a
+// named ref by that fleet: updateApiRef 1 and deleteApiRef 1, both on one kind, living outside its chart
+// and present since that repository's first commit. A broad predicate (any *ApiRef at any depth) and a
+// narrow one (only where the verb is absent from verbsDescription) returned the same counts.
+//
+// So these rows are EXERCISED and LOAD-BEARING for a live consumer, not defensive. An earlier version of
+// this comment read "0 times across both consumer charts" -- true for chart templates -- and concluded
+// "unexercised by any real definition today", which the measurement could not support. Dropping these
+// rows would make the runtime withhold Update and Delete from a kind that performs both.
+//
+// The plain delete mapping has its own population: one fleet has exactly two kinds that declare no
+// delete verb.
 //
 // THE THREE ANSWERS THE RUNTIME DISTINGUISHES, and which this returns:
 //
