@@ -10,6 +10,7 @@ import (
 
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/text"
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/apiaction"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/builder"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -194,5 +195,101 @@ func TestBuildTransformedCallConfigEmptyBody(t *testing.T) {
 	conf := build("DELETE", nil)
 	if m, ok := conf.Body.(map[string]interface{}); !ok || len(m) != 0 {
 		t.Errorf("DELETE acquired a body from the requestTransform: %#v", conf.Body)
+	}
+}
+
+// shippedConditionalNullProgram is a byte copy of the requestTransform a consumer ships on its
+// branch-protection RestDefinition (the github-provider-kog session reported it, wrapper included).
+//
+// It is the has()-CONDITIONAL form, and that is deliberate: an unconditional `enforce_admins: null` would
+// rewrite a user's explicit `enforce_admins: false` to null. TestBuildTransformedCallConfigEmptyBody above
+// pins a different, unconditional program; both forms are legitimate, so do not "simplify" either fixture
+// into the other. The unconditional fixture can never reach the branch where has() is false, and can never
+// show an explicitly supplied value surviving.
+//
+// A consumer raised its chart's oasgen floor to >= 1.8.6 on this behaviour.
+const shippedConditionalNullProgram = `. + {
+  required_status_checks: (if has("required_status_checks") then .required_status_checks else null end),
+  enforce_admins: (if has("enforce_admins") then .enforce_admins else null end),
+  required_pull_request_reviews: (if has("required_pull_request_reviews") then .required_pull_request_reviews else null end),
+  restrictions: (if has("restrictions") then .restrictions else null end)
+}`
+
+// TestBuildTransformedCallConfigConditionalNullForm exercises the shipped has()-conditional program through
+// the real helper, on both the create (POST) and update (PUT, same endpoint shape) verbs, because the
+// consumer applies the same program to both.
+//
+// How the assertions tell three states apart: each member is read with the two-value map lookup
+// `v, present := m[key]`. "absent" is !present. "present with nil" is present && v == nil. "present with
+// false" is present && v is a bool equal to false -- checked with a type assertion, never with a truthiness
+// test or reflect.DeepEqual against a loosely typed map, so false, nil and a missing key cannot be confused.
+func TestBuildTransformedCallConfigConditionalNullForm(t *testing.T) {
+	members := []string{"required_status_checks", "enforce_admins", "required_pull_request_reviews", "restrictions"}
+	prog := &getter.JQProgram{Inline: shippedConditionalNullProgram}
+
+	build := func(t *testing.T, action apiaction.APIAction, method string, spec map[string]interface{}) map[string]interface{} {
+		t.Helper()
+		mg := &unstructured.Unstructured{Object: map[string]interface{}{"spec": spec}}
+		ci := &builder.CallInfo{
+			Action: action,
+			Method: method,
+			ReqParams: &builder.RequestedParams{
+				Body: text.NewStringSet(members...),
+			},
+			RequestTransform: prog,
+		}
+		conf, err := buildTransformedCallConfig(context.Background(), ci, mg, nil, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		m, ok := conf.Body.(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s: body is %T, want a map", method, conf.Body)
+		}
+		return m
+	}
+	requireNil := func(t *testing.T, m map[string]interface{}, key string) {
+		t.Helper()
+		v, present := m[key]
+		if !present {
+			t.Errorf("%s: key absent, want present with null", key)
+		} else if v != nil {
+			t.Errorf("%s: got %#v, want null", key, v)
+		}
+	}
+
+	verbs := []struct {
+		name   string
+		action apiaction.APIAction
+		method string
+	}{
+		{"create", apiaction.Create, "POST"},
+		{"update", apiaction.Update, "PUT"},
+	}
+	for _, vb := range verbs {
+		t.Run(vb.name+"/empty input: has() is false, all four are null", func(t *testing.T) {
+			m := build(t, vb.action, vb.method, map[string]interface{}{})
+			for _, k := range members {
+				requireNil(t, m, k)
+			}
+		})
+
+		t.Run(vb.name+"/explicit false survives, the other three are null", func(t *testing.T) {
+			m := build(t, vb.action, vb.method, map[string]interface{}{"enforce_admins": false})
+			v, present := m["enforce_admins"]
+			if !present {
+				t.Fatalf("enforce_admins: key absent, want present with false")
+			}
+			if v == nil {
+				t.Fatalf("enforce_admins: is null, want false -- the program overwrote a user's explicit false")
+			}
+			b, isBool := v.(bool)
+			if !isBool || b {
+				t.Fatalf("enforce_admins: got %#v (%T), want bool false", v, v)
+			}
+			for _, k := range []string{"required_status_checks", "required_pull_request_reviews", "restrictions"} {
+				requireNil(t, m, k)
+			}
+		})
 	}
 }
