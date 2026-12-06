@@ -107,15 +107,25 @@ one is `unevaluated`: a rollup reads `Ready` only).
 ## `terminal` (no longer a JSON key)
 
 v1 rows have exactly four keys (`reason`, `type`, `status`, `writer`) plus `clearsBy` on non-True
-rows, so `terminal` was removed from the JSON. **Definition: a reason is terminal when no retry, reconcile or
-passage of time clears the condition; it takes a human or a change to the definition, the host policy or the
-API.** It does NOT mean the controller stops requeueing. "A retry succeeds after someone fixes the cause" does
-not make a reason non-terminal: the person fixing it is what cleared it. A consumer's Helm wait keys on
-plumbing's terminal table, so a wrong value either hangs a doomed install or fails a recoverable one. It is
-defined here because two fields with the same name and no stated semantics agree only by luck (issue 1144).
+rows, so `terminal` was removed from the JSON and lives here.
 
-The values this file recorded, unchanged by the migration (`ours`), beside plumbing's terminal table at
-v1.128.0 (`plumbing`, Ready rows only). Rows tabulated here are only those where either says `true`.
+**Definition: a reason is terminal when a Helm wait or `kubectl wait` on the resource FAILS rather than keeps
+waiting.** The reading behind it: no retry, reconcile or passage of time clears the condition, so waiting for
+Ready is waiting for nothing; it takes a human, a change to the definition, the host policy or the API. It does
+NOT mean the controller stops requeueing, and "a retry succeeds after someone fixes the cause" does not make a
+reason non-terminal: the person fixing it is what cleared it. A wrong value either hangs a doomed install
+(terminal: false on a state nothing will clear) or fails a recoverable one (terminal: true on a converging
+state).
+
+**Who owns the authoritative list: plumbing, `conditions/terminal.go` (`conditions.TerminalReadyReasons()`).**
+A consumer's Helm wait reads that table, not this file. The `ours` column below must agree with it row by row;
+`TestTerminalAgreesWithPlumbing` imports the table at the pinned module (v1.129.0) and fails on any
+disagreement it does not know about. **When the two disagree, do not edit one to match the other by reflex:
+decide which is wrong from how the reason clears (`clearsBy`), fix that side, and if the disagreement is
+deliberate, record it in the exceptions list in that test and in the paragraph below, with the reason.** The
+test also fails if a listed exception stops disagreeing, so an exception cannot go stale.
+
+Rows tabulated are only those where either side says `true`. `plumbing` is the table at v1.129.0 (Ready rows).
 
 | row | ours | plumbing |
 |---|---|---|
@@ -130,27 +140,34 @@ v1.128.0 (`plumbing`, Ready rows only). Rows tabulated here are only those where
 | `Ready/NoCreateVerbDeclared` | true | true |
 | `Ready/DispatchedButNotObserved` | true | true |
 | `Ready/CreateNotDeclared` | true | true |
-| `Ready/CreateRefusedPersistently` | false | true |
-| `Ready/SpecChangeNoUpdateVerb` | false | true |
-| `Ready/SpecChangeOutsideCompareScope` | false | true |
-| `Ready/CorrelationTokenMissing` | false | true |
+| `Ready/CreateRefusedPersistently` | true | true |
+| `Ready/SpecChangeNoUpdateVerb` | true | true |
+| `Ready/SpecChangeOutsideCompareScope` | true | true |
+| `Ready/CorrelationTokenMissing` | true | true |
 | `Ready/CreateOutcomeUnanswerable` | false | true |
 | `Ready/CreateOutcomeUnresolved` | false | true |
 | `Ready/DeletionWaitsOnCreateOutcome` | false | true |
 | `Ready/Unavailable` | false | true |
 
-**OPEN DISCREPANCY, issue 1144: the last eight rows disagree and this migration does not change them.** Our
-`false` was wrong for `CorrelationTokenMissing`, `SpecChangeNoUpdateVerb` and `SpecChangeOutsideCompareScope`
-(terminal per plumbing and the deployed composition rollup), but flipping a value changes what a Helm wait does
-for every consumer, so that is issue 1144's own change, announced on its own. The other five also differ:
-`Unavailable` is deliberately converging (`clearsBy: controller`) until plumbing's step-2 switch ships, and the
-four `CreateOutcome*`/`CreateRefusedPersistently` rows are plumbing-terminal with ours `false`; they are listed
-for 1144 to settle, not decided here. A test pins the `ours` column.
+**Changed for issue 1144: four rows flipped `false` to `true`** (`CorrelationTokenMissing`,
+`SpecChangeNoUpdateVerb`, `SpecChangeOutsideCompareScope`, `CreateRefusedPersistently`), matching plumbing and
+the deployed composition rollup. **For a consumer: a Helm wait that previously proceeded on these four states
+now FAILS the install.**
 
-Intended follow-up: derive this table from `conditions.TerminalReadyReasons()` at the pinned module and check
-it in a test. Not buildable today: that function does not exist at plumbing v1.116.0 (RDC's pin) and first
-appears by v1.128.0, so it waits on the plumbing bump (issues 902 and 1093). A test must not import a version
-this module does not pin.
+**`CreateRefusedPersistently` is terminal by DECISION, not by derivation.** Its `clearsBy` is NOT `spec`: its
+retry budget resets every resync, so the controller keeps re-sending and a vendor that starts accepting clears
+it with no spec change (a consumer saw the state oscillate between `Creating` and `CreateRefusedPersistently`).
+Deriving `terminal` from `clearsBy` would make it non-terminal. The repo owner considered exactly that argument
+and chose a uniform flip of all four rows this repo writes. **Do not "fix" it back, and do not derive the
+expectation from `clearsBy`**: the test compares against plumbing's table.
+
+**Still differing, on purpose, in the last four rows:**
+
+* `CreateOutcomeUnanswerable`, `CreateOutcomeUnresolved` and `DeletionWaitsOnCreateOutcome` are written by
+  `unstructured-runtime`, not this repo (they belong to `_inheritedFrom` in the JSON). They are not this
+  repo's to flip; the column is shown only for completeness.
+* `Unavailable` is deliberately converging (`clearsBy: controller`) until plumbing's step-2 switch ships, even
+  though plumbing's table still lists it as terminal. Do not "correct" it.
 
 ## `type` must be `Ready` for a parent rollup to see the reason
 
