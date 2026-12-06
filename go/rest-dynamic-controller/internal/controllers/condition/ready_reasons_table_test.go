@@ -421,12 +421,23 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	if eligible != searched {
 		t.Errorf("CENSUS INCOMPLETE: %d files could declare a reason (go list), the arms searched %d", eligible, searched)
 	}
-	if rf.Census.FilesEligible != eligible || rf.Census.FilesSearched != searched {
-		t.Errorf("the table's _census says eligible=%d searched=%d, the code says eligible=%d searched=%d -- a file was added or removed; update _census (and check its reasons)",
-			rf.Census.FilesEligible, rf.Census.FilesSearched, eligible, searched)
-	}
+	// _census.files_* are RECORDED METADATA, not an assertion: how many files the walk visited is a property
+	// of the walk, not of the table's completeness, and pinning it taxed every unrelated .go change with an
+	// edit to a shipped file. They are logged so a reader sees the drift; completeness is the identity below.
+	t.Logf("census: walked %d files (go list: %d eligible); table records searched=%d eligible=%d (informational)",
+		searched, eligible, rf.Census.FilesSearched, rf.Census.FilesEligible)
 	if strings.Join(rf.Census.Patterns, "\n") != strings.Join(censusPatterns, "\n") {
 		t.Errorf("the table's _census.patterns differ from censusPatterns in the test")
+	}
+
+	// ---- Non-empty floor on the discovered set. A check that finds its own targets reports CLEAN when it
+	// finds none, and a half-dead arm shrinks `want` silently. Floor basis: the table documents 45 reasons
+	// today (16 Ready + 11 non-Ready here, 12 + 6 inherited); 30 is two thirds of that, so the arms must
+	// still be broadly alive, yet adding or retiring a few reasons never touches it. The floor is a minimum
+	// on the INSTRUMENT, not an expected count: the exact set is checked by identity below.
+	const discoveredFloor = 30
+	if len(want) < discoveredFloor {
+		t.Fatalf("FLOOR: discovery found only %d emitted reasons, floor %d: the census arms are broken, so the identity below would be vacuous", len(want), discoveredFloor)
 	}
 
 	// ---- Denominators derived from the CODE, never from the file. `reasons` must hold exactly the Ready
@@ -513,6 +524,13 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		if p, ok := want[k]; !ok || p.writer != "runtime" || p.typ == "Ready" {
 			t.Errorf("_inheritedFrom.nonReadyReasons names %s, which is not a non-Ready row the runtime constructs (%+v)", k, p)
 		}
+	}
+
+	// The identity held in BOTH directions above (code to table, table to code). Report its scope; N is
+	// printed, never asserted.
+	if !t.Failed() {
+		t.Logf("identity holds over %d reasons (table side: %d rows, %d inherited Ready names, %d inherited non-Ready names)",
+			len(want), len(have), len(inherited), len(inheritedNR))
 	}
 
 	// ---- Verdicts. A `reasons` row has none in the JSON (asserted by the schema test); they are in the

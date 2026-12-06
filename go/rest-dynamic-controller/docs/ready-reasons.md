@@ -20,9 +20,11 @@ Do not edit the JSON by hand to "fix" a failure without reading what the test sa
 
 The table opens with a `_census` block, the denominator: `files_eligible` (every non-test `.go` file of
 this module, and of the runtime's `pkg/`, as `go list` counts them, including files excluded by build
-tags) and `files_searched` (what the census arms parsed). The test fails when they differ and when
-either disagrees with the table, so adding any `.go` file to those trees requires re-confirming the
-table and updating the two numbers.
+tags) and `files_searched` (what the census arms parsed). They are recorded metadata: the test fails
+when the two differ from each other (two instruments disagreeing), but does not compare them to the
+numbers stored here, so adding a `.go` file needs no edit to this file. Completeness is asserted as an
+identity in both directions between the reasons the code emits and the rows here, over a discovered set
+that must clear a declared non-empty floor.
 
 ## Fields
 
