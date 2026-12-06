@@ -150,13 +150,13 @@ value is right or wrong.
 
 **Who owns the authoritative list: plumbing, `conditions/terminal.go` (`conditions.TerminalReadyReasons()`).**
 The `ours` column below must agree with it row by row;
-`TestTerminalAgreesWithPlumbing` imports the table at the pinned module (v1.129.0) and fails on any
+`TestTerminalAgreesWithPlumbing` imports the table at the pinned module (v1.135.0) and fails on any
 disagreement it does not know about. **When the two disagree, do not edit one to match the other by reflex:
 decide which is wrong from how the reason clears (`clearsBy`), fix that side, and if the disagreement is
 deliberate, record it in the exceptions list in that test and in the paragraph below, with the reason.** The
 test also fails if a listed exception stops disagreeing, so an exception cannot go stale.
 
-Rows tabulated are only those where either side says `true`. `plumbing` is the table at v1.129.0 (Ready rows).
+Rows tabulated are those where either side said `true` at v1.129.0, plus the two that have since left plumbing's table and stay as `false`/`false` (`DispatchedButNotObserved`, `Unavailable`, see below). `plumbing` is the table at v1.135.0 (Ready rows).
 
 | row | ours | plumbing |
 |---|---|---|
@@ -169,7 +169,7 @@ Rows tabulated are only those where either side says `true`. `plumbing` is the t
 | `Synced/AuthorizationDenied` | true | n/a (Synced) |
 | `Ready/NoIdentifierRecorded` | true | true |
 | `Ready/NoCreateVerbDeclared` | true | true |
-| `Ready/DispatchedButNotObserved` | true | true |
+| `Ready/DispatchedButNotObserved` | false | false |
 | `Ready/CreateNotDeclared` | true | true |
 | `Ready/CreateRefusedPersistently` | true | true |
 | `Ready/SpecChangeNoUpdateVerb` | true | true |
@@ -178,7 +178,7 @@ Rows tabulated are only those where either side says `true`. `plumbing` is the t
 | `Ready/CreateOutcomeUnanswerable` | false | true |
 | `Ready/CreateOutcomeUnresolved` | false | true |
 | `Ready/DeletionWaitsOnCreateOutcome` | false | true |
-| `Ready/Unavailable` | false | true |
+| `Ready/Unavailable` | false | false |
 
 **Changed for issue 1144: four rows flipped `false` to `true`** (`CorrelationTokenMissing`,
 `SpecChangeNoUpdateVerb`, `SpecChangeOutsideCompareScope`, `CreateRefusedPersistently`), matching plumbing and
@@ -192,13 +192,20 @@ Deriving `terminal` from `clearsBy` would make it non-terminal. The repo owner c
 and chose a uniform flip of all four rows this repo writes. **Do not "fix" it back, and do not derive the
 expectation from `clearsBy`**: the test compares against plumbing's table.
 
-**Still differing, on purpose, in the last four rows:**
+**Still differing, on purpose, in three rows:**
 
 * `CreateOutcomeUnanswerable`, `CreateOutcomeUnresolved` and `DeletionWaitsOnCreateOutcome` are written by
   `unstructured-runtime`, not this repo (they belong to `_inheritedFrom` in the JSON). They are not this
   repo's to flip; the column is shown only for completeness.
-* `Unavailable` is deliberately converging (`clearsBy: controller`) until plumbing's step-2 switch ships, even
-  though plumbing's table still lists it as terminal. Do not "correct" it.
+
+**No longer terminal, and now agreeing with plumbing:**
+
+* `DispatchedButNotObserved` was `true` here and in plumbing at v1.129.0. It is `false` in both at v1.135.0. The
+  reason is recoverable: the observe keeps running after the escalation (`maxDispatchObserveMisses` only picks
+  the condition), and a later pass that finds the correlation token clears it with no edit. A terminal
+  classification made a Helm wait fail an install that would have recovered.
+* `Unavailable` left plumbing's terminal table in v1.132.0 and is `clearsBy: controller` here, so the two agree.
+  Its exception in the test was removed.
 
 ## `type` must be `Ready` for a parent rollup to see the reason
 

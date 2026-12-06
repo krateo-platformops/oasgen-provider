@@ -435,11 +435,11 @@ func TestTerminalIsDefinedInTheMarkdown(t *testing.T) {
 	}
 	wantTrue := []string{"Ready/DriftNotConverging", "Ready/CreateUnreachable", "Ready/CreateFailed", "Synced/CreateFailed",
 		"Ready/UpdateFailed", "Ready/AuthorizationDenied", "Synced/AuthorizationDenied", "Ready/NoIdentifierRecorded",
-		"Ready/NoCreateVerbDeclared", "Ready/DispatchedButNotObserved", "Ready/CreateNotDeclared",
+		"Ready/NoCreateVerbDeclared", "Ready/CreateNotDeclared",
 		"Ready/CreateRefusedPersistently", "Ready/SpecChangeNoUpdateVerb", "Ready/SpecChangeOutsideCompareScope",
 		"Ready/CorrelationTokenMissing"}
 	wantFalse := []string{"Ready/CreateOutcomeUnanswerable", "Ready/CreateOutcomeUnresolved",
-		"Ready/DeletionWaitsOnCreateOutcome", "Ready/Unavailable"}
+		"Ready/DeletionWaitsOnCreateOutcome", "Ready/Unavailable", "Ready/DispatchedButNotObserved"}
 	if len(ours) != len(wantTrue)+len(wantFalse) {
 		t.Fatalf("parsed %d terminal rows from the markdown, want %d", len(ours), len(wantTrue)+len(wantFalse))
 	}

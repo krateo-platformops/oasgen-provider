@@ -19,7 +19,6 @@ var knownTerminalDivergence = map[string]string{
 	"Ready/CreateOutcomeUnanswerable":    "written by unstructured-runtime, not this repo; not ours to flip (issue 1144)",
 	"Ready/CreateOutcomeUnresolved":      "written by unstructured-runtime, not this repo; not ours to flip (issue 1144)",
 	"Ready/DeletionWaitsOnCreateOutcome": "written by unstructured-runtime, not this repo; not ours to flip (issue 1144)",
-	"Ready/Unavailable":                  "deliberately converging until plumbing's step-2 switch ships (issue 1144)",
 }
 
 // TestTerminalAgreesWithPlumbing compares the `ours` column of the terminal table in docs/ready-reasons.md
@@ -84,11 +83,12 @@ func TestTerminalAgreesWithPlumbing(t *testing.T) {
 // terminal, and a terminal reason makes a Helm wait FAIL an install that would have recovered. The
 // resolution is to remove the row from plumbing's terminal table; plumbing is another repository, so this
 // entry exists only until that lands. Do not "fix" it by dropping controller from the row's routes or by
-// rewriting its sentence. The stale-exception check below fails once plumbing stops listing the row, which
-// is the signal to delete the entry.
-var knownTerminalControllerConflict = map[string]string{
-	"Ready/DispatchedButNotObserved": "terminal in plumbing today (the defect); its sentence says a later observe finds the token and clears it (controller). Remove it from plumbing's terminal table, then delete this entry",
-}
+// rewriting its sentence. The loop in TestTerminalRowsDoNotClaimController visits only rows that are terminal
+// in plumbing, so it cannot see an entry whose reason has left that table; a separate pass over this map
+// fails for any such key, which is the signal to delete the entry.
+//
+// Empty since plumbing v1.135.0 dropped DispatchedButNotObserved from its terminal table (issue 1161).
+var knownTerminalControllerConflict = map[string]string{}
 
 // TestTerminalRowsDoNotClaimController: a reason in plumbing's terminal table is one a Helm wait fails
 // the install on, so "a later reconcile clears it" contradicts it. For a terminal Ready row in this
@@ -132,6 +132,14 @@ func TestTerminalRowsDoNotClaimController(t *testing.T) {
 			t.Errorf("%s is a known terminal/controller conflict but no longer conflicts; remove the exception", r.key())
 		}
 	}
+	// The loop above only visits rows that are terminal in plumbing, so it can never notice an exception
+	// whose reason LEFT the terminal table. Walk the exceptions themselves.
+	for k := range knownTerminalControllerConflict {
+		reason := strings.TrimPrefix(k, "Ready/")
+		if !strings.HasPrefix(k, "Ready/") || !terminal[reason] {
+			t.Errorf("%s is listed as a known terminal/controller conflict but is not in plumbing's terminal table; remove the exception", k)
+		}
+	}
 	// Ready/CreateRefusedPersistently is terminal by decision and undetermined [outside spec]: it must be
 	// among the rows inspected, or this test measured nothing about the row it exists for.
 	if checked == 0 || !terminal["CreateRefusedPersistently"] {
@@ -139,4 +147,32 @@ func TestTerminalRowsDoNotClaimController(t *testing.T) {
 			checked, terminal["CreateRefusedPersistently"])
 	}
 	t.Logf("%d of our Ready rows are in plumbing's %d-reason terminal table; none claims controller", checked, len(terminal))
+}
+
+// TestSurvivingTerminalDivergencesAreTheThreeRuntimeRows pins the legitimate exceptions: exactly the three
+// rows written by unstructured-runtime, each still terminal in plumbing and still `false` in the doc.
+func TestSurvivingTerminalDivergencesAreTheThreeRuntimeRows(t *testing.T) {
+	want := []string{"Ready/CreateOutcomeUnanswerable", "Ready/CreateOutcomeUnresolved", "Ready/DeletionWaitsOnCreateOutcome"}
+	if len(knownTerminalDivergence) != len(want) {
+		t.Fatalf("knownTerminalDivergence has %d entries, want %d: %v", len(knownTerminalDivergence), len(want), knownTerminalDivergence)
+	}
+	terminal := map[string]bool{}
+	for _, r := range conditions.TerminalReadyReasons() {
+		terminal[r.Reason] = true
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "ready-reasons.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range want {
+		if _, ok := knownTerminalDivergence[k]; !ok {
+			t.Errorf("%s is missing from knownTerminalDivergence", k)
+		}
+		if !terminal[strings.TrimPrefix(k, "Ready/")] {
+			t.Errorf("%s is no longer terminal in plumbing; the exception is stale", k)
+		}
+		if !strings.Contains(string(b), "| `"+k+"` | false | true |") {
+			t.Errorf("%s: doc row is not `false | true`", k)
+		}
+	}
 }
