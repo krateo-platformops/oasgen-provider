@@ -115,16 +115,41 @@ one is `unevaluated`: a rollup reads `Ready` only).
 v1 rows have exactly four keys (`reason`, `type`, `status`, `writer`) plus `clearsBy` on non-True
 rows, so `terminal` was removed from the JSON and lives here.
 
-**Definition: a reason is terminal when a Helm wait or `kubectl wait` on the resource FAILS rather than keeps
-waiting.** The reading behind it: no retry, reconcile or passage of time clears the condition, so waiting for
-Ready is waiting for nothing; it takes a human, a change to the definition, the host policy or the API. It does
-NOT mean the controller stops requeueing, and "a retry succeeds after someone fixes the cause" does not make a
-reason non-terminal: the person fixing it is what cleared it. A wrong value either hangs a doomed install
-(terminal: false on a state nothing will clear) or fails a recoverable one (terminal: true on a converging
-state).
+**Definition: terminal is a CLASSIFICATION, and the consumer that acts on it has not been identified.** A reason
+is classified terminal when no retry, reconcile or passage of time clears the condition: it takes a human, a
+change to the definition, the host policy or the API, so waiting for Ready is waiting for nothing. It does NOT
+mean the controller stops requeueing, and "a retry succeeds after someone fixes the cause" does not make a
+reason non-terminal: the person fixing it is what cleared it.
+
+**What is measured about a consumer, and what is not.**
+
+* **`kubectl wait` is unchanged by it. Measured**, `kubectl wait --for=condition=Ready --timeout=120s` on a CR
+  held in a terminal reason:
+
+  ```
+  1.8.7 : 120 s elapsed, rc=1     (timed out, did NOT fail early)
+  1.8.6 : 120 s elapsed, rc=1     (identical)
+  ```
+
+  Both versions wait the full timeout. A terminal reason does not make `kubectl wait` fail early.
+* **No waiter in this tree or in plumbing is known to consume it.** At plumbing v1.129.0
+  `conditions.IsTerminalReadyReason` is defined in `conditions/terminal.go` and has no caller outside its own
+  tests; `conditions.TerminalReadyReasons()` is read here only by `TestTerminalAgreesWithPlumbing`. The condition
+  `Stalled`, which a kstatus-based waiter would read, appears nowhere in plumbing or in this tree. Helm 3's
+  `--wait` does not watch custom resources at all. What Helm 4 does with a custom resource's Ready condition was
+  not measured.
+* **The likeliest consumer is a composition readiness rollup, and that is UNMEASURED.** Plumbing's own changelog
+  (`docs/log.md`) says the table was copied from a composition controller's child-health rollup, and also
+  describes a Helm 4 wait reader, in a separate `plumbing/helm4` module that the root module pinned here does not
+  contain, that would treat these reasons as failed. Neither was exercised for this document, so both are
+  descriptions in a changelog, not observed behaviour.
+
+Until a consumer is identified and measured, treat a `terminal` value as a statement about how the reason
+clears, not as a promise about what any waiter does with it. Do not cite a wait failing early as the reason a
+value is right or wrong.
 
 **Who owns the authoritative list: plumbing, `conditions/terminal.go` (`conditions.TerminalReadyReasons()`).**
-A consumer's Helm wait reads that table, not this file. The `ours` column below must agree with it row by row;
+The `ours` column below must agree with it row by row;
 `TestTerminalAgreesWithPlumbing` imports the table at the pinned module (v1.129.0) and fails on any
 disagreement it does not know about. **When the two disagree, do not edit one to match the other by reflex:
 decide which is wrong from how the reason clears (`clearsBy`), fix that side, and if the disagreement is
@@ -157,8 +182,8 @@ Rows tabulated are only those where either side says `true`. `plumbing` is the t
 
 **Changed for issue 1144: four rows flipped `false` to `true`** (`CorrelationTokenMissing`,
 `SpecChangeNoUpdateVerb`, `SpecChangeOutsideCompareScope`, `CreateRefusedPersistently`), matching plumbing and
-the deployed composition rollup. **For a consumer: a Helm wait that previously proceeded on these four states
-now FAILS the install.**
+the deployed composition rollup. **For a consumer: the classification of these four states changed. Whether any
+waiter's behaviour changed with it is unmeasured (see the definition above; `kubectl wait` is measured unaffected).**
 
 **`CreateRefusedPersistently` is terminal by DECISION, not by derivation.** Its `clearsBy` is NOT `spec`: its
 retry budget resets every resync, so the controller keeps re-sending and a vendor that starts accepting clears

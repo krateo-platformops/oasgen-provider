@@ -105,6 +105,10 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 		generationWarnings = append(generationWarnings, w)
 	}
 
+	// A findby query parameter that is no longer auto-filled from a field of the same name and that nothing
+	// supplies explicitly (issue 1090). Non-fatal: the request is still valid, it just omits a filter.
+	generationWarnings = append(generationWarnings, g.warnFindByQueryParametersUnmapped()...)
+
 	// A configurationFields entry that resolves against none of its actions is omitted from the
 	// generated Configuration CRD, and used to be omitted silently (#828). Non-fatal here because the
 	// refusal is a separate decision; this is the diagnostic that was missing, and it names the cause
