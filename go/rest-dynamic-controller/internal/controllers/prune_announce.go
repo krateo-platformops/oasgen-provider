@@ -112,7 +112,8 @@ func renderPruneMessage(hasEmptied bool, emptiedText string, nRemoved int, remov
 			"removed. An empty object is not the same request as an absent key, and a vendor that replaces "+
 			"an object wholesale will clear it. ", emptiedText)
 	}
-	const tail = "Not sent because the update schema does not list them; add them to it if they must be sent."
+	const tail = "Not sent because the update schema does not list them. That is intended if the omission is deliberate; " +
+		"if they must be sent, give each an explicit inBody fieldMapping or list it in the update schema."
 	return fmt.Sprintf("%sThe update request omits %d field(s): %s. %s", head, nRemoved, removedText, tail)
 }
 

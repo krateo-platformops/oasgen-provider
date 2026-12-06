@@ -161,7 +161,7 @@ func paths(prefix string, n int) []string {
 	return out
 }
 
-const pruneRemedy = "add them to it if they must be sent."
+const pruneRemedy = "give each an explicit inBody fieldMapping or list it in the update schema."
 
 func TestPruneNoteStaysWithinTheBudgetWithBothListsLarge(t *testing.T) {
 	cases := map[string]restclient.PruneReport{

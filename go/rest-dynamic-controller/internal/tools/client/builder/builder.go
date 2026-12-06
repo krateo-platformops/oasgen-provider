@@ -215,12 +215,15 @@ func BuildCallConfig(ctx context.Context, callInfo *CallInfo, mg *unstructured.U
 	// lacks was sent on every spec edit. The mappings below are an author's explicit instruction and must
 	// still write unconditionally, so they run AFTER the prune: a schema check must not override a
 	// deliberate inBody. Update only; nil shape means no prune.
+	//
+	// Disabled and a shape are exclusive: the opt-out means the body is sent whole, so the prune does not run
+	// and its report must not replace the Disabled one (they were two sequential ifs, and the walk's report
+	// silently overwrote Disabled whenever both were set).
 	if callInfo.PruneDisabled {
 		reqConfiguration.Pruned = restclient.PruneReport{Disabled: true}
-	}
-	if callInfo.BodyShape != nil {
+	} else if callInfo.BodyShape != nil {
 		pruned, report := callInfo.BodyShape.PruneWithReport(mapBody)
-		reqConfiguration.Pruned = report // announced by the Update handler (issue 972); never read by the request
+		reqConfiguration.Pruned = report // PROVISIONAL: reconciled against the assembled body below, after every writer
 		clear(mapBody)
 		for k, v := range pruned {
 			mapBody[k] = v
@@ -265,6 +268,13 @@ func BuildCallConfig(ctx context.Context, callInfo *CallInfo, mg *unstructured.U
 	// CredentialRepresentation carrying an unknown `valueSecretRef`. Only Resolver entries are
 	// stripped — a plain relocation's source stays, since it is ordinary API-bound data.
 	stripResolverSources(callInfo, mapBody)
+
+	// 7. THE PRUNE REPORT, reconciled here and not where the prune ran (issue 1152). Same principle as 5b: the
+	// prune's report describes an intermediate state, and the mappings above write unconditionally AFTER it, so
+	// a path the prune removed may be back. What the condition and the Event state must be what the body
+	// carries, so the report is checked against the ASSEMBLED body, after every writer and the strip. It is
+	// positional, not writer-aware: a writer added anywhere above is covered without being taught about.
+	reqConfiguration.Pruned = reqConfiguration.Pruned.ReconcileWith(mapBody)
 
 	// 5. Set the body in the request configuration
 	reqConfiguration.Body = mapBody
