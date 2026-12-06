@@ -478,7 +478,7 @@ func TestUndeterminedRoutesShape(t *testing.T) {
 	if len(rows) != wantUndetermined {
 		t.Fatalf("%d _undetermined rows decoded, want %d", len(rows), wantUndetermined)
 	}
-	valid := map[string]bool{"controller": true, "spec": true, "metadata": true, "definition": true, "outside": true}
+	valid := map[string]bool{"controller": true, "spec": true, "metadata": true, "outside": true}
 	for k, row := range rows {
 		if len(row.Routes) < 2 {
 			t.Errorf("%s has %d routes; fewer than two means it is not undetermined (do not pad)", k, len(row.Routes))
@@ -489,7 +489,7 @@ func TestUndeterminedRoutesShape(t *testing.T) {
 		seen := map[string]bool{}
 		for _, r := range row.Routes {
 			if !valid[r] {
-				t.Errorf("%s has route %q, not one of controller|spec|metadata|definition|outside", k, r)
+				t.Errorf("%s has route %q, not one of controller|spec|metadata|outside", k, r)
 			}
 			if seen[r] {
 				t.Errorf("%s repeats route %q", k, r)
