@@ -1,0 +1,16 @@
+# TESTS: three suppressors (excludedSpecFields, queries, configurationFields) named ONLY in comments below.
+# VERDICT: EXPOSED. A comment is not a declaration; the parser never sees it.
+# FAILS THE GREP: grep counts the three names and reports covered.
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: commentonly}
+spec:
+  resource:
+    kind: Thing
+    # We rely on excludedSpecFields here, and a queries entry, and
+    # configurationFields, to keep tenant_id out of the findby filter.
+    # None of the three is actually declared below.
+    verbsDescription:
+      - action: findby   # this findby is real
+        method: GET
+        path: /things

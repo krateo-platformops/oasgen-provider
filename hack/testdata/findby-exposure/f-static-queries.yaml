@@ -1,0 +1,15 @@
+# TESTS: a legitimate static queries filter whose VALUE contains {{ }} inside valid YAML.
+# VERDICT: covered by queries@verb. The file PARSES, so it must not be treated as a Helm template.
+# Guards against checking the proxy (delimiters present) instead of the property (does it parse).
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: staticq}
+spec:
+  resource:
+    kind: Thing
+    verbsDescription:
+      - action: findby
+        method: GET
+        path: /things
+        queries:
+          tenant_id: "{{ .spec.tenantId }}"
