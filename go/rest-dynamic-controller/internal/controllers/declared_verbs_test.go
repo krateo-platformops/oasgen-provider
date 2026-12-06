@@ -112,6 +112,8 @@ type dvProbe struct {
 	created  atomic.Int32
 	updated  atomic.Int32
 	deleted  atomic.Int32
+	// deleteErr, when set, is what Delete returns after counting the call.
+	deleteErr error
 }
 
 func (p *dvProbe) Observe(ctx context.Context, mg *unstructured.Unstructured) (controller.ExternalObservation, error) {
@@ -141,7 +143,7 @@ func (p *dvProbe) Update(context.Context, *unstructured.Unstructured) error {
 }
 func (p *dvProbe) Delete(context.Context, *unstructured.Unstructured) error {
 	p.deleted.Add(1)
-	return nil
+	return p.deleteErr
 }
 
 // probeFor builds the real handler declared from a RestDefinition's verbsDescription, the way main.go
@@ -361,6 +363,33 @@ func TestControlTheSameAbsenceWithCreateDeclaredCallsCreate(t *testing.T) {
 	assert.GreaterOrEqual(t, p.created.Load(), int32(1), "CONTROL: a declared create must be called")
 }
 
+// THE CREATE HALF OF THE APIREF ROW. A kind with a createApiRef and NO create verb creates through the
+// RESTAction. If the declared set omitted Create, the runtime would set Ready=False/CreateNotDeclared and
+// never call Create: the external resource is never made. Asserted on what the runtime DOES (Create was
+// called, no CreateNotDeclared condition, the create event recorded), not on the verb set the mapping test owns.
+func TestAKindWithACreateApiRefAndNoCreateVerbStillHasCreateCalled(t *testing.T) {
+	verbs, err := getter.DeclaredVerbsOf(getter.Resource{
+		VerbsDescription: []getter.VerbsDescription{{Action: "get"}, {Action: "update"}, {Action: "delete"}}, // NO create verb
+		CreateApiRef:     &getter.ApiRef{},
+	})
+	require.NoError(t, err, "SETUP: the fixture must map")
+	h := &handler{}
+	h.SetDeclaredVerbs(verbs)
+	p := &dvProbe{handler: h, observation: absent}
+
+	run := runController(t, p, func(r *dvRun) bool {
+		c := condOf(r.cr(t), condition.TypeReady)
+		return p.created.Load() > 0 || (c != nil && c.Reason == managementpolicy.ReasonCreateNotDeclared)
+	}, 500*time.Millisecond)
+
+	assert.GreaterOrEqual(t, p.created.Load(), int32(1), "SUBJECT: a kind that creates through createApiRef must have Create called")
+	assert.True(t, run.rec.has("CreatedExternalResource"), "SUBJECT: no create event; events=%v", run.rec.reasons())
+	ready := condOf(run.cr(t), condition.TypeReady)
+	if ready != nil {
+		assert.NotEqual(t, managementpolicy.ReasonCreateNotDeclared, ready.Reason, "SUBJECT: a working kind was reported CreateNotDeclared")
+	}
+}
+
 // A kind declaring everything: behaviour unchanged.
 func TestAKindDeclaringEverythingBehavesAsBefore(t *testing.T) {
 	h := &handler{}
@@ -446,6 +475,35 @@ func TestControlTheSameDeletionWithDeleteDeclaredCallsDelete(t *testing.T) {
 
 	assert.GreaterOrEqual(t, p.deleted.Load(), int32(1), "CONTROL: a declared delete must be called")
 	assert.False(t, run.rec.has("DeleteNotDeclared"), "CONTROL: DeleteNotDeclared on a kind that declares delete")
+}
+
+// THE DELETE HALF OF THE APIREF ROW, AND THE EXPENSIVE ONE. A kind with a deleteApiRef and NO delete verb
+// deletes through the RESTAction. If the declared set omitted Delete, the runtime takes the not-declared
+// branch: it keeps the external resource and RELEASES THE FINALIZER, so the CR vanishes, nothing retries,
+// and the external resource stays alive. Asserted on the observable: Delete was called, and the finalizer
+// is still held while the external resource still exists (Delete answers "in progress").
+func TestAKindWithADeleteApiRefAndNoDeleteVerbStillHasDeleteCalled(t *testing.T) {
+	verbs, err := getter.DeclaredVerbsOf(getter.Resource{
+		VerbsDescription: []getter.VerbsDescription{{Action: "get"}, {Action: "create"}, {Action: "update"}}, // NO delete verb
+		DeleteApiRef:     &getter.ApiRef{},
+	})
+	require.NoError(t, err, "SETUP: the fixture must map")
+	h := &handler{}
+	h.SetDeclaredVerbs(verbs)
+	// deleteErr: Delete answers "still in progress", the way a multi-stage delegated delete does while its
+	// attachments are being removed. The external resource therefore still exists, and a nil return (which
+	// the runtime reads as "gone") would be the wrong answer.
+	p := &dvProbe{handler: h, observation: controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true},
+		deleteErr: fmt.Errorf("external resource still present: delete in progress")}
+
+	run := runControllerSeeded(t, p, deleting, func(r *dvRun) bool {
+		return p.deleted.Load() > 0 || len(r.cr(t).GetFinalizers()) == 0
+	}, 500*time.Millisecond)
+
+	assert.GreaterOrEqual(t, p.deleted.Load(), int32(1), "SUBJECT: a kind that deletes through deleteApiRef must have Delete called")
+	assert.Equal(t, []string{dvFinalizer}, run.cr(t).GetFinalizers(),
+		"SUBJECT: the finalizer was released while the external resource still exists (orphan)")
+	assert.False(t, run.rec.has("DeleteNotDeclared"), "SUBJECT: DeleteNotDeclared on a kind that deletes through deleteApiRef; events=%v", run.rec.reasons())
 }
 
 func resyncOr(d time.Duration) time.Duration {
