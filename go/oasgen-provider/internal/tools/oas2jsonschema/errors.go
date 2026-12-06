@@ -96,6 +96,12 @@ const (
 	// question for every kind declaring findby, and only the findby response can answer it (#445).
 	CodeIdentifierNotInFindByResponse GenerationCode = "IdentifierNotInFindByResponse"
 
+	// CodeFindByQueryParameterUnmapped indicates that a findby verb declares a query parameter that nothing
+	// supplies explicitly: no inQuery fieldMapping, no static queries entry, no configurationFields entry,
+	// and no excludedSpecFields entry. Before issue 1090 such a parameter was filled from a spec or status
+	// field of the same name; it is now not sent at all, silently.
+	CodeFindByQueryParameterUnmapped GenerationCode = "FindByQueryParameterUnmapped"
+
 	// CodeCreateUnreachableForActionOnlyKind reports the INVERSE of
 	// CodeIdentifierNotInFindByResponse (issue 629). For a kind whose create is its only write verb,
 	// unstructured-runtime queues a Create only on !ResourceExists, so the create is reachable
