@@ -123,16 +123,17 @@ func TestRdcSampleExampleIsSilent(t *testing.T) {
 	assert.Empty(t, recoveryWarnings(t, rdcSampleGen(t, nil)))
 }
 
-// POSITIVE CONTROL: the github fixture fires only because it lacks a findby on a stable key. Add one on a key
-// no update body carries (license_template is create-only) and it must go silent; add one on a key the update
-// DOES carry and it must still fire. A detector that fires on everything, or on any findby, fails one of these.
-func TestGithubRepoWithAFindByOnAStableKeyIsSilent(t *testing.T) {
+// The github fixture fires because it lacks a findby on a stable key. Adding a findby on a key no update body
+// carries (license_template is create-only) is not enough on its own (issue 1219); one on a key the update
+// DOES carry fires too.
+func TestGithubRepoWithAFindByThatCannotRecogniseTheObjectStillWarns(t *testing.T) {
 	require.Len(t, recoveryWarnings(t, githubRepoGen(t, nil)), 1, "control: the unmodified example fires")
 
 	// Every binding of the findby (its path parameters included, which now count as keys) reads `source`, so
 	// the two arms differ in that one field.
 	findBy := func(source string) func(*ResourceConfig) {
 		return func(rc *ResourceConfig) {
+			rc.Identifiers = []string{"full_name"}
 			rc.Verbs = append(rc.Verbs, Verb{Action: ActionFindBy, Method: "GET", Path: "/repos/{org}/{name}",
 				FieldMapping: []FieldMappingEntry{
 					{InPath: "org", InCustomResource: source},
@@ -141,8 +142,13 @@ func TestGithubRepoWithAFindByOnAStableKeyIsSilent(t *testing.T) {
 				}})
 		}
 	}
-	assert.Empty(t, recoveryWarnings(t, githubRepoGen(t, findBy("spec.license_template"))),
-		"a findby on a key no update body carries is the recovery route")
+	// Issue 1219 changed this arm's verdict from silent to warning. The findby here reads the single-object
+	// path /repos/{org}/{name}: no declared identifier can be matched in its response (matchability reports
+	// CannotMatch for each candidate tried), so it has no positive evidence of identity and binding an
+	// uncarried key is not enough. The genuine silent arm, a findby that can recognise the object by a stable
+	// identifier, is in TestRecoveryRouteNeedsPositiveEvidenceOfIdentity.
+	assert.Len(t, recoveryWarnings(t, githubRepoGen(t, findBy("spec.license_template"))), 1,
+		"a findby on an uncarried key that cannot recognise the object is not a recovery route")
 	assert.Len(t, recoveryWarnings(t, githubRepoGen(t, findBy("spec.name"))), 1,
 		"a findby on the key the update carries is not a recovery route")
 }
@@ -223,7 +229,7 @@ func pathKeyGen(updateCarriesRef bool) *OASSchemaGenerator {
 		"/things/by/{ref}": {Ops: map[string]Operation{"get": &mockOperation{Parameters: []ParameterInfo{pparam("ref")}, Responses: ok}}},
 	}}
 	rc := &ResourceConfig{
-		Identifiers: []string{"name"},
+		Identifiers: []string{"id"}, // stable and in the findby response (issue 1219 needs positive identity)
 		Verbs: []Verb{
 			{Action: ActionCreate, Method: "POST", Path: "/things"},
 			{Action: ActionGet, Method: "GET", Path: "/things/{name}"},
