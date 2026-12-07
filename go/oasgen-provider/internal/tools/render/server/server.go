@@ -381,5 +381,30 @@ func (h *Handler) documentSetFor(cr *definitionv1alpha1.RestDefinition, def oas2
 		byVerb[v.Action] = parsed[v.OASPath]
 	}
 
-	return oas2jsonschema.NewDocumentSetWithOverrides(def, byVerb), nil
+	// A dependentLookup that sets oasPath resolves against its own document too, exactly as a verb does.
+	// Keyed by lookup NAME; the same parsed-once map is reused, so a lookup naming a verb's override
+	// shares that document.
+	byLookup := map[string]oas2jsonschema.OASDocument{}
+	for i, l := range cr.Spec.Resource.DependentLookups {
+		if l.OASPath == "" || strings.EqualFold(l.OASPath, cr.Spec.OASPath) {
+			continue
+		}
+		field := fmt.Sprintf("spec.resource.dependentLookups[%d].oasPath", i)
+		if _, ok := parsed[l.OASPath]; !ok {
+			raw, ok := oas[l.OASPath]
+			if !ok {
+				return nil, []Problem{{Field: field, Severity: SeverityError, Code: CodeOASDocumentMissing,
+					Message: fmt.Sprintf("dependentLookup %q: no document supplied for oasPath %q: the request's oas map must carry it under exactly that key", l.Name, l.OASPath)}}
+			}
+			doc, err := h.Parser.Parse([]byte(raw))
+			if err != nil {
+				return nil, []Problem{{Field: field, Severity: SeverityError, Code: CodeOASDocumentUnparseable,
+					Message: fmt.Sprintf("dependentLookup %q: parsing OAS document %q: %v", l.Name, l.OASPath, err)}}
+			}
+			parsed[l.OASPath] = doc
+		}
+		byLookup[l.Name] = parsed[l.OASPath]
+	}
+
+	return oas2jsonschema.NewDocumentSetWithOverrides(def, byVerb).WithLookupOverrides(byLookup), nil
 }

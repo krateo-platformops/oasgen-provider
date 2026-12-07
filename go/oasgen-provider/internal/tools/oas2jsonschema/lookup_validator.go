@@ -3,6 +3,7 @@ package oas2jsonschema
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // ValidateDependentLookups refuses a resource whose dependentLookup resolvers do not line up with its
@@ -53,4 +54,60 @@ func (g *OASSchemaGenerator) ValidateDependentLookups() error {
 		}
 	}
 	return nil
+}
+
+// LookupPathCheck is what ValidateLookupPaths inspected, so "no problem" can be told apart from "nothing
+// was looked at".
+type LookupPathCheck struct {
+	// Declared is the number of dependentLookups the resource declares.
+	Declared int
+	// Checked is how many of them were resolved against a document. It is below Declared only when no
+	// document was available at all (a nil default and no override).
+	Checked int
+}
+
+// ValidateLookupPaths refuses a dependentLookup whose path does not exist under its method in the
+// lookup's OWN document: its oasPath when set, spec.oasPath otherwise. It is the check
+// ResourceConfig.DependentLookups documents, and it lives here rather than as CRD validation for the
+// reason ValidateDependentLookups gives (#169).
+//
+// A lookup whose override document was not supplied never reaches this check: the document set cannot be
+// built without it, and that failure ("no document supplied for oasPath") is reported by whoever builds
+// the set, as a different failure from this one.
+//
+// Paths are matched by exact string, as a verb's path is. A path that exists with other methods but not
+// this one is refused too: the runtime would send a request the document does not describe.
+//
+// Returns the denominator alongside the first problem found.
+func (g *OASSchemaGenerator) ValidateLookupPaths() (LookupPathCheck, error) {
+	res := LookupPathCheck{Declared: len(g.resourceConfig.DependentLookups)}
+	for i, l := range g.resourceConfig.DependentLookups {
+		doc := g.docs.ForLookup(l.Name)
+		if doc == nil {
+			continue
+		}
+		res.Checked++
+		where := "spec.oasPath's document"
+		if l.OASPath != "" {
+			where = fmt.Sprintf("the document named by its oasPath %q", l.OASPath)
+		}
+		item, ok := doc.FindPath(l.Path)
+		if !ok {
+			return res, SchemaGenerationError{
+				Path:    fmt.Sprintf("spec.resource.dependentLookups[%d].path", i),
+				Code:    CodeLookupPathNotFound,
+				Message: fmt.Sprintf("dependentLookup %q (%d of %d): path %q is not declared in %s", l.Name, i+1, res.Declared, l.Path, where),
+				Got:     l.Path,
+			}
+		}
+		if _, ok := item.GetOperations()[strings.ToLower(l.Method)]; !ok {
+			return res, SchemaGenerationError{
+				Path:    fmt.Sprintf("spec.resource.dependentLookups[%d].method", i),
+				Code:    CodeLookupPathNotFound,
+				Message: fmt.Sprintf("dependentLookup %q (%d of %d): path %q exists in %s but defines no %s operation", l.Name, i+1, res.Declared, l.Path, where, strings.ToUpper(l.Method)),
+				Got:     l.Method,
+			}
+		}
+	}
+	return res, nil
 }

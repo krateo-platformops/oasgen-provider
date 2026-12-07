@@ -56,6 +56,11 @@ const (
 	// declare. It is a generation-time code rather than a CRD validation because the check cannot be
 	// expressed as CEL within the apiserver's rule cost budget; see ValidateDependentLookups.
 	CodeLookupNotFound GenerationCode = "LookupNotFound"
+	// CodeLookupPathNotFound indicates that a dependentLookup's path does not exist under its method in the
+	// lookup's own document (its oasPath when set, otherwise spec.oasPath). Distinct from
+	// CodeLookupNotFound, which is about a resolver naming an undeclared lookup. It is generation-time
+	// rather than CRD validation for the same cost-budget reason; see ValidateLookupPaths.
+	CodeLookupPathNotFound GenerationCode = "LookupPathNotFound"
 	// CodeNoRootSchema indicates that no base schema could be found for the spec.
 	CodeNoRootSchema GenerationCode = "NoRootSchema"
 	// CodeNoStatusSchema indicates that no schema could be found for the status.

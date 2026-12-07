@@ -148,6 +148,15 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 		return nil, lerr
 	}
 
+	// A lookup's path must exist under its method in the lookup's OWN document. Same placement and same
+	// reason as above; the document set already carries each lookup's oasPath override.
+	if _, perr := generator.ValidateLookupPaths(); perr != nil {
+		if path, ok := oas2jsonschema.PathOf(perr); ok {
+			return nil, &FieldError{Field: path, Err: perr}
+		}
+		return nil, perr
+	}
+
 	// Refused here, not at admission, for the same reason: it reads verbsDescription, and a findby that
 	// cannot support an authoritative absence would otherwise be admitted and later release a finalizer
 	// over a live resource (issue 987). Without the block this returns nil before reading anything else.

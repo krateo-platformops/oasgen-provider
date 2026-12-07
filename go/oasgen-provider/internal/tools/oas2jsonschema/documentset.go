@@ -20,6 +20,10 @@ import "strings"
 type DocumentSet struct {
 	def    OASDocument
 	byVerb map[string]OASDocument
+	// byLookup holds a dependentLookup's own document, keyed by lookup NAME, for a lookup that set
+	// oasPath. Kept apart from byVerb: a lookup is not a verb, and a lookup named "create" must not
+	// collide with the create verb.
+	byLookup map[string]OASDocument
 }
 
 // NewDocumentSet builds a set whose every verb resolves to def.
@@ -38,6 +42,30 @@ func NewDocumentSetWithOverrides(def OASDocument, byVerb map[string]OASDocument)
 		return NewDocumentSet(def)
 	}
 	return &DocumentSet{def: def, byVerb: byVerb}
+}
+
+// WithLookupOverrides returns a copy of the set in which each named dependentLookup resolves to its own
+// document. byLookup is keyed by lookup NAME. An empty or nil map returns the set unchanged.
+func (s *DocumentSet) WithLookupOverrides(byLookup map[string]OASDocument) *DocumentSet {
+	if s == nil || len(byLookup) == 0 {
+		return s
+	}
+	cp := *s
+	cp.byLookup = byLookup
+	return &cp
+}
+
+// ForLookup returns the document a dependentLookup's path must be resolved against: its own when it set
+// oasPath, the default otherwise. This mirrors rest-dynamic-controller, which resolves a lookup against
+// its override when set.
+func (s *DocumentSet) ForLookup(name string) OASDocument {
+	if s == nil {
+		return nil
+	}
+	if d, ok := s.byLookup[name]; ok {
+		return d
+	}
+	return s.def
 }
 
 // Default is the document named by spec.oasPath.
