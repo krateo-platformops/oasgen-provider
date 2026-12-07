@@ -223,7 +223,7 @@ func TestTheHintArrivesInTheReturnedStruct(t *testing.T) {
 
 	t.Run("hint path: a create that reached the vendor", func(t *testing.T) {
 		h, _ := handlerForCreateGuard()
-		got, err := h.createReachedTheVendor(newMG(), errors.New("status write conflicted"), log)
+		got, err := h.createReachedTheVendor(newMG(), getter.Resource{}, errors.New("status write conflicted"), log)
 		require.NoError(t, err)
 		assert.True(t, got.Requested)
 		assert.Equal(t, RecheckWhenWaiting, got.RecheckAfter)
