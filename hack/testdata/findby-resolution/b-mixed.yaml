@@ -1,0 +1,12 @@
+# TESTS: every kind resolves: plain (/widgets), path-level ({id} vs {widgetId}), $ref (/gadgets).
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: widget, namespace: demo}
+spec:
+  oasPath: configmap://demo/widget-oas/widget.yaml
+  resource:
+    kind: Widget
+    verbsDescription:
+      - {action: create, method: POST, path: /widgets}
+      - {action: get, method: GET, path: "/widgets/{id}"}
+      - {action: findby, method: GET, path: /gadgets}

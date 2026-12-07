@@ -1,0 +1,12 @@
+# TESTS: a verb-level oasPath naming a ConfigMap that is not supplied, and a verb path
+# absent from the document -> exit 2 naming both. (a-oas.yaml is copied in by the test.)
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: widget, namespace: demo}
+spec:
+  oasPath: configmap://demo/widget-oas/widget.yaml
+  resource:
+    kind: Widget
+    verbsDescription:
+      - {action: get, method: GET, path: /nowhere}
+      - {action: delete, method: DELETE, path: /widgets, oasPath: "configmap://demo/missing-oas/other.yaml"}
