@@ -9,7 +9,6 @@ import (
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/snowplow"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
-	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/statusprojection"
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
@@ -112,7 +111,7 @@ func (h *handler) observeViaRestAction(ctx context.Context, mg *unstructured.Uns
 			return controller.ExternalObservation{}, true, fmt.Errorf("setting observedGeneration: %w", err)
 		}
 	}
-	updated, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient})
+	updated, uerr := h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, condition.TypeReady), reapplyStatusKeys(mg, "observedGeneration"), func(f *unstructured.Unstructured) error { return writeObservedStatus(f, result) }))
 	if uerr != nil {
 		return controller.ExternalObservation{}, true, fmt.Errorf("updating status from observe RESTAction: %w", uerr)
 	}
