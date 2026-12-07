@@ -1,0 +1,38 @@
+# Runs hack/findby-resolution.py's own cases on every change to it or its fixtures.
+#
+# The script resolves each RestDefinition's oasPath and verb paths against the supplied OAS
+# ConfigMaps. It exits 2 (an empty or failed INSTRUMENT) when no document, no RestDefinition,
+# or any unresolved path is found, because a check whose expected answer is "all resolved"
+# must assert a non-zero denominator or its empty-input output equals its success output.
+# The test proves each guard fires AND that the resolved (exit 0) and ambiguous (exit 1)
+# cases still resolve. Exit 2 fails the job like a finding.
+#
+# Any condition belongs INSIDE a step: a job-level `if:` that skips a job also skips its `needs`
+# dependents, and a tag once published nothing behind a SUCCESS run.
+name: findby-resolution
+
+on:
+  pull_request:
+    paths:
+      - "hack/findby-resolution.py"
+      - "hack/test-findby-resolution.py"
+      - "hack/testdata/findby-resolution*/**"
+      - ".github/workflows/findby-resolution.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "hack/findby-resolution.py"
+      - "hack/test-findby-resolution.py"
+      - "hack/testdata/findby-resolution*/**"
+      - ".github/workflows/findby-resolution.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  findby-resolution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pyyaml
+      - run: python3 -I hack/test-findby-resolution.py

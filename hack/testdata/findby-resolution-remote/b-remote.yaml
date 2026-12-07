@@ -1,0 +1,11 @@
+# TESTS: an http(s) oasPath is never fetched -> NOT CHECKED (not UNRESOLVED), exit 2.
+# (a-oas.yaml is copied in by the test so the OAS side of the instrument is non-empty.)
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: remote, namespace: demo}
+spec:
+  oasPath: https://example.invalid/openapi.yaml
+  resource:
+    kind: Remote
+    verbsDescription:
+      - {action: get, method: GET, path: /things}

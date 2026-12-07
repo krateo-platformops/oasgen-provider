@@ -13,8 +13,8 @@ import (
 
 // WHY THIS FILE EXISTS, and it is not to test our own code's behaviour.
 //
-// This controller writes its own status: SetConditions(mg, ...) followed by tools.UpdateStatus, at 24
-// non-test sites. That is CORRECT and those conditions arrive -- but it has a known hazard, raised by
+// This controller writes its own status: SetConditions(mg, ...) followed by tools.UpdateStatus (now
+// updateStatusRetrying, which returns the same object), at every non-test site. That is CORRECT and those conditions arrive -- but it has a known hazard, raised by
 // core-provider as the runtime's #258: our write bumps the object's resourceVersion, so the runtime's
 // own in-memory copy from before our call is stale, and the runtime's next write in the same pass can
 // lose a 409.
@@ -23,7 +23,8 @@ import (
 // one of them the runtime's, and no single one of them is obviously load-bearing on its own:
 //
 //	(1) Every UpdateStatus site that DISCARDS the returned object returns within a few lines, so we
-//	    never issue a second status write from a stale object ourselves. 14 of 24 sites discard.
+//	    never issue a second status write from a stale object ourselves. Some sites discard (the test below
+//	    walks every one, so no count is kept here that could go stale).
 //	(2) Delete never persists at all -- 0 UpdateStatus calls in it.
 //	(3) The runtime re-fetches before its own status write on every path EXCEPT the failed-delete
 //	    branch (worker.go:1875-1883 writes the object it already held, with no re-fetch). That one
@@ -51,6 +52,13 @@ import (
 // non-event against a fake proves nothing -- our own fakes disagree about whether a no-op Update
 // even bumps resourceVersion. Asserting the shape that makes the non-event true is the honest
 // instrument available here.
+
+// isStatusWrite matches a status write: the dependency's tools.UpdateStatus (now only the three exempt
+// helpers) and the refetch-and-rewrite wrapper every other site goes through. The wrapper returns what
+// tools.UpdateStatus returns, so the same discard-then-return invariant applies to it.
+func isStatusWrite(line string) bool {
+	return strings.Contains(line, "tools.UpdateStatus(") || strings.Contains(line, "h.updateStatusRetrying(")
+}
 
 func readControllerSource(t *testing.T, name string) string {
 	t.Helper()
@@ -80,7 +88,7 @@ func TestEveryDiscardedUpdateStatusIsTerminal(t *testing.T) {
 	checked, verified := 0, 0
 
 	for i, l := range lines {
-		if !strings.Contains(l, "tools.UpdateStatus(") || strings.HasPrefix(strings.TrimSpace(l), "//") {
+		if !isStatusWrite(l) || strings.HasPrefix(strings.TrimSpace(l), "//") {
 			continue
 		}
 		// Only sites that THROW AWAY the updated object are at risk; one that reassigns mg carries
@@ -110,7 +118,7 @@ func TestEveryDiscardedUpdateStatusIsTerminal(t *testing.T) {
 			if strings.HasPrefix(strings.TrimSpace(n), "//") || strings.TrimSpace(n) == "" {
 				continue
 			}
-			if strings.Contains(n, "tools.UpdateStatus(") {
+			if isStatusWrite(n) {
 				verdict = "second-write"
 				break
 			}
@@ -153,6 +161,7 @@ func TestDeleteNeverPersistsItsOwnStatus(t *testing.T) {
 	}
 	body := src[start:end]
 
+	require.NotContains(t, body, "updateStatusRetrying(", "Delete must not persist through the wrapper either")
 	require.NotContains(t, body, "tools.UpdateStatus(",
 		"Delete now persists its own status. The runtime's FAILED-delete branch does NOT re-fetch "+
 			"(worker.go:1875-1883 writes the object it already held), so our write bumps "+

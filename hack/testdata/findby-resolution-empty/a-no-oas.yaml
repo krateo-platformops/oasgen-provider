@@ -1,0 +1,9 @@
+# TESTS: a RestDefinition but no OAS document -> exit 2, an empty instrument.
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: widget, namespace: demo}
+spec:
+  oasPath: configmap://demo/widget-oas/widget.yaml
+  resource:
+    verbsDescription:
+      - {action: get, method: GET, path: /widgets}
