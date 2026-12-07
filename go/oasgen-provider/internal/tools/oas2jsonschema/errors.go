@@ -112,6 +112,12 @@ const (
 	// for and the update is unreachable for the edit it exists to serve (issue 1183). Non-fatal.
 	CodeObserveAddressedByUpdatedField GenerationCode = "ObserveAddressedByUpdatedField"
 
+	// CodeObserveAddressedWithoutRecoveryRoute indicates that every get/findby verb of a kind is addressed by a
+	// spec field an update body also carries, and no findby is addressed by a different key the update does
+	// not carry, so if that field ever changes nothing leads back to the object (issue 1192). The shape issue
+	// 1183 excludes (the update's own address). Non-fatal.
+	CodeObserveAddressedWithoutRecoveryRoute GenerationCode = "ObserveAddressedWithoutRecoveryRoute"
+
 	// CodeCreateUnreachableForActionOnlyKind reports the INVERSE of
 	// CodeIdentifierNotInFindByResponse (issue 629). For a kind whose create is its only write verb,
 	// unstructured-runtime queues a Create only on !ResourceExists, so the create is reachable

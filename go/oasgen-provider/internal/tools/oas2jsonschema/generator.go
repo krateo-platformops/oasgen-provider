@@ -145,6 +145,10 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	// the observe find nothing and the update is never reached (issue 1183).
 	generationWarnings = append(generationWarnings, g.warnObserveAddressedByUpdatedField(specSchema)...)
 
+	// The shape 1183 excludes: addressed by the update's own field, with no findby on a stable key to get
+	// back to the object if that field changes (issue 1192).
+	generationWarnings = append(generationWarnings, g.warnObserveAddressedWithoutRecoveryRoute(specSchema)...)
+
 	// A request-direction fieldMapping whose inCustomResource names nothing the CR will carry (#458).
 	// Reported here, after BOTH schemas exist, because the source may be rooted at spec or at status and
 	// neither builder owns both -- the same reason the shadow check above sits here.

@@ -1,0 +1,209 @@
+package oas2jsonschema
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// warnObserveAddressedWithoutRecoveryRoute reports a kind whose every observe route is addressed by a spec
+// field that an update body also carries, and that has no findby addressed by a different key (issue 1192).
+// The sibling of the issue 1183 detector, covering the shape 1183 deliberately excludes.
+//
+// THE DEFECT. Issue 1183 excludes the update's OWN address (PUT /x/{name} with name in the body), because a
+// rename and a working full replace are statically identical. That exclusion is correct and stays. What is
+// decidable is the other half: if the address field ever changes -- by a rename, a typo, a drifted template
+// -- the observe misses, the create path runs, and nothing in the cluster references the original object any
+// more, because no route leads back to it. The warning is therefore about the ABSENCE OF A RECOVERY ROUTE and
+// is true whether or not the vendor's body field renames anything. It does not try to detect renames.
+//
+// DETECTION SET. Warn only when ALL of these hold:
+//
+//  1. the kind declares a create verb, at least one update verb, and at least one get/findby verb; observation
+//     is not delegated (observeApiRef) and the kind declares no dispatch verb (the reasons are 1183's items 1,
+//     3 and 4);
+//  2. EVERY get/findby verb is addressed by a spec field: one of its addressBindings reads, without a
+//     resolver or jq transform, a TOP-LEVEL spec field (explicitly, or by the same-name path-parameter
+//     auto-fill when the generated spec has that property). A route addressed by status (the shape the
+//     rdc-sample example uses: findby on name, every later verb binds {id} from status) is the recovery
+//     route, and the kind stays silent;
+//  3. some update verb's own request body carries one of those address fields. The carried set is the
+//     body's top-level properties, with an inBody mapping replacing the body property it names by the spec
+//     field it reads;
+//  4. there is NO findby addressed by a DIFFERENT key that no update body carries. A findby key is a spec
+//     field read by ANY binding of that findby, path or query, under one predicate: a path parameter bound
+//     to a spec field addresses the object as much as a query parameter does. We cannot tell a path
+//     parameter that merely narrows a collection (a shared scope such as an org) from a key, so a scope
+//     parameter no update carries also counts, which errs toward silence. A findby whose key an update can change is
+//     not a recovery route: it breaks on the same edit.
+//
+// Silent when the issue 1183 detector fires: that shape is already reported, once.
+//
+// DELIBERATE LEANINGS TOWARD SILENCE, because a false positive here costs an author's attention:
+//
+//   - a findby whose key is read through a resolver or jq transform counts as a possible recovery route
+//     (we cannot name the key, so we cannot say it is carried);
+//   - a findby addressed only by identifiers matching, with no spec binding, fails item 2 and so stays
+//     silent;
+//   - a nested source (spec.a.b) is not a field we can name.
+//
+// A false-positive rate is ACCEPTED: a definition whose address field genuinely never changes will warn.
+// That is the cost of not needing vendor semantics; the message names the remedy so it is actionable.
+//
+// Non-fatal by decision: the definition works until the address field changes.
+func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchemaJSON []byte) []error {
+	rc := g.resourceConfig
+	if rc == nil || rc.ObserveDelegated || len(specSchemaJSON) == 0 {
+		return nil
+	}
+
+	hasCreate := false
+	var updates []Verb
+	for _, v := range rc.Verbs {
+		switch {
+		case strings.EqualFold(v.Action, ActionDispatch):
+			return nil
+		case strings.EqualFold(v.Action, ActionCreate):
+			hasCreate = true
+		case strings.EqualFold(v.Action, ActionUpdate):
+			updates = append(updates, v)
+		}
+	}
+	if !hasCreate || len(updates) == 0 {
+		return nil
+	}
+
+	var parsed struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(specSchemaJSON, &parsed) != nil {
+		return nil // fail silent: an unreadable schema must not make this more talkative
+	}
+	specProps := map[string]bool{}
+	for k := range parsed.Properties {
+		specProps[k] = true
+	}
+
+	specField := func(b observeBinding) string {
+		if b.Auto {
+			if specProps[b.Param] {
+				return b.Param
+			}
+			return ""
+		}
+		f, ok := strings.CutPrefix(b.Source, "spec.")
+		if !ok || b.Unknown || f == "" || strings.ContainsAny(f, ".[") || !specProps[f] {
+			return ""
+		}
+		return f
+	}
+
+	// What the updates' own bodies carry, across every update verb.
+	carried := map[string]bool{}
+	for _, u := range updates {
+		for name := range g.updateBodyFields(u) {
+			carried[name] = true
+		}
+	}
+	if len(carried) == 0 {
+		return nil
+	}
+
+	routeCount, firstRoute := 0, -1
+	hit := map[string]bool{} // address fields an update body carries
+	for i, v := range rc.Verbs {
+		isFind := strings.EqualFold(v.Action, ActionFindBy)
+		if !isFind && !strings.EqualFold(v.Action, ActionGet) {
+			continue
+		}
+		bindings := g.addressBindings(v)
+		addressed := false
+		for _, b := range bindings {
+			if f := specField(b); f != "" {
+				addressed = true
+				if carried[f] {
+					hit[f] = true
+				}
+			}
+		}
+		if !addressed {
+			return nil // a route not addressed by spec is the recovery route
+		}
+		if isFind {
+			for _, b := range bindings {
+				if b.Unknown {
+					return nil // a key we cannot name: possibly a recovery route
+				}
+				if f := specField(b); f != "" && !carried[f] {
+					return nil // a findby on a key no update changes is the recovery route
+				}
+			}
+		}
+		if routeCount == 0 {
+			firstRoute = i
+		}
+		routeCount++
+	}
+	if routeCount == 0 || len(hit) == 0 {
+		return nil
+	}
+
+	// One report per definition: the 1183 shape is already warned about.
+	if len(g.warnObserveAddressedByUpdatedField(specSchemaJSON)) > 0 {
+		return nil
+	}
+
+	var names []string
+	for f := range hit {
+		names = append(names, "spec."+f)
+	}
+	sort.Strings(names)
+
+	return []error{WithCodeAt(CodeObserveAddressedWithoutRecoveryRoute,
+		fmt.Sprintf("spec.resource.verbsDescription[%d]", firstRoute), fmt.Errorf(
+			"every observe route of this kind (%d get/findby verb(s)) addresses the object by a spec field that "+
+				"an update body also carries (%s), and no findby is addressed by a different key the update does "+
+				"not carry. If that field ever changes -- a rename, a typo, a drifted template -- the observe "+
+				"finds nothing, the controller takes the create path, and nothing in the cluster references the "+
+				"original object any more: there is no route back to it. This is true whether or not the vendor "+
+				"renames anything. Add a findby on a stable key (one the update does not change), and if the "+
+				"vendor owns that key, exclude it from spec (excludedSpecFields) and surface it in status "+
+				"(additionalStatusFields) so later calls bind it from there. The findby recovers the object only "+
+				"if its key identifies it UNIQUELY at the vendor: if two objects can share the key it may adopt "+
+				"a different object instead of recovering yours. If the address field genuinely never changes, "+
+				"this does not apply and the definition may be left as it is",
+			routeCount, strings.Join(names, ", ")))}
+}
+
+// updateBodyFields returns the spec-field names one update verb's own request body carries: its top-level
+// body properties, with an inBody mapping replacing the property it names by the spec field it reads (a
+// resolver or jq entry reads nothing we can name, so it contributes none). An update whose operation or body
+// cannot be read carries nothing.
+func (g *OASSchemaGenerator) updateBodyFields(v Verb) map[string]bool {
+	out := map[string]bool{}
+	op := g.operationFor(v.Action, v.Path, v.Method)
+	if op == nil {
+		return out
+	}
+	rb := op.GetRequestBody()
+	for _, mime := range g.generatorConfig.AcceptedMIMETypes {
+		if s, ok := rb.Content[mime]; ok && s != nil {
+			for name := range bodyPropertyNames(s) {
+				out[name] = true
+			}
+			break
+		}
+	}
+	for _, m := range v.FieldMapping {
+		if m.InBody == "" {
+			continue
+		}
+		delete(out, boundParameterName(m.InBody))
+		if f, ok := strings.CutPrefix(m.InCustomResource, "spec."); ok && m.ResolverType == "" &&
+			m.ValueMappingType != "jq" && f != "" && !strings.ContainsAny(f, ".[") {
+			out[f] = true
+		}
+	}
+	return out
+}
