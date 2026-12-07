@@ -213,18 +213,18 @@ func TestUnsendableStaysSilentWhenTheUpdateSchemaDeclaresTheObject(t *testing.T)
 func TestUnsendableNeverNamesAFieldWithAnotherDestination(t *testing.T) {
 	ci := unsendableCallInfo(t, unsendableDocOmitting, nil)
 	for _, field := range []string{"id", "region", "X-Trace"} {
-		rep := unsendableOnly(ci, map[string]interface{}{field: "v"})
+		rep := unsendableOnly(ci, map[string]interface{}{field: objVal()})
 		assert.Equal(t, 1, rep.Inspected, "%s must be examined (N of M denominator)", field)
 		assert.Empty(t, rep.Fields, "%s has a destination and must not be reported", field)
 	}
 	// A cookie parameter, which the fixture document does not declare, via the same set.
 	ci.ReqParams.Cookies = map[string]struct{}{"sid": {}}
-	rep := unsendableOnly(ci, map[string]interface{}{"sid": "v"})
+	rep := unsendableOnly(ci, map[string]interface{}{"sid": objVal()})
 	assert.Equal(t, 1, rep.Inspected)
 	assert.Empty(t, rep.Fields, "a cookie parameter has a destination")
 
 	// And the field with none IS reported, alone among the same five: N of M, 1 of 5.
-	all := unsendableOnly(ci, map[string]interface{}{"id": "1", "region": "r", "X-Trace": "t", "sid": "s", "properties": "p"})
+	all := unsendableOnly(ci, map[string]interface{}{"id": objVal(), "region": objVal(), "X-Trace": objVal(), "sid": objVal(), "properties": objVal()})
 	assert.Equal(t, []string{"properties"}, all.Fields)
 	assert.Equal(t, 5, all.Inspected)
 }
@@ -297,7 +297,7 @@ func TestUnsendableMessageListIsCapped(t *testing.T) {
 
 // A field another verb or an identifier consumes lives on the CR to ADDRESS the object, not to be updated, so
 // the update having no destination for it is correct. Here `org` is a path parameter of the get only, and
-// `serial` is an identifier; `properties` is the control that is still reported, from the same spec.
+// `serial` is an identifier, both object-valued so the guard is REACHED (a scalar would be silent anyway); `properties` is the control that is still reported, from the same spec.
 func TestUnsendableIgnoresFieldsAnotherVerbOrAnIdentifierConsumes(t *testing.T) {
 	const doc = `
 openapi: 3.0.3
@@ -341,12 +341,29 @@ paths:
 	require.NoError(t, err)
 
 	spec := map[string]interface{}{
-		"metadata": map[string]interface{}{"name": "n"}, "id": "1", "org": "o", "serial": "s",
+		"metadata": map[string]interface{}{"name": "n"}, "id": "1", "org": objVal(), "serial": objVal(),
 		"properties": map[string]interface{}{"keep": "k"},
 	}
 	rep := builder.BuildCallConfig(context.Background(), ci, pruneMG(spec), nil, nil).Unsendable
 	assert.Equal(t, []string{"properties"}, rep.Fields, "org (get path param) and serial (identifier) are addressing, not state")
 	assert.Equal(t, 5, rep.Inspected)
+}
+
+func objVal() map[string]interface{} { return map[string]interface{}{"k": "v"} }
+
+// OBJECTS ONLY. A create-only scalar is a create-time instruction, and "never sent again" is correct for it:
+// no report. The same spec with an object in the same position is reported (the control).
+func TestUnsendableIgnoresScalarsAndEmptyObjects(t *testing.T) {
+	ci := unsendableCallInfo(t, unsendableDocOmitting, nil)
+	rep := unsendableOnly(ci, map[string]interface{}{
+		"auto_init": true, "template": "go", "count": int64(3), "nothing": nil, "emptyObj": map[string]interface{}{}, "list": []interface{}{"a"},
+	})
+	assert.Equal(t, 6, rep.Inspected, "DENOMINATOR: all six were examined")
+	assert.Empty(t, rep.Fields)
+
+	rep = unsendableOnly(ci, map[string]interface{}{"auto_init": true, "properties": objVal()})
+	assert.Equal(t, []string{"properties"}, rep.Fields, "control: the object beside the scalar is reported, 1 of 2")
+	assert.Equal(t, 2, rep.Inspected)
 }
 
 // unsendableOnly runs the production build for a spec of exactly these fields.

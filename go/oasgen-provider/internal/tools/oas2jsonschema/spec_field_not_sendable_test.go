@@ -41,8 +41,10 @@ func notSendableCreateBody() *Schema {
 	return obj(
 		prop("metadata", obj(prop("name", scalar("string")))),
 		prop("properties", obj(prop("keep", scalar("string")), prop("dropped", scalar("string")))),
-		prop("region", scalar("string")), // an UPDATE query parameter: not in the update body, still has a destination
-		prop("org", scalar("string")),    // a GET path parameter: addresses the object, not state the update carries
+		prop("region", obj(prop("x", scalar("string")))), // an UPDATE query parameter (object-valued so the rule WOULD fire without the destination)
+		prop("org", obj(prop("x", scalar("string")))),    // a GET path parameter: addresses the object, not state the update carries
+		prop("auto_init", scalar("boolean")),             // a create-only SCALAR: an instruction, never reported
+		prop("template", scalar("string")),
 	)
 }
 
@@ -80,7 +82,7 @@ func TestSpecFieldNotSendableFiresForAnObjectTheUpdateOmits(t *testing.T) {
 	// SETUP: the spec really carries all five, so the denominator and the controls are not vacuous.
 	spec, _, err := g.BuildSpecSchema()
 	require.NoError(t, err)
-	for _, f := range []string{`"metadata"`, `"properties"`, `"region"`, `"org"`, `"id"`} {
+	for _, f := range []string{`"metadata"`, `"properties"`, `"region"`, `"org"`, `"id"`, `"auto_init"`, `"template"`} {
 		require.Contains(t, string(spec), f, "SETUP: the generated spec must carry %s", f)
 	}
 
@@ -89,9 +91,9 @@ func TestSpecFieldNotSendableFiresForAnObjectTheUpdateOmits(t *testing.T) {
 	code, _ := CodeOf(ws[0])
 	assert.Equal(t, "SpecFieldNotSendableByUpdate", code)
 	assert.Contains(t, ws[0].Error(), `"properties"`)
-	assert.Contains(t, ws[0].Error(), "1 of 5 top-level spec fields", "the denominator is stated: N of M")
+	assert.Contains(t, ws[0].Error(), "1 of 7 top-level spec fields", "the denominator is stated: N of M")
 	assert.Contains(t, ws[0].Error(), "[metadata]", "the message names what the update body declares")
-	for _, control := range []string{`"region"`, `"id"`, `"org"`} {
+	for _, control := range []string{`"region"`, `"id"`, `"org"`, `"auto_init"`, `"template"`} {
 		assert.NotContains(t, ws[0].Error(), "spec field "+control, "%s has a destination elsewhere and must not be named", control)
 	}
 	// Path follows the sibling convention: the verb index.

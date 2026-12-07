@@ -115,6 +115,11 @@ func (g *OASSchemaGenerator) warnSpecFieldNotSendableByUpdate(specSchemaJSON []b
 			continue
 		}
 		inspected++
+		// OBJECTS ONLY: a top-level object with children is composite state the CR owns; a create-only
+		// scalar is a create-time instruction and "never sent again" is correct for it.
+		if !isObjectWithChildren(parsed.Properties[name]) {
+			continue
+		}
 		if !covered[name] && !elsewhere[name] {
 			missing = append(missing, name)
 		}
@@ -146,11 +151,23 @@ func (g *OASSchemaGenerator) warnSpecFieldNotSendableByUpdate(specSchemaJSON []b
 			"reads %s. %s will be served on the CR and never sent by an update, so a value written there "+
 			"after creation can never be reached (%d of %d top-level spec fields have no destination). "+
 			"Declare the field in the update request body, give it an inBody fieldMapping, or exclude it "+
-			"with excludedSpecFields if the vendor does not accept it on update; if it is create-only by "+
-			"design, this is the expected shape",
+			"with excludedSpecFields if the vendor does not accept it on update",
 		noun, strings.Join(quoted, ", "), verb, strings.ToUpper(update.Method), update.Path,
 		strings.Join(declared, ", "), map[bool]string{true: "them", false: "it"}[len(missing) > 1],
 		map[bool]string{true: "They", false: "It"}[len(missing) > 1], len(missing), inspected))}
+}
+
+// isObjectWithChildren reports whether a generated spec property is an object that declares properties.
+func isObjectWithChildren(raw json.RawMessage) bool {
+	var p struct {
+		Type       any                        `json:"type"`
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(raw, &p) != nil || len(p.Properties) == 0 {
+		return false
+	}
+	t, ok := p.Type.(string)
+	return ok && t == "object"
 }
 
 // mappingSpecRoots returns the top-level spec fields a verb's request-direction fieldMappings read.

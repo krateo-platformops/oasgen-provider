@@ -836,7 +836,7 @@ func specRoots(fm []getter.FieldMappingItem, rfm []getter.RequestFieldMappingIte
 // top-level allowlist, and not read by a mapping. processFields has no else for such a field, so it is never
 // assembled, and the prune (which owns only keys nested under an assembled one) cannot see it.
 //
-// UPDATE ONLY, and only when the update models a body (a non-empty allowlist): a bodyless or non-JSON update
+// OBJECTS ONLY: a field whose value is an object with children (see the loop). UPDATE ONLY, and only when the update models a body (a non-empty allowlist): a bodyless or non-JSON update
 // has no allowlist to fall outside of, and calling every field unsendable there would be noise. A field the
 // update's schema DOES declare is not reported here even if a leaf inside it is dropped; that is the prune's.
 func unsendableSpecFields(callInfo *CallInfo, specFields map[string]interface{}) restclient.UnsendableReport {
@@ -845,11 +845,17 @@ func unsendableSpecFields(callInfo *CallInfo, specFields map[string]interface{})
 	}
 	mapped := mappedSpecRoots(callInfo)
 	var rep restclient.UnsendableReport
-	for field := range specFields {
+	for field, value := range specFields {
 		if field == "" || nonBodySpecFields[field] {
 			continue
 		}
 		rep.Inspected++
+		// OBJECTS ONLY. A top-level object with children is composite state the CR claims to own, so
+		// "never sent" leaves it unreconcilable. A scalar with no destination is a create-time instruction
+		// (a template choice, an init flag) whose "never sent again" is correct behaviour.
+		if obj, ok := value.(map[string]interface{}); !ok || len(obj) == 0 {
+			continue
+		}
 		if !hasDestination(callInfo, field) && !mapped[field] && !callInfo.AddressedElsewhere.Contains(field) {
 			rep.Fields = append(rep.Fields, field)
 		}
