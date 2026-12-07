@@ -190,6 +190,10 @@ type RequestConfiguration struct {
 	// consults it, so it cannot change what is sent. Zero when nothing was pruned.
 	Pruned PruneReport
 
+	// Unsendable names the top-level spec fields the update has no destination for (issue 1213). Same
+	// carriage and same rule as Pruned: information for the announcer, never consulted on the request path.
+	Unsendable UnsendableReport
+
 	// FindByQueryNotFilled names the query parameters a findby verb declares that a spec or status field of
 	// the same name would have filled before issue 1090, and that were NOT filled because nothing supplied
 	// them explicitly. Sorted; nil when none. Information for the caller that announces it: nothing on the

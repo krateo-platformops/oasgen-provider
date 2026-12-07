@@ -732,3 +732,53 @@ func UpdateBodyNothingInspected() metav1.Condition {
 		Message:            "0 of 0 request-body paths were inspected by the update-body prune, so nothing can be said about whether the body was complete",
 	}
 }
+
+// TypeRequestBodyAddressable reports whether every top-level spec field the CR sets has a destination in the
+// UPDATE request (issue 1213). It is False when one has none: the field is served on the CR and never sent.
+//
+// IT IS A TYPE OF ITS OWN AND NEVER Ready, for the reason TypeUpdateBodyComplete documents and which applies
+// identically: a Ready=False with a reason composition-dynamic-controller's krateoEval does not map is read
+// as "converging" and pins the parent composition at Creating for as long as the state lasts. This state is
+// STEADY -- it holds until the vendor document changes -- so that would be indefinite, on a resource that is
+// not unhealthy. krateoEval reads only a child's Ready condition, so a dedicated type does not reach it.
+//
+// IT IS NOT A REASON ON UpdateBodyComplete because the two have different lifetimes: the pruned list
+// changes per request, while "this field can never be sent" holds until the document changes. One type
+// would stop a consumer telling which half just flipped.
+//
+// WRITTEN ONLY WHEN THERE IS SOMETHING TO SAY. A clean update writes no condition; a False one is removed
+// when a later update finds nothing unsendable. A field whose schema DOES declare the top-level object is not
+// this state even if a leaf inside it is dropped: that is the prune's, and UpdateBodyComplete reports it.
+const TypeRequestBodyAddressable string = "RequestBodyAddressable"
+
+// ReasonSpecFieldNotSendable is the one reason of TypeRequestBodyAddressable.
+const ReasonSpecFieldNotSendable string = "SpecFieldNotSendable"
+
+// MaxUnsendableFieldsListed caps the names in the message for the same reason as MaxPrunedPathsListed: the
+// apiserver rejects a condition message over 32768 bytes and takes the whole status write with it. The count
+// in front is always the true total.
+const MaxUnsendableFieldsListed = 20
+
+// SpecFieldNotSendable names the top-level spec fields the update has no destination for, with N of M.
+func SpecFieldNotSendable(fields []string, inspected int) metav1.Condition {
+	quoted := make([]string, 0, len(fields))
+	for _, f := range fields {
+		quoted = append(quoted, fmt.Sprintf("%q", f))
+	}
+	listed := strings.Join(quoted, ", ")
+	if len(quoted) > MaxUnsendableFieldsListed {
+		listed = fmt.Sprintf("%s, +%d more", strings.Join(quoted[:MaxUnsendableFieldsListed], ", "), len(quoted)-MaxUnsendableFieldsListed)
+	}
+	return metav1.Condition{
+		Type:               TypeRequestBodyAddressable,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonSpecFieldNotSendable,
+		Message: fmt.Sprintf("%d of %d top-level spec fields cannot be sent by the update verb: %s. "+
+			"Each is in no destination of the update request (not a path, query, header or cookie "+
+			"parameter, not in the update request body schema, and no fieldMapping reads it), so it is "+
+			"never assembled and never pruned. Declared state cannot be reached. To send it, list it in "+
+			"the update schema or give it an explicit inBody fieldMapping; leave it if the vendor does not "+
+			"accept it on update", len(fields), inspected, listed),
+	}
+}

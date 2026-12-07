@@ -167,6 +167,14 @@
       "clearsBy": "spec"
     },
     {
+      "reason": "SpecFieldNotSendable",
+      "type": "RequestBodyAddressable",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
       "reason": "DigestRecorded",
       "type": "ResolverDigestRecorded",
       "status": "True",
