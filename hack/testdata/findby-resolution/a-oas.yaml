@@ -1,0 +1,21 @@
+# An OAS ConfigMap with three shapes of path entry: a literal one, a templated one whose
+# variable name differs from the verb's, and a path item that is a $ref.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: widget-oas, namespace: demo}
+data:
+  widget.yaml: |
+    openapi: 3.0.0
+    info: {title: widgets, version: "1"}
+    paths:
+      /widgets:
+        get: {responses: {"200": {description: ok}}}
+        post: {responses: {"201": {description: created}}}
+      /widgets/{widgetId}:
+        get: {responses: {"200": {description: ok}}}
+      /gadgets:
+        $ref: "#/components/x-pathItems/gadgets"
+    components:
+      x-pathItems:
+        gadgets:
+          get: {responses: {"200": {description: ok}}}
