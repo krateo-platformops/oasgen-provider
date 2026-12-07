@@ -1,0 +1,154 @@
+package restResources
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
+	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// statusWriteAttempts is the TOTAL number of status writes updateStatusRetrying issues for one logical
+// write: the first, plus two refetch-and-rewrite retries.
+//
+// WHY THREE. A conflict means another writer landed between this pass's read and its write. Every retry
+// here starts from a FRESH read, so losing again requires a second writer to land inside the few
+// milliseconds of the refetch-to-write window; losing three times running is a sustained writer, not a
+// race, and hammering the apiserver against it only adds load. Past the bound the conflict is returned
+// still wrapping tools.ErrStatusConflict, which the runtime treats as a prompt requeue (no ReconcileError,
+// no retry budget spent), so giving up here costs one requeue, not a lost write. Two retries absorb the
+// ordinary one-collision case with room for a second; more would only delay that requeue.
+const statusWriteAttempts = 3
+
+// statusReapply re-applies, onto a FRESHLY fetched object, the status the caller intended to write.
+//
+// READ THIS BEFORE ADDING A STATUS FIELD. The retry does NOT replay mg's status; it applies ONLY what a
+// statusReapply names. A site that starts setting a new status field (anything beyond the conditions
+// and keys it already lists) must add that field to its statusReapply, or the field is silently
+// dropped whenever a write conflicts and is retried -- the first attempt will have looked fine.
+type statusReapply func(fresh *unstructured.Unstructured) error
+
+// updateStatusRetrying is tools.UpdateStatus plus a bounded refetch-and-rewrite on a status conflict.
+// It is a drop-in: it returns what tools.UpdateStatus returns.
+//
+// WHY THE CALLER NAMES ITS INTENT (reapply). The dependency stopped re-submitting the caller's body on a
+// 409 because that is last-writer-wins with a stale writer: the body was computed from a read the
+// conflict just proved stale, so replaying it wiped what the newer write had recorded (status.managed,
+// 57 children, measured). A retry that fixes the lost write must not reintroduce that. So the retry does
+// NOT replay the caller's whole status, and it does not reuse the stale resourceVersion: it re-fetches
+// the object and applies ONLY what the caller set -- its conditions, and the few handler-owned status
+// fields it derived -- leaving every other field of the fresh status as the newer writer left it.
+//
+// The first attempt writes mg exactly as tools.UpdateStatus would. reapply is consulted only after a
+// conflict.
+//
+// Keyed on errors.Is(err, tools.ErrStatusConflict), the dependency's own signal. Three sites deliberately
+// do NOT come through here (stopOnEndpointRefusal, waitOnUnresolvedPath, stopOnAuthorizationDenied): they
+// observe the conflict to defer a classification, so retrying it away would defeat them.
+func (h *handler) updateStatusRetrying(ctx context.Context, mg *unstructured.Unstructured, reapply statusReapply) (*unstructured.Unstructured, error) {
+	opts := tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient}
+
+	updated, err := tools.UpdateStatus(ctx, mg, opts)
+	if err == nil || !errors.Is(err, tools.ErrStatusConflict) {
+		return updated, err
+	}
+	last := err
+
+	gvr, gerr := h.pluralizer.GVKtoGVR(mg.GroupVersionKind())
+	if gerr != nil {
+		return updated, last
+	}
+	for attempt := 2; attempt <= statusWriteAttempts; attempt++ {
+		if cerr := ctx.Err(); cerr != nil {
+			return updated, last
+		}
+		fresh, ferr := h.dynamicClient.Resource(gvr).Namespace(mg.GetNamespace()).Get(ctx, mg.GetName(), metav1.GetOptions{})
+		if ferr != nil {
+			// Still wraps ErrStatusConflict, so the runtime defers rather than reporting a failure.
+			return updated, fmt.Errorf("%w (refetching for retry %d failed: %v)", last, attempt, ferr)
+		}
+		if reapply != nil {
+			if rerr := reapply(fresh); rerr != nil {
+				return updated, fmt.Errorf("%w (re-applying the status onto the fresh object failed: %v)", last, rerr)
+			}
+		}
+		updated, err = tools.UpdateStatus(ctx, fresh, opts)
+		if err == nil || !errors.Is(err, tools.ErrStatusConflict) {
+			return updated, err
+		}
+		last = err
+	}
+	return updated, last
+}
+
+// reapplyAll runs each re-application in order, stopping at the first error.
+func reapplyAll(rs ...statusReapply) statusReapply {
+	return func(fresh *unstructured.Unstructured) error {
+		for _, r := range rs {
+			if r == nil {
+				continue
+			}
+			if err := r(fresh); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// reapplyConditionTypes carries the conditions of the given TYPES, as mg holds them NOW, onto the fresh
+// object. Called at the call site after the caller has set its conditions, so it snapshots exactly what
+// the caller intended; conditions of any other type on the fresh object are left as they are.
+func reapplyConditionTypes(mg *unstructured.Unstructured, types ...string) statusReapply {
+	var want []metav1.Condition
+	for _, c := range unstructuredtools.GetConditions(mg) {
+		for _, t := range types {
+			if c.Type == t {
+				want = append(want, c)
+			}
+		}
+	}
+	return func(fresh *unstructured.Unstructured) error {
+		if len(want) == 0 {
+			return nil
+		}
+		return unstructuredtools.SetConditions(fresh, want...)
+	}
+}
+
+// reapplyStatusKeys carries the named top-level status fields, as mg holds them NOW, onto the fresh
+// object. A key absent from mg is not touched on the fresh object.
+func reapplyStatusKeys(mg *unstructured.Unstructured, keys ...string) statusReapply {
+	vals := map[string]interface{}{}
+	for _, k := range keys {
+		if v, found, _ := unstructured.NestedFieldCopy(mg.Object, "status", k); found {
+			vals[k] = v
+		}
+	}
+	return func(fresh *unstructured.Unstructured) error {
+		for k, v := range vals {
+			if err := unstructured.SetNestedField(fresh.Object, v, "status", k); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// reapplyResponseStatus re-derives, on the fresh object, the status that a create or update response
+// supplied: it clears the handler-owned fields first (exactly as the first attempt did, so an identifier
+// the response no longer carries is not left behind from the fresh object) and then populates them from
+// the response body. A nil body means the first attempt kept the existing status, so nothing is applied.
+func reapplyResponseStatus(clientInfo *getter.Info, body map[string]interface{}) statusReapply {
+	return func(fresh *unstructured.Unstructured) error {
+		if body == nil {
+			return nil
+		}
+		clearStatusFields(fresh)
+		return populateStatusFields(clientInfo, fresh, body)
+	}
+}

@@ -28,7 +28,6 @@ import (
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/pagination"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
-	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -167,10 +166,7 @@ func (h *handler) observeDispatch(ctx context.Context, mg *unstructured.Unstruct
 		if err := unstructuredtools.SetConditions(mg, cond); err != nil {
 			return controller.ExternalObservation{}, true, err
 		}
-		if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-			Pluralizer:    h.pluralizer,
-			DynamicClient: h.dynamicClient,
-		}); err != nil {
+		if _, err := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); err != nil {
 			return controller.ExternalObservation{}, true, err
 		}
 		return controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, true, nil
@@ -315,10 +311,7 @@ func (h *handler) observeDispatch(ctx context.Context, mg *unstructured.Unstruct
 			if err := unstructuredtools.SetConditions(mg, cond); err != nil {
 				return controller.ExternalObservation{}, true, err
 			}
-			if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-				Pluralizer:    h.pluralizer,
-				DynamicClient: h.dynamicClient,
-			}); err != nil {
+			if _, err := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); err != nil {
 				return controller.ExternalObservation{}, true, err
 			}
 			// exists=true so Create is NOT called again. upToDate=true because there is no update that
@@ -350,10 +343,7 @@ func (h *handler) observeDispatch(ctx context.Context, mg *unstructured.Unstruct
 	if err := populateStatusFields(clientInfo, mg, item); err != nil {
 		return controller.ExternalObservation{}, true, fmt.Errorf("populating status from the correlated item: %w", err)
 	}
-	if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-		Pluralizer:    h.pluralizer,
-		DynamicClient: h.dynamicClient,
-	}); err != nil {
+	if _, err := h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, condition.TypeReady), func(f *unstructured.Unstructured) error { return populateStatusFields(clientInfo, f, item) })); err != nil {
 		return controller.ExternalObservation{}, true, err
 	}
 	return controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, true, nil

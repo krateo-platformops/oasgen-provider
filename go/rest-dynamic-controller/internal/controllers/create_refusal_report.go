@@ -52,8 +52,8 @@ func (h *handler) persistentCreateRefusalConditions(mg *unstructured.Unstructure
 		return nil
 	}
 	// RETURNED, NOT WRITTEN -- and NOT because an in-handler write never works. It usually does: this
-	// controller pairs SetConditions with tools.UpdateStatus at 24 non-test sites and those conditions
-	// arrive. THIS function was the one site of 25 that called SetConditions and no UpdateStatus, so
+	// controller pairs SetConditions with a status write at every other non-test site and those
+	// conditions arrive. THIS function was the one that called SetConditions and no status write, so
 	// its write never left the process.
 	//
 	// AND PERSISTING WOULD NOT HAVE BEEN ENOUGH HERE, which is why the fix is the returned channel and

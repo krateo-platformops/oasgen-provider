@@ -16,7 +16,6 @@ import (
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/fieldmapping"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
-	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -193,7 +192,7 @@ func (h *handler) reReadStatusOnAsyncSuccess(ctx context.Context, cli restclient
 	if err := populateStatusFields(clientInfo, mg, b); err != nil {
 		return err
 	}
-	updated, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient})
+	updated, err := h.updateStatusRetrying(ctx, mg, func(f *unstructured.Unstructured) error { return populateStatusFields(clientInfo, f, b) })
 	if err != nil {
 		return err
 	}
@@ -253,7 +252,7 @@ func (h *handler) driveAsyncRequeue(ctx context.Context, cs *clientSet, clientIn
 		if serr := unstructuredtools.SetConditions(mg, condition.Unavailable()); serr != nil {
 			return controller.ExternalObservation{}, true, serr
 		}
-		updated, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient})
+		updated, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady))
 		if uerr != nil {
 			return controller.ExternalObservation{}, true, uerr
 		}
