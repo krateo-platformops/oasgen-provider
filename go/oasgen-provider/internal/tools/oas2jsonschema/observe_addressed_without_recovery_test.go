@@ -126,6 +126,13 @@ func TestRdcSampleExampleIsSilent(t *testing.T) {
 // The github fixture fires because it lacks a findby on a stable key. Adding a findby on a key no update body
 // carries (license_template is create-only) is not enough on its own (issue 1219); one on a key the update
 // DOES carry fires too.
+//
+// REVISIT WHEN ISSUE 1223 IS FIXED. The CannotMatch this depends on comes from 1223, not from the findby being
+// unable to recognise the object: the response's one array-valued property (topics) is taken as the payload,
+// so the findby response is unwrapped to a list of scalars and every identifier is reported missing. The
+// verdict is nonetheless correct about current runtime behaviour, because ExtractItemsFromResponse in
+// rest-dynamic-controller applies the same one-array rule. Once 1223 is fixed this kind becomes matchable and
+// the findby arm below should go back to silent; the name and assertion then need to change.
 func TestGithubRepoWithAFindByThatCannotRecogniseTheObjectStillWarns(t *testing.T) {
 	require.Len(t, recoveryWarnings(t, githubRepoGen(t, nil)), 1, "control: the unmodified example fires")
 
