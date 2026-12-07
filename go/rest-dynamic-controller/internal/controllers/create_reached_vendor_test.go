@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	"github.com/stretchr/testify/assert"
@@ -34,7 +35,7 @@ func TestACreateThatReachedTheVendorIsReportedAsRequested(t *testing.T) {
 	}}
 	werr := errors.New("status write conflicted with a newer write: the object has been modified")
 
-	res, err := h.createReachedTheVendor(mg, werr, logging.NewNopLogger())
+	res, err := h.createReachedTheVendor(mg, getter.Resource{}, werr, logging.NewNopLogger())
 
 	require.NoError(t, err,
 		"an error return is what makes the runtime leave early without closing the pending marker")
@@ -59,7 +60,7 @@ func TestACreateThatReachedTheVendorStillRecordsTheStatusFailure(t *testing.T) {
 	}}
 	werr := errors.New("boom")
 
-	_, err := h.createReachedTheVendor(mg, werr, logging.NewNopLogger())
+	_, err := h.createReachedTheVendor(mg, getter.Resource{}, werr, logging.NewNopLogger())
 	require.NoError(t, err)
 
 	all := evs.all()

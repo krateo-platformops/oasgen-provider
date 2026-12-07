@@ -1668,13 +1668,29 @@ func (h *handler) createLandedAtARedirect(mg *unstructured.Unstructured, cerr er
 	return controller.CreateResult{Requested: true, RecheckAfter: recheckAfter(pathCreateRequested, nil)}, nil
 }
 
-func (h *handler) createReachedTheVendor(mg *unstructured.Unstructured, werr error, log logging.Logger) (controller.CreateResult, error) {
-	log.Error(werr, "The create reached the vendor but its status write failed; reporting the create as "+
-		"requested so it is not retried. Status will be repopulated by the next observe",
-		"kind", mg.GetKind(), "name", mg.GetName())
-	h.eventRecorder.Event(mg, event.Warning(reasonCreated, "Create", fmt.Errorf(
-		"the external resource was created but its status could not be written (%w); the create will not "+
-			"be retried and status will be repopulated on the next reconcile", werr)))
+func (h *handler) createReachedTheVendor(mg *unstructured.Unstructured, res getter.Resource, werr error, log logging.Logger) (controller.CreateResult, error) {
+	// WHAT HAPPENS NEXT DEPENDS ON THE KIND (issue 1203). "Status will be repopulated" is true only if the
+	// next observe can build its request without the identifier this create just failed to record. For a
+	// kind whose every get/findby is addressed by a create-populated status field it cannot, and the
+	// external resource is orphaned. Both channels carry the same claim, chosen once here.
+	if hasRecoveryRoute(res, mg) {
+		log.Error(werr, "The create reached the vendor but its status write failed; reporting the create as "+
+			"requested so it is not retried. Status will be repopulated by the next observe",
+			"kind", mg.GetKind(), "name", mg.GetName())
+		h.eventRecorder.Event(mg, event.Warning(reasonCreated, "Create", fmt.Errorf(
+			"the external resource was created but its status could not be written (%w); the create will not "+
+				"be retried and status will be repopulated on the next reconcile", werr)))
+	} else {
+		log.Error(werr, "The create reached the vendor but its status write failed, and this kind has no "+
+			"route to find the object again without that status; the external resource is ORPHANED. "+
+			"Reporting the create as requested so it is not retried, but status will NOT be repopulated",
+			"kind", mg.GetKind(), "name", mg.GetName())
+		h.eventRecorder.Event(mg, event.Warning(reasonCreated, "Create", fmt.Errorf(
+			"the external resource was created but its status could not be written (%w); the create will not "+
+				"be retried and status will NOT be repopulated, because every get/findby of this kind is "+
+				"addressed by a field only the create's response records: the external resource is ORPHANED. "+
+				"Find it at the vendor and either reconcile it manually or delete it", werr)))
+	}
 	return controller.CreateResult{Requested: true, RecheckAfter: recheckAfter(pathCreateRequested, nil)}, nil
 }
 
@@ -1761,7 +1777,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		}
 		if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient}); err != nil {
 			// The RESTAction was already invoked, so this is issue 676's shape.
-			return h.createReachedTheVendor(mg, err, log)
+			return h.createReachedTheVendor(mg, clientInfo.Resource, err, log)
 		}
 		h.eventRecorder.Event(mg, event.Normal(reasonCreated, "Create", fmt.Sprintf("Invoked create RESTAction for: %s", mg.GetName())))
 		return controller.CreateResult{Requested: true, RecheckAfter: recheckAfter(pathCreateRequested, nil)}, nil
@@ -1864,7 +1880,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 			// The dispatch already fired, so this is issue 676's shape -- and a dispatch is NOT
 			// idempotent the way a delegated RESTAction is required to be, so a retry would invoke the
 			// action a second time.
-			return h.createReachedTheVendor(mg, err, log)
+			return h.createReachedTheVendor(mg, clientInfo.Resource, err, log)
 		}
 		return controller.CreateResult{Requested: true, RecheckAfter: recheckAfter(pathCreateRequested, nil)}, nil
 	}
@@ -2176,7 +2192,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 	})
 	if err != nil {
 		// The POST already landed -- this is issue 676's measured shape.
-		return h.createReachedTheVendor(mg, err, log)
+		return h.createReachedTheVendor(mg, clientInfo.Resource, err, log)
 	}
 
 	// The create sent the spec: record its digest as the applied baseline (#1050). After the status write,
