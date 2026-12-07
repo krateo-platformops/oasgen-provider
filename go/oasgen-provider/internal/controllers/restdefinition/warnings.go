@@ -65,11 +65,33 @@ func summariseWarnings(warnings []error) string {
 // Two bounds exist and they are different things. maxWarningsInEvent caps how many warnings are NAMED
 // and says so ("+N more"); it does not make the message fit, because one warning can be several hundred
 // bytes and a few of them exceed 1024. The BYTE bound lives in plumbing's recorder, and it truncates
-// rather than drops AT THE VERSION THIS MODULE PINS (plumbing v1.129.0). At v1.102.0 note.go does not
-// exist: a case-insensitive "truncat" finds 0 hits in kubeutil/eventrecorder there against 20 at
-// v1.129.0, with eventrecorder.go present at both as the control. An oversized note at the older pin was
-// rejected by the apiserver and the Event was lost, so anyone reading this against an older pin should
-// expect a MISSING Event, not a truncated one.
+// rather than drops, at plumbing v1.129.0 (the pin at tag 1.9.0) and at v1.135.0 (main), whose note.go
+// files are byte-identical and which both call CapNotes in eventrecorder.Create. At v1.102.0 (the pin
+// at tag 1.8.7) note.go does not exist: a case-insensitive "truncat" finds 0 hits in
+// kubeutil/eventrecorder there against 20 at v1.129.0, with eventrecorder.go present at both as the
+// control.
+//
+// What that means for a reader on the older pin: the long notes arrived WHOLE. A consumer measured
+// SchemaWarnings notes of 1346 to 1415 bytes arriving intact on releases pinned to v1.102.0; they were
+// neither rejected nor lost. An earlier version of this comment claimed the apiserver rejected an
+// oversized note and the Event was lost. That was unverified and is wrong. From 1.9.0 the same notes are
+// TRUNCATED, with the marker, so the cap is a behaviour change that cuts notes that used to arrive
+// whole.
+//
+// Why the cap looks unrequired: EventsAPINoteLimit is the note bound of the events.k8s.io/v1 API, but
+// eventrecorder.go builds record.NewBroadcaster(&record.EventSinkImpl{...}), a core/v1 sink, and a
+// core/v1 Event message tolerated at least 1415 bytes in that measurement. This does NOT establish the
+// core/v1 ceiling, which was not measured: only that 1415 bytes passed. So the 1024-byte cap appears to
+// be plumbing's own, applied to an API that does not require it. Whether plumbing's comment or its code
+// is the intended one is an open question for that project, not a settled fact.
+//
+// The cap is applied inside the library (Create returns CapNotes(recorder, EventsAPINoteLimit)), and
+// oasgen reaches it through eventrecorder.Create in restdefinition.go, so a grep of THIS repo for
+// CapNotes finds only a comment and a test and cannot see it. That is why the truncation was easy to
+// miss.
+//
+// Count-first is therefore right because the honest total should survive truncation, not because the
+// alternative is a lost Event: nothing was measured to be lost.
 //
 // So a cap on the message is not the fix for length, and a safety pass that adds one, or reorders the
 // count behind the list, removes the property that keeps the total honest.
