@@ -1,0 +1,9 @@
+# TESTS: a RestDefinition with no oasPath anywhere -> n/a, never a failure.
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: bare}
+spec:
+  resource:
+    kind: Bare
+    verbsDescription:
+      - {action: get, method: GET, path: /bare}

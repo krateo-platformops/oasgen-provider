@@ -533,10 +533,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 					log.Error(cerr, "Setting condition")
 					return controller.ExternalObservation{}, cerr
 				}
-				if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-					Pluralizer:    h.pluralizer,
-					DynamicClient: h.dynamicClient,
-				}); uerr != nil {
+				if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); uerr != nil {
 					log.Error(uerr, "Updating status")
 					return controller.ExternalObservation{}, uerr
 				}
@@ -748,10 +745,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		// an unguarded write here would issue one API update per reconcile, forever, for any resource
 		// whose observe never returns a body.
 		if changed {
-			if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-				Pluralizer:    h.pluralizer,
-				DynamicClient: h.dynamicClient,
-			}); uerr != nil {
+			if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, customcondition.TypeObserved)); uerr != nil {
 				log.Error(uerr, "Updating status")
 				return controller.ExternalObservation{}, uerr
 			}
@@ -775,10 +769,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			return controller.ExternalObservation{}, err
 		}
 
-		mg, err = tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-			Pluralizer:    h.pluralizer,
-			DynamicClient: h.dynamicClient,
-		})
+		mg, err = h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, customcondition.TypeObserved), func(f *unstructured.Unstructured) error { return populateStatusFields(clientInfo, f, b) }))
 		if err != nil {
 			log.Error(err, "Updating status")
 			return controller.ExternalObservation{}, err
@@ -1005,10 +996,7 @@ func (h *handler) observeAssumedUpToDate(ctx context.Context, mg *unstructured.U
 		log.Error(err, "Setting condition")
 		return controller.ExternalObservation{}, err
 	}
-	if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-		Pluralizer:    h.pluralizer,
-		DynamicClient: h.dynamicClient,
-	}); err != nil {
+	if _, err := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); err != nil {
 		log.Error(err, "Updating status")
 		return obs, err
 	}
@@ -1041,10 +1029,7 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 			log.Error(serr, "Setting condition")
 			return controller.ExternalObservation{}, serr
 		}
-		if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-			Pluralizer:    h.pluralizer,
-			DynamicClient: h.dynamicClient,
-		}); uerr != nil {
+		if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, specCond.Type)); uerr != nil {
 			log.Error(uerr, "Updating status")
 			return controller.ExternalObservation{}, uerr
 		}
@@ -1100,10 +1085,7 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 		// Persisted here for the same reason the content-drift branch above persists: the runtime
 		// answers !ResourceUpToDate by queueing an Update and returning, with no status write of
 		// its own, so a condition only set in memory is discarded (#213).
-		if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-			Pluralizer:    h.pluralizer,
-			DynamicClient: h.dynamicClient,
-		}); uerr != nil {
+		if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); uerr != nil {
 			log.Error(uerr, "Updating status")
 			return controller.ExternalObservation{}, uerr
 		}
@@ -1171,10 +1153,7 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 			return controller.ExternalObservation{}, err
 		}
 	}
-	mg, err = tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-		Pluralizer:    h.pluralizer,
-		DynamicClient: h.dynamicClient,
-	})
+	mg, err = h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, condition.TypeReady), reapplyStatusKeys(mg, "observedGeneration", statusResolvedResolversDigest)))
 	if err != nil {
 		log.Error(err, "Updating status")
 		return controller.ExternalObservation{}, err
@@ -1205,10 +1184,7 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 		// is pruned, so an unguarded write here would be one API update per reconcile, forever, for
 		// exactly the consumers already worst affected.
 		if changed {
-			if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-				Pluralizer:    h.pluralizer,
-				DynamicClient: h.dynamicClient,
-			}); uerr != nil {
+			if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, want.Type)); uerr != nil {
 				log.Error(uerr, "Updating status")
 				return controller.ExternalObservation{}, uerr
 			}
@@ -1369,6 +1345,8 @@ func (h *handler) stopOnEndpointRefusal(ctx context.Context, mg *unstructured.Un
 	// PERSISTED, not merely set. A condition left in memory is absent from the object the next reconcile
 	// reads, so the resource would go back to reading as Creating on the following pass -- the defect this
 	// exists to fix, returning a minute later.
+	// DELIBERATELY tools.UpdateStatus, NOT updateStatusRetrying: this helper OBSERVES the conflict so it can
+	// defer the classification (issue 468). Retrying it away here would defeat that.
 	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
 		Pluralizer:    h.pluralizer,
 		DynamicClient: h.dynamicClient,
@@ -1419,6 +1397,8 @@ func (h *handler) waitOnUnresolvedPath(ctx context.Context, mg *unstructured.Uns
 	}
 	log.Info("Request not sent: its path has unresolved parameters; waiting for a later pass instead of retrying",
 		"kind", mg.GetKind(), "name", mg.GetName(), "verb", verb, "reason", err.Error())
+	// DELIBERATELY tools.UpdateStatus, NOT updateStatusRetrying: this helper OBSERVES the conflict so it can
+	// defer the classification (issue 468). Retrying it away here would defeat that.
 	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
 		Pluralizer:    h.pluralizer,
 		DynamicClient: h.dynamicClient,
@@ -1565,6 +1545,8 @@ func (h *handler) stopOnAuthorizationDenied(ctx context.Context, mg *unstructure
 		return false, nil
 	}
 	h.recordAuthorizationDenied(mg, verb, err, log)
+	// DELIBERATELY tools.UpdateStatus, NOT updateStatusRetrying: this helper OBSERVES the conflict so it can
+	// defer the classification (issue 468). Retrying it away here would defeat that.
 	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
 		Pluralizer:    h.pluralizer,
 		DynamicClient: h.dynamicClient,
@@ -1775,7 +1757,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		if err := unstructuredtools.SetConditions(mg, condition.Creating()); err != nil {
 			return controller.CreateResult{Requested: true}, err
 		}
-		if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient}); err != nil {
+		if _, err := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); err != nil {
 			// The RESTAction was already invoked, so this is issue 676's shape.
 			return h.createReachedTheVendor(mg, clientInfo.Resource, err, log)
 		}
@@ -1879,7 +1861,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 			// failure, skipping the existence-confirm gate and retrying a non-idempotent dispatch directly.
 			return h.createReachedTheVendor(mg, clientInfo.Resource, err, log)
 		}
-		if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient}); err != nil {
+		if _, err := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); err != nil {
 			// The dispatch already fired, so this is issue 676's shape -- and a dispatch is NOT
 			// idempotent the way a delegated RESTAction is required to be, so a retry would invoke the
 			// action a second time.
@@ -2149,6 +2131,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 	clearStatusFields(mg)
 	log.Debug("Cleared status before populating with create response", "kind", mg.GetKind())
 
+	var statusBody map[string]interface{}
 	if response.ResponseBody != nil {
 		body := response.ResponseBody
 		b, ok := body.(map[string]interface{})
@@ -2167,6 +2150,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 			log.Error(err, "Populating status fields (identifiers and additionalStatusFields)")
 			return controller.CreateResult{Requested: true}, err
 		}
+		statusBody = b
 	} else {
 		log.Debug("Create response has no body, status will remain empty until discovered by next observe", "kind", mg.GetKind())
 	}
@@ -2189,10 +2173,7 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		}
 	}
 
-	_, err = tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-		Pluralizer:    h.pluralizer,
-		DynamicClient: h.dynamicClient,
-	})
+	_, err = h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, condition.TypeReady), reapplyResponseStatus(clientInfo, statusBody)))
 	if err != nil {
 		// The POST already landed -- this is issue 676's measured shape.
 		return h.createReachedTheVendor(mg, clientInfo.Resource, err, log)
@@ -2248,7 +2229,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		if err := unstructuredtools.SetConditions(mg, condition.Available()); err != nil {
 			return err
 		}
-		if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient}); err != nil {
+		if _, err := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); err != nil {
 			log.Error(err, "Updating status")
 			h.eventRecorder.Event(mg, event.Warning(reasonUpdated, "Update", err))
 			return err
@@ -2287,10 +2268,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 				log.Error(cerr, "Setting condition")
 				return cerr
 			}
-			_, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-				Pluralizer:    h.pluralizer,
-				DynamicClient: h.dynamicClient,
-			})
+			_, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady))
 			return uerr
 		}
 		log.Error(err, "Refreshing secretRef RBAC / resolving field mapping resolvers")
@@ -2417,6 +2395,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 	// Clear status before populating with new values, unless the response has empty body.
 	// If response body is empty (e.g., 204 responses), we keep the existing status
 	// since the API indicates success without returning data (edge case).
+	var statusBody map[string]interface{}
 	if response.ResponseBody != nil {
 		clearStatusFields(mg)
 		log.Debug("Cleared status before populating with update response", "kind", mg.GetKind())
@@ -2438,6 +2417,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 			log.Error(err, "Populating status fields (identifiers and additionalStatusFields)")
 			return err
 		}
+		statusBody = b
 	} else {
 		log.Debug("Update response has no body, keeping existing status", "kind", mg.GetKind())
 	}
@@ -2485,10 +2465,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		}
 	}
 
-	mg, err = tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-		Pluralizer:    h.pluralizer,
-		DynamicClient: h.dynamicClient,
-	})
+	mg, err = h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, condition.TypeReady, customcondition.TypeUpdateBodyComplete), reapplyResponseStatus(clientInfo, statusBody), reapplyStatusKeys(mg, statusResolvedResolversDigest)))
 	if err != nil {
 		log.Error(err, "Updating status")
 		h.eventRecorder.Event(mg, event.Warning(reasonUpdated, "Update", err))
@@ -2934,10 +2911,7 @@ func (h *handler) observeDrift(ctx context.Context, mg *unstructured.Unstructure
 		// Observe returns, so a condition that is only set in memory is discarded whichever
 		// branch it then takes -- which is the other half of why the drift reason never reached
 		// a CR (#213).
-		if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-			Pluralizer:    h.pluralizer,
-			DynamicClient: h.dynamicClient,
-		}); uerr != nil {
+		if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); uerr != nil {
 			log.Error(uerr, "Updating status")
 			return controller.ExternalObservation{}, uerr
 		}
@@ -2967,10 +2941,7 @@ func (h *handler) observeDrift(ctx context.Context, mg *unstructured.Unstructure
 	// queueing an Update and returning, with no status write on that path. Without this the
 	// reason was computed, set on an in-memory object and dropped, so a resource looping here
 	// showed only whatever the Update leg last wrote (#213).
-	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
-		Pluralizer:    h.pluralizer,
-		DynamicClient: h.dynamicClient,
-	}); uerr != nil {
+	if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); uerr != nil {
 		log.Error(uerr, "Updating status")
 		return controller.ExternalObservation{}, uerr
 	}
