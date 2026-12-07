@@ -26,6 +26,84 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-07 — 1.10.0
+
+**Two new generation warnings, and a correction to 1.9.0.** Both warnings are about a kind whose observe
+addresses its object by a field that can go wrong. **Both are warnings, not refusals:** a definition that
+triggers either still generates its CRD. Nothing else in this release changes consumer-visible behaviour;
+the rest is a correction, a measured fact, and internal changes.
+
+### A kind whose observe addresses it only by a create-populated status field warns (issue 1184, PR #1189)
+
+The warning fires when a kind declares a create verb and **every** get/findby route is addressed by a status
+field that only the create's own response populates. The defect it names: the create reaches the vendor, the
+status write that would record the identifier then fails, and the next observe cannot build its request path
+because the field it binds is the one that was never written. **Nothing in the cluster then references the
+object at the vendor.**
+
+**A findby addressed by a spec field is treated as a recovery path and suppresses the warning.** The warning
+text states the precondition that makes that so: **the findby key must identify the object uniquely at the
+vendor.** If it does not, the findby may match a different object and adopt it.
+
+### A kind whose update verb is unreachable warns (issue 1183, PR #1191)
+
+The warning fires when every get/findby route is addressed by a **spec** field that the update verb's own
+body also changes. Editing that field changes what the observe looks for, so the observe finds nothing, the
+create path runs, and **the update verb is unreachable for exactly the edit it exists to serve.**
+
+**Excluded: an update addressed by the same field.** A full-replace PUT that echoes its own address is
+statically indistinguishable from a rename, so that case is not warned on; it is filed as issue 1192.
+
+**The two warnings share one binding walk** (`addressBindings`). They answer one question, which field the
+observe addresses the object by, and differ only in what they look for in the answer: a status field only the
+create populates, or a spec field the update changes.
+
+### The 1.9.0 reason for the count-first ordering was wrong (PR #1190, PR #1193)
+
+> `Correction (2026-12-07)`
+> The 1.9.0 entry "Coverage added" says the warning-count-first ordering of the `SchemaWarnings` Event
+> message exists "because the total must survive plumbing's 1024-byte note truncation". **That reason is
+> wrong.** `SchemaWarnings` Events are emitted on the **legacy `k8s.io/client-go/tools/record`** recorder,
+> which has **no note cap at any pin**; notes well over 1024 bytes have been measured arriving intact.
+> plumbing's 1024-byte cap applies only to the separate **`events.k8s.io/v1`** recorder that backs the
+> reconciler. In plumbing's source `record` is an **import alias** for `k8s.io/client-go/tools/events`,
+> which is why this was misread.
+
+The count-first ordering stays. It is **contingency**: it costs nothing, and becomes load-bearing only if
+these Events are moved to the capped recorder. Two code comments that repeated the wrong claim were corrected
+(PR #1190, then PR #1193, which fixed the first correction's own mistake about which recorder is used).
+
+### A measured fact: an additive schema change does not unserve the CRD version
+
+An append-only `additionalStatusFields` change plus an OAS schema change **does not unserve the CRD
+version.** A consumer measured this on a live cluster at oasgen 1.8.5. `info.version` was unchanged, so it
+was an in-place schema replacement on the single served version:
+
+```
+v1-0-0 served=true storage=true     BEFORE the regeneration
+v1-0-0 served=true storage=true     AFTER
+baseline control: the field was absent from every version's schema beforehand
+```
+
+The baseline control is what makes the before/after genuine rather than a field that was always present.
+
+**What was measured:** the CRD version stays served. **What was not measured:** whether pre-existing CRs'
+stored data survives the replacement, because that cluster had no CRs of the kind. **Do not read this as
+evidence that existing CR data is safe.**
+
+**Separately confirmed:** an OAS `additionalProperties: true` object reaches the served CRD schema as
+`x-kubernetes-preserve-unknown-fields`, so its inner keys are **not** pruned. Confirmed two ways: a source
+trace (oasgen, then crdgen's `PreserveUnknownFields`, then the kubebuilder marker) and a read of a live CRD
+after a real regeneration.
+
+### Internal
+
+- **Findby construction-site census (issue 1186, PR #1188).** Pins the set of findby construction sites in
+  the rest-dynamic-controller: 4 sites, drawing on 2 parameter sources.
+- **`hack/findby-exposure.py` (issue 1182, PR #1187).** A parse-based audit of 1.9.0 findby exposure, with
+  six fixtures. **Not wired into CI.**
+- **plumbing v1.129.0 to v1.135.0 (PR #1185).** Also makes the stale-exception check reachable.
+
 ## 2026-12-06 — 1.9.0
 
 **This release opens with a breaking change, and it fails silently.** A findby query parameter is no
