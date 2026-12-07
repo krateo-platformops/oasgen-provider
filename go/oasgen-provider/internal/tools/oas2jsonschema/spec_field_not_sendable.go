@@ -158,6 +158,14 @@ func (g *OASSchemaGenerator) warnSpecFieldNotSendableByUpdate(specSchemaJSON []b
 }
 
 // isObjectWithChildren reports whether a generated spec property is an object that declares properties.
+//
+// THIS TEST IS A STATEMENT ABOUT THE DEFINITION: the generated property is `type: object` with properties.
+// The runtime half tests the CR's VALUE instead (a non-empty map) and differs on purpose: a CR that leaves the
+// object empty gets this warning and no condition, because the kind has the defect and that instance
+// withholds nothing. Do not make one side match the other.
+//
+// ARRAYS ARE OUT OF SCOPE, INCLUDING AN ARRAY OF OBJECTS: the same hazard exists in principle, but no
+// measured instance of it exists in any corpus, so widening needs its own evidence and its own controls.
 func isObjectWithChildren(raw json.RawMessage) bool {
 	var p struct {
 		Type       any                        `json:"type"`

@@ -853,6 +853,15 @@ func unsendableSpecFields(callInfo *CallInfo, specFields map[string]interface{})
 		// OBJECTS ONLY. A top-level object with children is composite state the CR claims to own, so
 		// "never sent" leaves it unreconcilable. A scalar with no destination is a create-time instruction
 		// (a template choice, an init flag) whose "never sent again" is correct behaviour.
+		//
+		// THIS TEST IS A STATEMENT ABOUT THIS RESOURCE: the CR's VALUE must be a non-empty map. The render half
+		// (oas2jsonschema) tests the DEFINITION's generated property instead, and differs on purpose: a CR that
+		// leaves the object empty gets the render warning and no condition, because the kind has the defect
+		// and this instance withholds nothing. Do not make one side match the other.
+		//
+		// ARRAYS ARE OUT OF SCOPE, INCLUDING A LIST OF OBJECTS, and that is a boundary rather than an
+		// oversight: the same hazard exists in principle, but no measured instance of it exists in any corpus,
+		// so widening needs its own evidence and its own controls.
 		if obj, ok := value.(map[string]interface{}); !ok || len(obj) == 0 {
 			continue
 		}
