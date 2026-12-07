@@ -137,6 +137,10 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	// and neither builder owns both.
 	generationWarnings = append(generationWarnings, g.warnDottedStatusFieldShadowsParameter(specSchema)...)
 
+	// An observe addressed only by a status field the create response populates: unrecoverable if the
+	// status write after a successful create fails (issue 1184).
+	generationWarnings = append(generationWarnings, g.warnObserveAddressedByCreatePopulatedStatus(specSchema)...)
+
 	// A request-direction fieldMapping whose inCustomResource names nothing the CR will carry (#458).
 	// Reported here, after BOTH schemas exist, because the source may be rooted at spec or at status and
 	// neither builder owns both -- the same reason the shadow check above sits here.

@@ -102,6 +102,11 @@ const (
 	// field of the same name; it is now not sent at all, silently.
 	CodeFindByQueryParameterUnmapped GenerationCode = "FindByQueryParameterUnmapped"
 
+	// CodeObserveAddressedByCreatePopulatedStatus indicates that every get/findby verb of a kind is
+	// addressed by a status field only the create response populates, so a failed status write after a
+	// successful create cannot be recovered (issue 1184). Non-fatal: the kind works until that write fails.
+	CodeObserveAddressedByCreatePopulatedStatus GenerationCode = "ObserveAddressedByCreatePopulatedStatus"
+
 	// CodeCreateUnreachableForActionOnlyKind reports the INVERSE of
 	// CodeIdentifierNotInFindByResponse (issue 629). For a kind whose create is its only write verb,
 	// unstructured-runtime queues a Create only on !ResourceExists, so the create is reachable
