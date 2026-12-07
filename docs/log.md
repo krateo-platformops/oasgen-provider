@@ -718,6 +718,17 @@ of documents can answer this question**, which is why the number above has a tim
 **And an empty 200 body can never reach branch 2**: `restclient.go` errors on an empty body whose status
 requires one, naming the status. `statusAllowsEmpty` is exactly 204/205/304.
 
+> `Correction (2026-12-07)`
+> The two sentences immediately above ("an empty 200 body can never reach branch 2" and "`statusAllowsEmpty`
+> is exactly 204/205/304") **are wrong**; this correction is scoped to those two sentences and nothing else
+> in this section. `statusAllowsEmpty` is not a function but a local variable, and it allows **seven** status
+> codes: 200, 201, 202, 203, 204, 205 and 304. **An empty 200 body is therefore permitted** (`StatusOK` is the
+> first disjunct), so it can reach branch 2: an empty 200 and an empty 204 are handled identically by the early return in
+> `Call` guarded by `len(bodyBytes) == 0 && statusAllowsEmpty`, both yielding a nil response body without
+> reaching `handleResponse`, and this section already places the 204-with-0-bytes kind on branch 2. Only a status outside those seven with an empty body errors. The
+> predicate is assigned at **two byte-identical sites** in `restclient.go` (in `Call` and in
+> `CallForPagination`), so a reader looking for one definition finds one of two, and the copies can drift.
+
 ### Generated CRD categories are fixed constants, never the kind, and never `rc` (#1082, PR #1084)
 
     before   [lower(kind), "restresources", "rr"]   and   [lower(kind), "restconfigs", "rc"]
