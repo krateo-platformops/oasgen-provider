@@ -129,10 +129,16 @@ func TestRdcSampleExampleIsSilent(t *testing.T) {
 func TestGithubRepoWithAFindByOnAStableKeyIsSilent(t *testing.T) {
 	require.Len(t, recoveryWarnings(t, githubRepoGen(t, nil)), 1, "control: the unmodified example fires")
 
+	// Every binding of the findby (its path parameters included, which now count as keys) reads `source`, so
+	// the two arms differ in that one field.
 	findBy := func(source string) func(*ResourceConfig) {
 		return func(rc *ResourceConfig) {
 			rc.Verbs = append(rc.Verbs, Verb{Action: ActionFindBy, Method: "GET", Path: "/repos/{org}/{name}",
-				FieldMapping: []FieldMappingEntry{{InQuery: "q", InCustomResource: source}}})
+				FieldMapping: []FieldMappingEntry{
+					{InPath: "org", InCustomResource: source},
+					{InPath: "name", InCustomResource: source},
+					{InQuery: "q", InCustomResource: source},
+				}})
 		}
 	}
 	assert.Empty(t, recoveryWarnings(t, githubRepoGen(t, findBy("spec.license_template"))),
@@ -195,4 +201,42 @@ func TestWithoutRecoveryRouteDetectorIsWiredIntoGenerate(t *testing.T) {
 	n := strings.Count(src, "g.warnObserveAddressedWithoutRecoveryRoute(specSchema)")
 	assert.Equal(t, 1, n, "generator.go must call the detector exactly once; found %d", n)
 	assert.Contains(t, src, "generationWarnings = append(generationWarnings, g.warnObserveAddressedWithoutRecoveryRoute(specSchema)...)")
+}
+
+// A findby addressed by a PATH parameter is judged by the same predicate as a query key. The two arms differ
+// in one field only: whether the update body carries `ref`.
+func pathKeyGen(updateCarriesRef bool) *OASSchemaGenerator {
+	item := obj(prop("id", scalar("string")), prop("name", scalar("string")), prop("ref", scalar("string")))
+	ok := map[int]ResponseInfo{200: {Content: map[string]*Schema{"application/json": item}}}
+	body := obj(prop("name", scalar("string")))
+	if updateCarriesRef {
+		body = obj(prop("name", scalar("string")), prop("ref", scalar("string")))
+	}
+	doc := &mockOASDocument{Paths: map[string]*mockPathItem{
+		"/things": {Ops: map[string]Operation{"post": &mockOperation{RequestBody: RequestBodyInfo{
+			Content: map[string]*Schema{"application/json": obj(prop("name", scalar("string")), prop("ref", scalar("string")))}}}}},
+		"/things/{name}": {Ops: map[string]Operation{
+			"get": &mockOperation{Parameters: []ParameterInfo{pparam("name")}, Responses: ok},
+			"put": &mockOperation{Parameters: []ParameterInfo{pparam("name")}, Responses: ok,
+				RequestBody: RequestBodyInfo{Content: map[string]*Schema{"application/json": body}}},
+		}},
+		"/things/by/{ref}": {Ops: map[string]Operation{"get": &mockOperation{Parameters: []ParameterInfo{pparam("ref")}, Responses: ok}}},
+	}}
+	rc := &ResourceConfig{
+		Identifiers: []string{"name"},
+		Verbs: []Verb{
+			{Action: ActionCreate, Method: "POST", Path: "/things"},
+			{Action: ActionGet, Method: "GET", Path: "/things/{name}"},
+			{Action: ActionFindBy, Method: "GET", Path: "/things/by/{ref}"},
+			{Action: ActionUpdate, Method: "PUT", Path: "/things/{name}"},
+		},
+	}
+	return &OASSchemaGenerator{generatorConfig: DefaultGeneratorConfig(), resourceConfig: rc, docs: NewDocumentSet(doc)}
+}
+
+func TestFindByPathKeyIsJudgedLikeAQueryKey(t *testing.T) {
+	// The update carries ref: the path-keyed findby breaks on the same edit, so it is not a recovery route.
+	assert.Len(t, recoveryWarnings(t, pathKeyGen(true)), 1)
+	// The update does not carry ref: the path-keyed findby IS the recovery route.
+	assert.Empty(t, recoveryWarnings(t, pathKeyGen(false)))
 }

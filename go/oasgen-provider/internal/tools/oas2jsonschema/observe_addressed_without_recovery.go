@@ -32,8 +32,11 @@ import (
 //     body's top-level properties, with an inBody mapping replacing the body property it names by the spec
 //     field it reads;
 //  4. there is NO findby addressed by a DIFFERENT key that no update body carries. A findby key is a spec
-//     field read by an inQuery binding of that findby. A findby whose key an update can change is not a
-//     recovery route: it breaks on the same edit.
+//     field read by ANY binding of that findby, path or query, under one predicate: a path parameter bound
+//     to a spec field addresses the object as much as a query parameter does. We cannot tell a path
+//     parameter that merely narrows a collection (a shared scope such as an org) from a key, so a scope
+//     parameter no update carries also counts, which errs toward silence. A findby whose key an update can change is
+//     not a recovery route: it breaks on the same edit.
 //
 // Silent when the issue 1183 detector fires: that shape is already reported, once.
 //
@@ -42,7 +45,7 @@ import (
 //   - a findby whose key is read through a resolver or jq transform counts as a possible recovery route
 //     (we cannot name the key, so we cannot say it is carried);
 //   - a findby addressed only by identifiers matching, with no spec binding, fails item 2 and so stays
-//     silent; its path parameters are scope, not keys, and are not counted as keys in item 4;
+//     silent;
 //   - a nested source (spec.a.b) is not a field we can name.
 //
 // A false-positive rate is ACCEPTED: a definition whose address field genuinely never changes will warn.
@@ -129,9 +132,6 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 		}
 		if isFind {
 			for _, b := range bindings {
-				if b.In != "query" {
-					continue
-				}
 				if b.Unknown {
 					return nil // a key we cannot name: possibly a recovery route
 				}
