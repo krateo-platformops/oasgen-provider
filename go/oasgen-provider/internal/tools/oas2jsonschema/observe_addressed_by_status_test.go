@@ -162,6 +162,15 @@ func TestGetQueryFromStatusIsExcluded(t *testing.T) {
 	assert.Empty(t, ws)
 }
 
+// The warning tells the author the findby recovery path has a precondition: its key must identify the
+// object uniquely at the vendor, or the findby may adopt a different object.
+func TestObserveStatusWarningStatesFindByUniquenessPrecondition(t *testing.T) {
+	ws := observeStatusWarnings(t, statusGen(func(rc *ResourceConfig) { rc.ExcludedSpecFields = []string{"id"} }))
+	require.Len(t, ws, 1)
+	assert.Contains(t, ws[0].Error(), "UNIQUELY")
+	assert.Contains(t, ws[0].Error(), "may match a different object")
+}
+
 // No create verb: nothing populates status from a create.
 func TestNoCreateVerbDoesNotWarn(t *testing.T) {
 	ws := observeStatusWarnings(t, statusGen(func(rc *ResourceConfig) {

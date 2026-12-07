@@ -103,39 +103,24 @@ func (g *OASSchemaGenerator) warnObserveAddressedByCreatePopulatedStatus(specSch
 		}
 		r := route{index: i, verb: v}
 
-		// Explicit request-direction mappings: the parameter name they bind, and where its value comes from.
-		mapped := map[string]bool{}
-		for _, m := range v.FieldMapping {
-			name := ""
-			switch {
-			case m.InPath != "":
-				name = boundParameterName(m.InPath)
-			case m.InQuery != "" && isFind:
-				name = ""
-			default:
-				continue
+		// The binding walk is shared with issue 1183 (addressBindings); this detector keeps only the
+		// bindings whose value is a create-populated status field, and names the first.
+		for _, b := range g.addressBindings(v) {
+			if r.by != "" {
+				break
 			}
-			unknown := m.ResolverType != "" || m.ValueMappingType == "jq"
-			src, isStatus := strings.CutPrefix(m.InCustomResource, "status.")
-			root := strings.SplitN(src, ".", 2)[0]
-			if name != "" {
-				mapped[name] = true
-			}
-			if isStatus && !unknown && populated[root] && r.by == "" {
-				r.by = "status." + src
-				r.status = true
-			}
-		}
-
-		if op := g.operationFor(v.Action, v.Path, v.Method); op != nil {
-			for _, p := range op.GetParameters() {
-				if p.In != "path" || mapped[p.Name] {
-					continue
-				}
-				if exact[p.Name] && !specProps[p.Name] && r.by == "" {
-					r.by = "status." + p.Name
+			if b.Auto {
+				if exact[b.Param] && !specProps[b.Param] {
+					r.by = "status." + b.Param
 					r.status = true
 				}
+				continue
+			}
+			src, isStatus := strings.CutPrefix(b.Source, "status.")
+			root := strings.SplitN(src, ".", 2)[0]
+			if isStatus && !b.Unknown && populated[root] {
+				r.by = "status." + src
+				r.status = true
 			}
 		}
 		routes = append(routes, r)
@@ -158,7 +143,10 @@ func (g *OASSchemaGenerator) warnObserveAddressedByCreatePopulatedStatus(specSch
 				"repopulate status, but that observe cannot build its request without the field, so the object "+
 				"is orphaned at the vendor and nothing reconciles it again. A replacement identifier must be a "+
 				"field the update does not change and that uniquely addresses the object, supplied from spec "+
-				"(a findby addressed by spec fields is a recovery path). If the vendor offers no such field, "+
+				"(a findby addressed by spec fields is a recovery path). That recovery holds only if the "+
+				"findby key identifies the object UNIQUELY at the vendor: check that it does, because if the "+
+				"vendor permits two objects with the same key the findby may match a different object and "+
+				"adopt it instead of recovering yours. If the vendor offers no such field, "+
 				"this kind cannot be made recoverable by configuration",
 			len(routes), r.by))}
 }

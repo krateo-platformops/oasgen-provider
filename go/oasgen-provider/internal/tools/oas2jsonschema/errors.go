@@ -107,6 +107,11 @@ const (
 	// successful create cannot be recovered (issue 1184). Non-fatal: the kind works until that write fails.
 	CodeObserveAddressedByCreatePopulatedStatus GenerationCode = "ObserveAddressedByCreatePopulatedStatus"
 
+	// CodeObserveAddressedByUpdatedField indicates that every get/findby verb of a kind is addressed by a
+	// spec field the update verb's body also carries, so editing that field changes what the observe looks
+	// for and the update is unreachable for the edit it exists to serve (issue 1183). Non-fatal.
+	CodeObserveAddressedByUpdatedField GenerationCode = "ObserveAddressedByUpdatedField"
+
 	// CodeCreateUnreachableForActionOnlyKind reports the INVERSE of
 	// CodeIdentifierNotInFindByResponse (issue 629). For a kind whose create is its only write verb,
 	// unstructured-runtime queues a Create only on !ResourceExists, so the create is reachable
