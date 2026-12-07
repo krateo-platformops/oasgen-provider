@@ -1,4 +1,7 @@
-# TESTS: every kind resolves: plain (/widgets), path-level ({id} vs {widgetId}), $ref (/gadgets).
+# TESTS: both real kinds resolve: plain (/widgets, /widgets/{widgetId}) and $ref (/gadgets), a
+# dependent lookup is resolved like a verb, and a POPULATED status.oasPath (an output the
+# controller wrote, here stale: it names a ConfigMap that no longer exists) is NOT a subject.
+# Denominator: 1 oasPath document, 4 operation paths.
 apiVersion: swaggergen.krateo.io/v1alpha1
 kind: RestDefinition
 metadata: {name: widget, namespace: demo}
@@ -8,5 +11,9 @@ spec:
     kind: Widget
     verbsDescription:
       - {action: create, method: POST, path: /widgets}
-      - {action: get, method: GET, path: "/widgets/{id}"}
+      - {action: get, method: GET, path: "/widgets/{widgetId}"}
       - {action: findby, method: GET, path: /gadgets}
+    dependentLookups:
+      - {name: all, method: GET, path: /widgets}
+status:
+  oasPath: configmap://demo/old-widget-oas/widget.yaml

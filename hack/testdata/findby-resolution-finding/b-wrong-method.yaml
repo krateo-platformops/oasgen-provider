@@ -1,0 +1,11 @@
+# TESTS: the exact path exists but does not define the verb's method -> a real finding, exit 1.
+# (a-oas.yaml is copied in by the test: /widgets has get and post, no delete.)
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: widget, namespace: demo}
+spec:
+  oasPath: configmap://demo/widget-oas/widget.yaml
+  resource:
+    kind: Widget
+    verbsDescription:
+      - {action: delete, method: DELETE, path: /widgets}

@@ -1,5 +1,7 @@
-# TESTS: a verb-level oasPath naming a ConfigMap that is not supplied, and a verb path
-# absent from the document -> exit 2 naming both. (a-oas.yaml is copied in by the test.)
+# TESTS: three unresolved shapes -> exit 2 naming each: a path absent from the document, a path
+# differing from a key ONLY in a parameter name ({id} vs {widgetId}: the controller resolves by
+# exact string, so this is `path not found` at runtime), and a verb-level oasPath naming a
+# ConfigMap that is not supplied. (a-oas.yaml is copied in by the test.)
 apiVersion: swaggergen.krateo.io/v1alpha1
 kind: RestDefinition
 metadata: {name: widget, namespace: demo}
@@ -9,4 +11,5 @@ spec:
     kind: Widget
     verbsDescription:
       - {action: get, method: GET, path: /nowhere}
+      - {action: update, method: GET, path: "/widgets/{id}"}
       - {action: delete, method: DELETE, path: /widgets, oasPath: "configmap://demo/missing-oas/other.yaml"}
