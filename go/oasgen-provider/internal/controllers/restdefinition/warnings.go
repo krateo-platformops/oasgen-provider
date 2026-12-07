@@ -53,49 +53,51 @@ func summariseWarnings(warnings []error) string {
 // runtime" is the part that sends someone to look.
 //
 // THE COUNT MUST STAY FIRST. Do not move it after the list, and do not "fix" a long message by trimming
-// or reordering what is in front of the list.
+// or reordering what is in front of the list. Today this rule is CONTINGENCY, not active protection: it
+// costs nothing and protects nothing on the current code path (see "Which recorder" below). It becomes
+// load-bearing only if these Events are ever moved to the capped recorder. Do not delete it as dead, and
+// do not trust it as protection that is operating now.
 //
-// Why: this Event is the ONLY channel for these warnings (Ready and Synced carry nothing about them),
-// and an Event note is bounded. plumbing/kubeutil/eventrecorder has a 1024-byte limit
-// (EventsAPINoteLimit, note.go): TruncateNote keeps a PREFIX of the note and appends a marker stating
-// the true byte total, so what survives is the START of this message. With "N schema warning(s)" first,
-// the honest total survives truncation even when the list after it does not. N is len(warnings), the
-// whole slice, NOT the number of entries named after it.
+// Which recorder carries this Event. oasgen holds TWO, and they are different:
 //
-// Two bounds exist and they are different things. maxWarningsInEvent caps how many warnings are NAMED
-// and says so ("+N more"); it does not make the message fit, because one warning can be several hundred
-// bytes and a few of them exceed 1024. The BYTE bound lives in plumbing's recorder, and it truncates
-// rather than drops, at plumbing v1.129.0 (the pin at tag 1.9.0) and at v1.135.0 (main), whose note.go
-// files are byte-identical and which both call CapNotes in eventrecorder.Create. At v1.102.0 (the pin
-// at tag 1.8.7) note.go does not exist: a case-insensitive "truncat" finds 0 hits in
-// kubeutil/eventrecorder there against 20 at v1.129.0, with eventrecorder.go present at both as the
-// control.
+//	restdefinition.go:92   recorder := mgr.GetEventRecorderFor(name)
+//	                       legacy k8s.io/client-go/tools/record (core/v1). UNCAPPED.
+//	restdefinition.go:100  apiRecorder, err := eventrecorder.Create(...)
+//	                       events.k8s.io/v1, plumbing's recorder. CAPPED from plumbing v1.129.0.
+//	restdefinition.go:134  reconciler.WithRecorder(event.NewAPIRecorder(apiRecorder))
+//	                       apiRecorder backs ONLY the reconciler.
+//	restdefinition.go:1541 e.rec.Eventf(cr, corev1.EventTypeWarning, "SchemaWarnings", ...)
+//	                       e.rec is the LEGACY recorder, so SchemaWarnings never pass through the cap.
 //
-// What that means for a reader on the older pin: the long notes arrived WHOLE. A consumer measured
-// SchemaWarnings notes of 1346 to 1415 bytes arriving intact on releases pinned to v1.102.0; they were
-// neither rejected nor lost. An earlier version of this comment claimed the apiserver rejected an
-// oversized note and the Event was lost. That was unverified and is wrong. From 1.9.0 the same notes are
-// TRUNCATED, with the marker, so the cap is a behaviour change that cuts notes that used to arrive
-// whole.
+// So the cap does not apply to this path at ANY pin. A consumer measured SchemaWarnings notes of 1346 to
+// 1415 bytes arriving intact; that is explained by this path never having had a cap, NOT by the plumbing
+// version. No core/v1 message size ceiling was measured, so none is stated here: only that notes of that
+// size were observed arriving intact on this path.
 //
-// Why the cap looks unrequired: EventsAPINoteLimit is the note bound of the events.k8s.io/v1 API, but
-// eventrecorder.go builds record.NewBroadcaster(&record.EventSinkImpl{...}), a core/v1 sink, and a
-// core/v1 Event message tolerated at least 1415 bytes in that measurement. This does NOT establish the
-// core/v1 ceiling, which was not measured: only that 1415 bytes passed. So the 1024-byte cap appears to
-// be plumbing's own, applied to an API that does not require it. Whether plumbing's comment or its code
-// is the intended one is an open question for that project, not a settled fact.
+// Context about plumbing's recorder (NOT an explanation of SchemaWarnings behaviour). plumbing's
+// kubeutil/eventrecorder imports `record "k8s.io/client-go/tools/events"` (eventrecorder.go:12 at
+// v1.102.0, :13 at v1.129.0 and v1.135.0). That is an ALIAS: its record.NewBroadcaster with an
+// EventSinkImpl over clientset.EventsV1() is an events.k8s.io/v1 broadcaster, and its 1024-byte cap
+// (EventsAPINoteLimit, note.go) is the correct bound for that API. TruncateNote keeps a PREFIX of the
+// note and appends a marker stating the true byte total. The cap arrived at v1.129.0 (the pin at tag
+// 1.9.0) and is unchanged at v1.135.0 (main), whose note.go files are byte-identical; at v1.102.0 (the
+// pin at tag 1.8.7) note.go does not exist. It is applied inside the library (Create returns
+// CapNotes(recorder, EventsAPINoteLimit)), so a grep of THIS repo for CapNotes finds only a comment and
+// a test.
 //
-// The cap is applied inside the library (Create returns CapNotes(recorder, EventsAPINoteLimit)), and
-// oasgen reaches it through eventrecorder.Create in restdefinition.go, so a grep of THIS repo for
-// CapNotes finds only a comment and a test and cannot see it. That is why the truncation was easy to
-// miss.
-//
-// Count-first is therefore right because the honest total should survive truncation, not because the
-// alternative is a lost Event: nothing was measured to be lost.
-//
-// So a cap on the message is not the fix for length, and a safety pass that adds one, or reorders the
-// count behind the list, removes the property that keeps the total honest.
+// If SchemaWarnings moves to apiRecorder, the cap applies and a message over 1024 bytes is truncated to
+// its prefix. Then the START of this message is what survives, so with "N schema warning(s)" first the
+// honest total survives even when the list after it does not. N is len(warnings), the whole slice, NOT
+// the number of entries named after it. maxWarningsInEvent caps how many warnings are NAMED and says so
+// ("+N more"); it does not make the message fit, because one warning can be several hundred bytes.
+// A cap on the message is not the fix for length, and a pass that adds one, or reorders the count behind
+// the list, removes the property that would keep the total honest.
 // TestWarningEventMessageCountSurvivesTruncation pins the ordering.
+//
+// Why this comment was wrong twice. It first said an oversized note was rejected and the Event lost
+// (unmeasured), then that plumbing's recorder was a core/v1 sink (also wrong). The mechanism turned on an
+// import ALIAS, which neither a grep for the package name nor a reading of the call site reveals. The
+// import block of eventrecorder.go is the only place that fact lives; open it before restating it.
 func warningEventMessage(warnings []error) string {
 	return fmt.Sprintf(
 		"%d schema warning(s) while generating this CRD; the CRD was still generated, but a field "+
