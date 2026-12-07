@@ -244,6 +244,16 @@ placeholder, and a reachable key does not warn and renders typed. The warning-co
 `SchemaWarnings` Event message is now documented and pinned, because the total must survive plumbing's
 1024-byte note truncation.
 
+> `Correction (2026-12-07)`
+> The reason given in the sentence above is **wrong**, and it concerns the `SchemaWarnings` Event only.
+> `SchemaWarnings` Events are emitted on the **legacy `k8s.io/client-go/tools/record`** recorder, which has
+> **no note cap at any pin**; a consumer measured notes well over 1024 bytes arriving intact. plumbing's
+> 1024-byte cap applies only to the separate **`events.k8s.io/v1`** recorder that backs the reconciler. In
+> plumbing's source `record` is an **import alias** for `k8s.io/client-go/tools/events`, which is why it was
+> misread. The count-first ordering is **kept, as contingency**: it costs nothing and becomes load-bearing
+> only if these Events move to the capped recorder. **This does not refute any other 1024-byte entry in this
+> file:** Events emitted through the reconciler path are a different matter. See the 1.10.0 section.
+
 **Ready-reasons identity (PR #1175, issue 1164).** The test no longer compares recorded file counts; it
 asserts the code-to-table identity in both directions, prints the number of reasons, and fails on an empty
 discovered set instead of passing vacuously.
