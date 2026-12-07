@@ -179,3 +179,80 @@ func TestNoCreateVerbDoesNotWarn(t *testing.T) {
 	}))
 	assert.Empty(t, ws)
 }
+
+// Issue 1198. An explicit status-sourced inPath mapping is SKIPPED at runtime when its source is absent
+// (builder.go BuildCallConfig), after which the parameter takes the ordinary spec-first fill. So a mapped
+// parameter that is ALSO a spec property is recoverable and must not warn; one with no spec property has
+// no fallback and must keep warning. The first two tests share one fixture and differ ONLY in whether the
+// spec property exists (ExcludedSpecFields).
+
+// mappedDoc: POST /orgs/{org}/repos (body: name), GET/PATCH/DELETE /repos/{org}/{name}, and a team route
+// GET /teams/{team_slug} whose slug the vendor derives.
+func mappedDoc() *mockOASDocument {
+	item := obj(prop("name", scalar("string")), prop("slug", scalar("string")))
+	read := func(p ...ParameterInfo) *mockOperation {
+		return &mockOperation{Parameters: p, Responses: map[int]ResponseInfo{200: {Content: map[string]*Schema{"application/json": item}}}}
+	}
+	return &mockOASDocument{Paths: map[string]*mockPathItem{
+		"/orgs/{org}/repos": {Ops: map[string]Operation{"post": &mockOperation{
+			Parameters:  []ParameterInfo{pparam("org")},
+			RequestBody: RequestBodyInfo{Content: map[string]*Schema{"application/json": obj(prop("name", scalar("string")))}},
+		}}},
+		"/repos/{org}/{name}": {Ops: map[string]Operation{
+			"get": read(pparam("org"), pparam("name")), "patch": read(pparam("org"), pparam("name")), "delete": read(pparam("org"), pparam("name")),
+		}},
+		"/teams/{team_slug}": {Ops: map[string]Operation{"get": read(pparam("team_slug"))}},
+	}}
+}
+
+func statusGenFor(doc *mockOASDocument, rc *ResourceConfig) *OASSchemaGenerator {
+	return &OASSchemaGenerator{generatorConfig: DefaultGeneratorConfig(), resourceConfig: rc, docs: NewDocumentSet(doc)}
+}
+
+func mappedGen(excluded ...string) *OASSchemaGenerator {
+	fm := []FieldMappingEntry{{InPath: "name", InCustomResource: "status.name"}}
+	return statusGenFor(mappedDoc(), &ResourceConfig{
+		Identifiers:        []string{"name"},
+		ExcludedSpecFields: excluded,
+		Verbs: []Verb{
+			{Action: ActionCreate, Method: "POST", Path: "/orgs/{org}/repos"},
+			{Action: ActionGet, Method: "GET", Path: "/repos/{org}/{name}", FieldMapping: fm},
+			{Action: ActionUpdate, Method: "PATCH", Path: "/repos/{org}/{name}", FieldMapping: fm},
+			{Action: "delete", Method: "DELETE", Path: "/repos/{org}/{name}", FieldMapping: fm},
+		},
+	})
+}
+
+// SILENT: mapped from status.name, and name IS a spec property (the create body field).
+func TestStatusMappedPathParameterAlsoInSpecDoesNotWarn(t *testing.T) {
+	res, err := mappedGen().Generate()
+	require.NoError(t, err)
+	require.Contains(t, string(res.SpecSchema), `"name"`, "premise: the spec must carry name, or this arm proves nothing")
+	assert.Empty(t, observeStatusWarnings(t, mappedGen()))
+}
+
+// WARNS: identical fixture, the ONLY difference is that spec has no name property.
+func TestStatusMappedPathParameterWithoutSpecPropertyStillWarns(t *testing.T) {
+	res, err := mappedGen("name").Generate()
+	require.NoError(t, err)
+	require.NotContains(t, string(res.SpecSchema), `"name"`, "premise: the spec must NOT carry name")
+	ws := observeStatusWarnings(t, mappedGen("name"))
+	require.Len(t, ws, 1)
+	assert.Contains(t, ws[0].Error(), "status.name")
+}
+
+// WARNS: a get mapping team_slug from status.slug where spec has no team_slug (the vendor derives it).
+func TestDerivedKeyMappedFromStatusWarns(t *testing.T) {
+	ws := observeStatusWarnings(t, statusGenFor(mappedDoc(), &ResourceConfig{
+		Identifiers:            []string{"name"},
+		AdditionalStatusFields: []string{"slug"},
+		ExcludedSpecFields:     []string{"team_slug"},
+		Verbs: []Verb{
+			{Action: ActionCreate, Method: "POST", Path: "/orgs/{org}/repos"},
+			{Action: ActionGet, Method: "GET", Path: "/teams/{team_slug}",
+				FieldMapping: []FieldMappingEntry{{InPath: "team_slug", InCustomResource: "status.slug"}}},
+		},
+	}))
+	require.Len(t, ws, 1)
+	assert.Contains(t, ws[0].Error(), "status.slug")
+}
