@@ -26,9 +26,11 @@ import (
 //     runtime tries get and falls to findby, so the object stays findable -- and the kind is not orphan-prone;
 //  4. a verb is status-addressed when a path parameter of its operation is bound to a create-populated
 //     status field. Bound means either an explicit request-direction fieldMapping (inPath) whose
-//     inCustomResource is status.<field>, or the same-name auto-fill, which applies only when the generated
-//     spec has NO property of that name (the runtime fills from spec first, builder.go BuildCallConfig, so a
-//     spec property can supply it and we cannot show the status value is ever needed);
+//     inCustomResource is status.<field>, or the same-name auto-fill. EITHER WAY the path parameter counts only
+//     when the generated spec has NO property of that name: an explicit mapping is skipped at runtime when
+//     its status source is absent, and the parameter then takes the ordinary spec-first fill (builder.go
+//     BuildCallConfig), exactly as the auto-fill does, so a spec property can supply it and we cannot show
+//     the status value is ever needed;
 //  5. create-populated means the root of the field is in statusFieldsFor (identifiers plus
 //     additionalStatusFields) -- the same source the status schema is built from.
 //
@@ -39,7 +41,8 @@ import (
 //     explicit inQuery from status does make that findby NOT a recovery path (it can only be sent once
 //     status is written), which can only keep this warning firing, never widen what counts as a status
 //     path parameter;
-//   - a parameter whose spec property exists (spec can supply it);
+//   - a path parameter whose spec property exists (spec can supply it), whether it is auto-filled or
+//     explicitly mapped from status;
 //   - an entry carrying a resolver or a jq transform: its value is not statically a status read;
 //   - dispatch kinds: no create response populates their status.
 //
@@ -109,19 +112,21 @@ func (g *OASSchemaGenerator) warnObserveAddressedByCreatePopulatedStatus(specSch
 			if r.by != "" {
 				break
 			}
+			// ONE predicate for both branches: the value the binding reads, if it is a create-populated
+			// status field, and then the spec-exists exclusion applied to the bound PATH parameter whichever
+			// way it was bound. An explicit inPath mapping is skipped at runtime when its source is absent
+			// (builder.go BuildCallConfig), after which the parameter takes the ordinary spec-first fill.
+			field, fromStatus := "", false
 			if b.Auto {
-				if exact[b.Param] && !specProps[b.Param] {
-					r.by = "status." + b.Param
-					r.status = true
-				}
+				field, fromStatus = b.Param, exact[b.Param]
+			} else if src, ok := strings.CutPrefix(b.Source, "status."); ok && !b.Unknown && populated[strings.SplitN(src, ".", 2)[0]] {
+				field, fromStatus = src, true
+			}
+			if !fromStatus || (b.In == "path" && specProps[b.Param]) {
 				continue
 			}
-			src, isStatus := strings.CutPrefix(b.Source, "status.")
-			root := strings.SplitN(src, ".", 2)[0]
-			if isStatus && !b.Unknown && populated[root] {
-				r.by = "status." + src
-				r.status = true
-			}
+			r.by = "status." + field
+			r.status = true
 		}
 		routes = append(routes, r)
 	}
