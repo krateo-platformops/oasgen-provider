@@ -1,0 +1,36 @@
+# Runs hack/findby-exposure.py's own cases on every change to it or its fixtures.
+#
+# The script exits 2 (an empty INSTRUMENT) when files matched but held zero findby verbs, because a
+# check whose expected answer is zero must assert a non-zero denominator or its empty-input output
+# equals its success output. The test proves that guard fires AND that the exposed (exit 1) and
+# covered (exit 0) cases still resolve. Exit 2 fails the job like a finding.
+#
+# Any condition belongs INSIDE a step: a job-level `if:` that skips a job also skips its `needs`
+# dependents, and a tag once published nothing behind a SUCCESS run.
+name: findby-exposure
+
+on:
+  pull_request:
+    paths:
+      - "hack/findby-exposure.py"
+      - "hack/test-findby-exposure.py"
+      - "hack/testdata/findby-exposure*/**"
+      - ".github/workflows/findby-exposure.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "hack/findby-exposure.py"
+      - "hack/test-findby-exposure.py"
+      - "hack/testdata/findby-exposure*/**"
+      - ".github/workflows/findby-exposure.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  findby-exposure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pyyaml
+      - run: python3 -I hack/test-findby-exposure.py

@@ -7,8 +7,22 @@ tenant's object. Four things suppress it -- but all four are plain strings that 
 appear in prose, so `grep -c` counts comments and reports COVERED for a definition
 that is exposed. That failure direction is the dangerous one, so this parses.
 
-Exit 0 = no exposed findby. Exit 1 = at least one. Exit 2 = a file could not be read
-(an unreadable file is NOT absence of a findby).
+INPUT. The correct input is RestDefinitions plus their OAS ConfigMaps, however your
+repo ships them (rendered YAML files, or a directory of them). `helm template <chart>`
+is NOT a general recipe: for a composition chart it yields ZERO RestDefinitions, and
+that run is exactly the vacuous-clean case below -- it would otherwise exit 0.
+
+Exit 0 = no exposed findby, over at least one findby verb.
+Exit 1 = at least one exposed findby.
+Exit 2 = an empty INSTRUMENT, not a clean result: no YAML file matched, a file could
+         not be read (an unreadable file is NOT absence of a findby), or files were read
+         but held ZERO findby verbs. A check whose expected answer is zero must assert a
+         non-zero denominator, or its empty-input output and its success output are the
+         same string.
+
+Per definition a RestDefinition with no findby verb is reported NOT APPLICABLE: the
+check's precondition is absent from the data. That is neither covered nor EXPOSED, and
+it is never a failure.
 """
 import io, sys, os, glob
 try:
@@ -40,8 +54,9 @@ def resource_suppressors(res):
     return out
 
 def check(path):
-    """-> (rows, wrong_path_notes). rows = (kind, verb_index, [suppressors])."""
-    rows, notes = [], []
+    """-> (rows, wrong_path_notes, not_applicable).
+    rows = (kind, verb_index, [suppressors]); not_applicable = kinds with no findby verb."""
+    rows, notes, na = [], [], []
     raw = io.open(path, encoding="utf-8").read()
     # Parse FIRST, then explain a failure -- never the reverse. A rendered definition
     # may legitimately hold `{{ }}` inside a string VALUE (a static `queries` filter
@@ -72,11 +87,14 @@ def check(path):
         res = spec.get("resource") or {}
         kind = res.get("kind") or doc.get("metadata", {}).get("name") or "?"
         res_sup = resource_suppressors(res)
+        before = len(rows)
         for i, verb in enumerate(res.get("verbsDescription") or []):
             if not isinstance(verb, dict) or verb.get("action") != FINDBY:
                 continue
             rows.append((kind, i, res_sup + verb_suppressors(verb)))
-    return rows, notes
+        if len(rows) == before:
+            na.append(kind)
+    return rows, notes, na
 
 def main(argv):
     targets = []
@@ -90,11 +108,13 @@ def main(argv):
     bad_read = []
     for t in targets:
         try:
-            rows, notes = check(t)
+            rows, notes, na = check(t)
         except Exception as e:                      # noqa: BLE001
             bad_read.append("%s: %s" % (t, e)); continue
         for n in notes:
             print("  WRONG PATH  %s" % n)
+        for kind in na:
+            print("  n/a         %-22s no findby verb -- check not applicable" % kind)
         for kind, i, sup in rows:
             total += 1
             if sup:
@@ -103,11 +123,17 @@ def main(argv):
                 exposed += 1
                 print("  EXPOSED     %-22s verb[%d]  no live suppressor" % (kind, i))
     print()
+    read = len(targets) - len(bad_read)
     print("  %d file(s) read, %d findby VERB(s) (not mentions), %d exposed, %d unreadable"
-          % (len(targets) - len(bad_read), total, exposed, len(bad_read)))
+          % (read, total, exposed, len(bad_read)))
     for b in bad_read:
         print("  UNREADABLE  %s" % b)
     if bad_read:
+        return 2
+    if total == 0:
+        print("  %d findby verbs across %d readable file(s) -- that is an empty INSTRUMENT, "
+              "not a clean result. Check you passed RestDefinitions (`helm template` of a "
+              "composition chart yields none)." % (total, read))
         return 2
     return 1 if exposed else 0
 

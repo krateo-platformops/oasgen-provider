@@ -1,0 +1,17 @@
+# TESTS: a RestDefinition whose verbs hold no findby, plus a non-RestDefinition document.
+# VERDICT: exit 2 -- zero findby verbs is an empty instrument, never a clean exit 0.
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: nofindby}
+spec:
+  resource:
+    kind: Thing
+    verbsDescription:
+      - action: get
+        method: GET
+        path: /things/{id}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: oas}
+data: {findby: "prose only"}
