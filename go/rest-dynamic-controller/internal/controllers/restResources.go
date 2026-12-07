@@ -1874,7 +1874,10 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 		// Creating, not Available: the invocation is not confirmed until the next Observe finds the token
 		// in the collection, which is the only evidence a 204-empty trigger leaves behind.
 		if err := unstructuredtools.SetConditions(mg, condition.Creating()); err != nil {
-			return controller.CreateResult{}, err
+			// POST-SEND (issue 1208): the dispatch already fired, so this is the same shape as the status
+			// write below. CreateResult{} would be Requested:false, which the runtime reads as a create
+			// failure, skipping the existence-confirm gate and retrying a non-idempotent dispatch directly.
+			return h.createReachedTheVendor(mg, clientInfo.Resource, err, log)
 		}
 		if _, err := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{Pluralizer: h.pluralizer, DynamicClient: h.dynamicClient}); err != nil {
 			// The dispatch already fired, so this is issue 676's shape -- and a dispatch is NOT

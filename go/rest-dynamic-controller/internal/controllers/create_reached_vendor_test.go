@@ -98,9 +98,10 @@ func TestEveryVendorCallSiteRoutesThroughTheHelper(t *testing.T) {
 	require.Contains(t, body, "ResourceBeingDeleted",
 		"control: this does not look like CreateWithResult's body")
 
-	assert.Equal(t, 3, strings.Count(body, "h.createReachedTheVendor("),
-		"all three sites that have already reached the vendor must report the create as requested: the "+
-			"delegated RESTAction, the dispatch, and the ordinary create. Found a different number, so "+
+	assert.Equal(t, 4, strings.Count(body, "h.createReachedTheVendor("),
+		"all four sites that have already reached the vendor must report the create as requested: the "+
+			"delegated RESTAction, the dispatch (its Creating-condition write and its status write, issue "+
+			"1208), and the ordinary create. Found a different number, so "+
 			"either a site was added without this treatment or one was removed")
 }
 
