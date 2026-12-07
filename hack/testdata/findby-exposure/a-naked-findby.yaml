@@ -1,0 +1,16 @@
+# TESTS: a findby verb with no suppressor anywhere.
+# VERDICT: EXPOSED (1 findby verb). Control: it must say EXPOSED here or it cannot say it anywhere.
+# The grep also gets this right, so this fixture alone does not separate the parser from the grep.
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: naked}
+spec:
+  resource:
+    kind: Thing
+    verbsDescription:
+      - action: findby
+        method: GET
+        path: /things
+      - action: get
+        method: GET
+        path: /things/{id}

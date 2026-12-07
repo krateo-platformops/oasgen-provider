@@ -1,0 +1,15 @@
+# TESTS: configurationFields declared at spec.resource, the one path that counts.
+# VERDICT: covered (1 findby verb, 0 exposed). Control for the other direction: not everything is EXPOSED.
+# The grep also gets this right.
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: rightpath}
+spec:
+  resource:
+    kind: Thing
+    configurationFields:
+      - fromOpenAPI: {name: tenant_id, in: query}
+    verbsDescription:
+      - action: findby
+        method: GET
+        path: /things

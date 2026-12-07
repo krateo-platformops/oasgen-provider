@@ -1,0 +1,15 @@
+# TESTS: the word findby appears in prose, but no verb has action: findby.
+# VERDICT: 0 findby verbs, so nothing can be exposed. The count is of VERBS, not mentions.
+# FAILS THE GREP: grep finds findby and reports a findby verb that is not there.
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: prose}
+spec:
+  resource:
+    kind: Thing
+    # A findby would need a findby filter; we deliberately declare no findby.
+    # findby findby findby -- three more mentions, still zero verbs.
+    verbsDescription:
+      - action: get
+        method: GET
+        path: /things/{id}

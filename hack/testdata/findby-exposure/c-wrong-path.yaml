@@ -1,0 +1,15 @@
+# TESTS: configurationFields declared at spec. instead of spec.resource. -- key present, path wrong.
+# VERDICT: EXPOSED, plus a WRONG PATH note. The suppressor is read from spec.resource, so this one does nothing.
+# FAILS THE GREP: grep sees the word configurationFields and reports covered.
+apiVersion: swaggergen.krateo.io/v1alpha1
+kind: RestDefinition
+metadata: {name: wrongpath}
+spec:
+  configurationFields:
+    - fromOpenAPI: {name: tenant_id, in: query}
+  resource:
+    kind: Thing
+    verbsDescription:
+      - action: findby
+        method: GET
+        path: /things
