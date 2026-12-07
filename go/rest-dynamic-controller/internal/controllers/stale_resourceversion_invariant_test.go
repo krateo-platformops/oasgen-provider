@@ -13,8 +13,8 @@ import (
 
 // WHY THIS FILE EXISTS, and it is not to test our own code's behaviour.
 //
-// This controller writes its own status: SetConditions(mg, ...) followed by tools.UpdateStatus, at 24
-// non-test sites. That is CORRECT and those conditions arrive -- but it has a known hazard, raised by
+// This controller writes its own status: SetConditions(mg, ...) followed by tools.UpdateStatus (now
+// updateStatusRetrying, which returns the same object), at every non-test site. That is CORRECT and those conditions arrive -- but it has a known hazard, raised by
 // core-provider as the runtime's #258: our write bumps the object's resourceVersion, so the runtime's
 // own in-memory copy from before our call is stale, and the runtime's next write in the same pass can
 // lose a 409.
@@ -23,7 +23,8 @@ import (
 // one of them the runtime's, and no single one of them is obviously load-bearing on its own:
 //
 //	(1) Every UpdateStatus site that DISCARDS the returned object returns within a few lines, so we
-//	    never issue a second status write from a stale object ourselves. 14 of 24 sites discard.
+//	    never issue a second status write from a stale object ourselves. Some sites discard (the test below
+//	    walks every one, so no count is kept here that could go stale).
 //	(2) Delete never persists at all -- 0 UpdateStatus calls in it.
 //	(3) The runtime re-fetches before its own status write on every path EXCEPT the failed-delete
 //	    branch (worker.go:1875-1883 writes the object it already held, with no re-fetch). That one

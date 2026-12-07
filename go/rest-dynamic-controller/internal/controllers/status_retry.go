@@ -25,6 +25,11 @@ import (
 const statusWriteAttempts = 3
 
 // statusReapply re-applies, onto a FRESHLY fetched object, the status the caller intended to write.
+//
+// READ THIS BEFORE ADDING A STATUS FIELD. The retry does NOT replay mg's status; it applies ONLY what a
+// statusReapply names. A site that starts setting a new status field (anything beyond the conditions
+// and keys it already lists) must add that field to its statusReapply, or the field is silently
+// dropped whenever a write conflicts and is retried -- the first attempt will have looked fine.
 type statusReapply func(fresh *unstructured.Unstructured) error
 
 // updateStatusRetrying is tools.UpdateStatus plus a bounded refetch-and-rewrite on a status conflict.
