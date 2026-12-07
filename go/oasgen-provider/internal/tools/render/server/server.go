@@ -386,7 +386,12 @@ func (h *Handler) documentSetFor(cr *definitionv1alpha1.RestDefinition, def oas2
 	// shares that document.
 	byLookup := map[string]oas2jsonschema.OASDocument{}
 	for i, l := range cr.Spec.Resource.DependentLookups {
-		if l.OASPath == "" || strings.EqualFold(l.OASPath, cr.Spec.OASPath) {
+		if l.OASPath == "" {
+			continue
+		}
+		if strings.EqualFold(l.OASPath, cr.Spec.OASPath) {
+			// Registered anyway: ValidateLookupPaths treats "declares oasPath, no entry" as a construction fault.
+			byLookup[l.Name] = def
 			continue
 		}
 		field := fmt.Sprintf("spec.resource.dependentLookups[%d].oasPath", i)

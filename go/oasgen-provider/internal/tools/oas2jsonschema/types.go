@@ -41,7 +41,7 @@ type ResourceConfig struct {
 	// DependentLookups are the resource's named pre-call reads. Generation does not execute them -- that
 	// is the controller's job -- but it is the only place that can check they are coherent: that a
 	// lookup's path exists under its method in the lookup's OWN document (its oasPath when set, otherwise
-	// spec.oasPath; ValidateLookupPaths), and that every resolver naming a lookup names one that is
+	// spec.oasPath; ValidateLookupPaths, which WARNS), and that every resolver naming a lookup names one that is
 	// declared (ValidateDependentLookups). It does not check a lookup's parameters, select or match
 	// against the operation.
 	//

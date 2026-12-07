@@ -55,6 +55,16 @@ func (s *DocumentSet) WithLookupOverrides(byLookup map[string]OASDocument) *Docu
 	return &cp
 }
 
+// HasLookupOverride reports whether the set carries an entry for the named lookup. Builders register every
+// lookup that declares an oasPath, so a declared oasPath without an entry means the set was built wrong.
+func (s *DocumentSet) HasLookupOverride(name string) bool {
+	if s == nil {
+		return false
+	}
+	_, ok := s.byLookup[name]
+	return ok
+}
+
 // ForLookup returns the document a dependentLookup's path must be resolved against: its own when it set
 // oasPath, the default otherwise. This mirrors rest-dynamic-controller, which resolves a lookup against
 // its override when set.

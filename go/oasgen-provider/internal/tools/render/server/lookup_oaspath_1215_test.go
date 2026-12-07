@@ -67,11 +67,12 @@ func TestRender_DependentLookupPathIsCheckedAgainstItsOwnDocument(t *testing.T) 
 		resp := render(t, map[string]any{"name": "branch", "method": "GET", "path": "/branches/{branch}", "oasPath": branchesOASPath}, both)
 		assert.Empty(t, errorsOf(resp), "%+v", resp.Errors)
 	})
-	t.Run("arm 3: path in neither document", func(t *testing.T) {
+	t.Run("arm 3: path in neither document warns", func(t *testing.T) {
 		resp := render(t, map[string]any{"name": "branch", "method": "GET", "path": "/nowhere", "oasPath": branchesOASPath}, both)
 		got := findingsWithCode(resp, pathCode)
 		require.Len(t, got, 1, "%+v", resp.Errors)
-		assert.Equal(t, SeverityError, got[0].Severity)
+		assert.Equal(t, SeverityWarning, got[0].Severity, "a bad lookup path fails loudly at runtime: warn, do not refuse")
+		assert.Empty(t, errorsOf(resp))
 		assert.Equal(t, "spec.resource.dependentLookups[0].path", got[0].Field)
 		assert.Empty(t, findingsWithCode(resp, CodeOASDocumentMissing))
 	})
@@ -83,10 +84,16 @@ func TestRender_DependentLookupPathIsCheckedAgainstItsOwnDocument(t *testing.T) 
 		assert.Equal(t, "spec.resource.dependentLookups[0].oasPath", resp.Errors[0].Field)
 		assert.Contains(t, resp.Errors[0].Message, "no document supplied for oasPath")
 	})
-	t.Run("arm 5: method not defined on an existing path", func(t *testing.T) {
+	t.Run("arm 5: method not defined on an existing path warns", func(t *testing.T) {
 		resp := render(t, map[string]any{"name": "branch", "method": "DELETE", "path": "/branches/{branch}", "oasPath": branchesOASPath}, both)
 		got := findingsWithCode(resp, pathCode)
 		require.Len(t, got, 1, "%+v", resp.Errors)
+		assert.Equal(t, SeverityWarning, got[0].Severity)
 		assert.Equal(t, "spec.resource.dependentLookups[0].method", got[0].Field)
+	})
+	t.Run("an oasPath naming spec.oasPath itself is accepted and checked against it", func(t *testing.T) {
+		resp := render(t, map[string]any{"name": "repo", "method": "GET", "path": "/repos/{org}/{name}", "oasPath": oasPath}, map[string]string{oasPath: repoDoc(t)})
+		assert.Empty(t, errorsOf(resp), "%+v", resp.Errors)
+		assert.Empty(t, findingsWithCode(resp, pathCode))
 	})
 }

@@ -150,10 +150,9 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 
 	// A lookup's path must exist under its method in the lookup's OWN document. Same placement and same
 	// reason as above; the document set already carries each lookup's oasPath override.
-	if _, perr := generator.ValidateLookupPaths(); perr != nil {
-		if path, ok := oas2jsonschema.PathOf(perr); ok {
-			return nil, &FieldError{Field: path, Err: perr}
-		}
+	// A WARNING, not a refusal: a bad lookup path fails loudly at runtime. See ValidateLookupPaths.
+	_, lookupPathWarnings, perr := generator.ValidateLookupPaths()
+	if perr != nil {
 		return nil, perr
 	}
 
@@ -187,7 +186,7 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 	}
 
 	out := &Result{
-		GenerationWarnings:      result.GenerationWarnings,
+		GenerationWarnings:      append(append([]error{}, result.GenerationWarnings...), lookupPathWarnings...),
 		ValidationWarnings:      result.ValidationWarnings,
 		SkippedSecuritySchemes:  result.SkippedSecuritySchemes,
 		AuthenticationGenerated: len(result.ConfigurationSchema) > 0 && bytes.Contains(result.ConfigurationSchema, []byte(`"authentication"`)),

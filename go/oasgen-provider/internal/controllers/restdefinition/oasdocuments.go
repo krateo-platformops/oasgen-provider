@@ -110,7 +110,11 @@ func (e *external) getDocumentSetFromCR(ctx context.Context, cr *definitionv1alp
 
 	byLookup := map[string]oas2jsonschema.OASDocument{}
 	for _, l := range cr.Spec.Resource.DependentLookups {
-		if l.OASPath == "" || strings.EqualFold(l.OASPath, cr.Spec.OASPath) {
+		if l.OASPath == "" {
+			continue
+		}
+		if strings.EqualFold(l.OASPath, cr.Spec.OASPath) {
+			byLookup[l.Name] = def // registered anyway; see ValidateLookupPaths
 			continue
 		}
 		byLookup[l.Name] = parsed[l.OASPath]
