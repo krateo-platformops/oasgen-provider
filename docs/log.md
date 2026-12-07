@@ -26,6 +26,96 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-07 — 1.11.0
+
+**One generation warning is added, one 1.10.0 warning stops firing falsely, and two rest-dynamic-controller
+paths stop saying or doing the wrong thing after a request has already reached the vendor.** The warnings are
+warnings, not refusals: a definition that triggers one still generates its CRD. The controller changes are
+the consumer-visible part, and they only matter on a create whose status write is lost or whose dispatch has
+already been sent.
+
+### A landed dispatch whose Creating condition cannot be set is reported as requested (issue 1208, PR #1209)
+
+In `CreateWithResult`, the dispatch branch sends the dispatch and then sets the `Creating` condition. When that
+`SetConditions` call failed, the branch returned `controller.CreateResult{}`, which is `Requested: false`,
+**after the dispatch had already gone out.** The runtime (`unstructured-runtime v1.43.1`) treats
+`!created.Requested` as a create failure: it stamps `SetExternalCreateFailed`, **skips the existence-confirm
+gate, and retries the create directly.** A dispatch is not idempotent, so the retry **invokes the action a
+second time.**
+
+The branch now returns through `createReachedTheVendor`, the helper the status-write branch directly below it
+already used, so the result is `Requested: true` and the create is not retried. A refusal **before** the send
+still returns `Requested: false`, which is correct: nothing was sent, so a retry is safe. The cost of the fix
+is that a failed condition write after a landed dispatch is now reported on the same warning Event as a lost
+status write, instead of triggering a retry.
+
+### A lost status write on a kind with no recovery route says the resource is orphaned (issue 1203, PR #1205)
+
+When a create reaches the vendor and the status write that records its identifier then fails,
+`createReachedTheVendor` reports the create as requested so it is not retried. Both its log line and its
+Warning Event used to say **status would be repopulated by the next observe.** For a kind whose every
+get/findby is addressed by a create-populated status field that promise could never come true: the next
+observe cannot build its request without the identifier that was never written.
+
+The helper now asks `hasRecoveryRoute` first. A kind has a route when **any** get/findby verb is not
+status-addressed, when observe is delegated (`observeApiRef`), or when it declares a dispatch verb. If it has
+none, the log and the Event say the external resource is **orphaned**, that status will **not** be
+repopulated, and that an operator must find it at the vendor and reconcile or delete it. The create is still
+not retried. A spec-sourced scope parameter does not count as a route when the identifying segment comes from
+status: `/{scopeId}/pushes/{pushId}` with `pushId` from status is still status-addressed.
+
+`hasRecoveryRoute` is the controller-side restatement of the 1.10.0 generator detector, negated. The two live
+in separate Go modules, so the rule is **restated, not shared**, and the two must be kept in step. Only the
+message part of issue 1203 is done here; a retry of the status write is not included.
+
+### The 1.10.0 create-populated-status warning no longer fires on a path parameter spec can supply (issue 1198, PR #1199)
+
+1.10.0's warning for a kind addressed only by a create-populated status field **fired falsely** in one shape:
+a path parameter bound to a status field whose name is **also a generated spec property.** At runtime an
+explicit `inPath` mapping from status is skipped when its source is absent, and the parameter then takes the
+ordinary spec-first fill, so spec **can** supply it and the kind has a legitimate recovery route. The warning
+told an author to fix something that was not broken.
+
+One predicate in `warnObserveAddressedByCreatePopulatedStatus` now governs both the same-name auto-fill and
+the explicit mapping: a binding counts as status-addressed only when it reads a create-populated status field
+**and** it is not (`b.In == "path"` and the spec has a property of that name). **The exclusion is scoped to
+`in: path` deliberately.** A findby's **query** parameter is withheld from auto-population (that is `processFields` in the
+rest-dynamic-controller's call builder, `builder.go`, a different module from the generator; the generator's
+binding walk is consistent with it by counting an `inQuery` entry only on a findby, because a get's query
+parameter is a filter, not an address), so a status-only
+source there has no spec route and **is still correctly warned.** A mapped path parameter with no spec
+property still warns.
+
+### A kind addressed by an update-carried spec field with no findby on another key warns (issue 1192, PR #1196)
+
+This covers the shape 1.10.0's update-unreachable warning (issue 1183) deliberately excludes: an observe
+addressed by the update's **own** address field, where a full-replace PUT that echoes its address is
+statically indistinguishable from a rename. This warning does not try to tell them apart. It warns on the
+**absence of a recovery route**, which is true whether or not the vendor's body renames anything: if that
+field ever changes (a rename, a typo, a drifted template), the observe misses, the create path runs, and
+nothing references the original object.
+
+It fires when the kind has create, update and get/findby verbs, observation is not delegated, there is no
+dispatch verb, **every** get/findby is addressed by a top-level spec field, some update body carries one of
+those fields, and **no findby is addressed by a different key that no update body carries.** A findby key is
+a spec field read by any binding of that findby, path or query, under one predicate. The message names the
+remedy, and its precondition: **the findby key must identify the object uniquely at the vendor**, or it may
+adopt someone else's object.
+
+**One report per definition.** `warnObserveAddressedWithoutRecoveryRoute` returns nothing when
+`warnObserveAddressedByUpdatedField` (the 1183 detector) already reports the same definition. The code
+**deliberately leans toward silence** where it cannot name a key: a findby read through a resolver or jq
+transform, or a path parameter that merely narrows a collection, counts as a possible route. **A false
+positive is accepted:** a definition whose address field genuinely never changes will warn.
+
+### A correction to the 1.8.3 section on `statusAllowsEmpty` (PR #1210)
+
+Documentation only. Two sentences in the 1.8.3 section claimed that an empty 200 body can never reach branch 2
+and that `statusAllowsEmpty` is exactly 204/205/304. Both were wrong: it is a local variable assigned at two
+identical sites in `restclient.go` (`Call` and `CallForPagination`), and it allows seven codes including 200.
+The correction is scoped to those two sentences and is recorded in that section as a `Correction` annotation.
+No code changed.
+
 ## 2026-12-07 — 1.10.0
 
 **Two new generation warnings, and a correction to 1.9.0.** Both warnings are about a kind whose observe
