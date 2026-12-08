@@ -264,10 +264,10 @@ func TestRender_CodeMatchesTheDeclaredConstant(t *testing.T) {
 		require.Len(t, errs, 1)
 		assert.Equal(t, string(oas2jsonschema.CodeAbsenceIsAuthoritativeRefused), errs[0].Code)
 	})
-	t.Run("WithCode keeps the message and the outermost code wins", func(t *testing.T) {
+	t.Run("WithCode renders its code over the wrapped message and the outermost code wins", func(t *testing.T) {
 		inner := oas2jsonschema.SchemaGenerationError{Code: oas2jsonschema.CodeFieldNotFound, Message: "m"}
 		wrapped := oas2jsonschema.WithCode(oas2jsonschema.CodeCRDGenWarning, inner)
-		assert.Equal(t, inner.Error(), wrapped.Error())
+		assert.Equal(t, "[CRDGenWarning] "+inner.Error(), wrapped.Error())
 		c, ok := oas2jsonschema.CodeOf(wrapped)
 		require.True(t, ok)
 		assert.Equal(t, string(oas2jsonschema.CodeCRDGenWarning), c)

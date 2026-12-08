@@ -107,7 +107,7 @@ func mappingSuppliedWarnings(t *testing.T, verbs []Verb, names ...string) []erro
 			continue
 		}
 		out = append(out, SchemaGenerationError{
-			Code:    CodeFieldNotFound,
+			Code:    CodeParameterOmittedByMapping,
 			Message: mappingRemovalMessage(name, src),
 		})
 	}

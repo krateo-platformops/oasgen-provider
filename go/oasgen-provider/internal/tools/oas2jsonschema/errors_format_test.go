@@ -78,9 +78,11 @@ func TestSchemaWarningRendersItsCode(t *testing.T) {
 		{"validation real whole-schema warning", SchemaValidationError{Code: CodeMissingBaseAction,
 			Message: "no 'get' or 'findby' action found to serve as a base for schema validation"},
 			"validation error [MissingBaseAction]: no 'get' or 'findby' action found to serve as a base for schema validation"},
-		// WithCode must not add a second prefix or a second code around an already-rendered message.
-		{"codedError passes the rendered message through", WithCode(CodeStatusFieldNotFound, SchemaGenerationError{Code: CodeStatusFieldNotFound, Message: "m"}),
-			"generation error [StatusFieldNotFound]: m"},
+		// codedError wraps a bare sentence: the code, then the sentence, no invented prefix.
+		{"coded code, no path", WithCode(CodeCELRuleDropped, errors.New("m")), "[CELRuleDropped] m"},
+		{"coded code+path", WithCodeAt(CodeCELRuleDropped, "spec.x", errors.New("m")), "[CELRuleDropped] m"},
+		{"coded empty code", WithCode("", errors.New("m")), "m"},
+		{"coded empty code+path", WithCodeAt("", "spec.x", errors.New("m")), "m"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

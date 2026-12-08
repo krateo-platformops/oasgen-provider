@@ -277,6 +277,16 @@ func TestTheRemovalWarningStillFiresForAnUndeclaredMappedParameter(t *testing.T)
 	for _, w := range warnings {
 		if strings.Contains(w.Error(), "is omitted from the generated spec because verb") {
 			found = true
+			// Its own code, not FieldNotFound: this is a by-design steady state (issue 1235), and a consumer
+			// keying on FieldNotFound must not be handed it alongside real defects. Asserted on the REAL
+			// emitter, not the helper that mirrors it.
+			code, ok := CodeOf(w)
+			require.True(t, ok)
+			require.Equal(t, string(CodeParameterOmittedByMapping), code)
+			require.True(t, strings.HasPrefix(w.Error(),
+				"generation error [ParameterOmittedByMapping] at spec.uuid: parameter \"uuid\" is omitted from the generated spec"),
+				"got %q", w.Error())
+			t.Logf("rendered: %s", w.Error())
 		}
 	}
 	require.True(t, found,
