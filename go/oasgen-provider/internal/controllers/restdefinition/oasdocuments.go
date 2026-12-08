@@ -13,7 +13,7 @@ import (
 )
 
 // oasPathsFor returns every distinct OAS document this RestDefinition references: spec.oasPath, plus
-// each verb that overrides it.
+// each verb and each dependentLookup that overrides it.
 //
 // Sorted and deduplicated, so a resource whose verbs all override to the same second document fetches it
 // once, and so the composite digest below is stable rather than depending on verb order.
@@ -22,6 +22,11 @@ func oasPathsFor(cr *definitionv1alpha1.RestDefinition) []string {
 	for _, v := range cr.Spec.Resource.VerbsDescription {
 		if v.OASPath != "" {
 			seen[v.OASPath] = struct{}{}
+		}
+	}
+	for _, l := range cr.Spec.Resource.DependentLookups {
+		if l.OASPath != "" {
+			seen[l.OASPath] = struct{}{}
 		}
 	}
 	out := make([]string, 0, len(seen))
@@ -103,5 +108,17 @@ func (e *external) getDocumentSetFromCR(ctx context.Context, cr *definitionv1alp
 		byVerb[v.Action] = parsed[v.OASPath]
 	}
 
-	return oas2jsonschema.NewDocumentSetWithOverrides(def, byVerb), compositeOASDigest(byPath), nil
+	byLookup := map[string]oas2jsonschema.OASDocument{}
+	for _, l := range cr.Spec.Resource.DependentLookups {
+		if l.OASPath == "" {
+			continue
+		}
+		if strings.EqualFold(l.OASPath, cr.Spec.OASPath) {
+			byLookup[l.Name] = def // registered anyway; see ValidateLookupPaths
+			continue
+		}
+		byLookup[l.Name] = parsed[l.OASPath]
+	}
+
+	return oas2jsonschema.NewDocumentSetWithOverrides(def, byVerb).WithLookupOverrides(byLookup), compositeOASDigest(byPath), nil
 }

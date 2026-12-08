@@ -39,9 +39,11 @@ type ResourceConfig struct {
 	ExcludedSpecFields     []string
 	IncludedSpecFields     []string
 	// DependentLookups are the resource's named pre-call reads. Generation does not execute them -- that
-	// is the controller's job -- but it is the only place that can check they are coherent against the
-	// document: that a lookup's path exists under its method, and that every resolver naming a lookup
-	// names one that is declared.
+	// is the controller's job -- but it is the only place that can check they are coherent: that a
+	// lookup's path exists under its method in the lookup's OWN document (its oasPath when set, otherwise
+	// spec.oasPath; ValidateLookupPaths, which WARNS), and that every resolver naming a lookup names one that is
+	// declared (ValidateDependentLookups). It does not check a lookup's parameters, select or match
+	// against the operation.
 	//
 	// Those last two checks live here rather than as CRD validation because they have to traverse
 	// verbsDescription x fieldMapping, and neither list is bounded, so as CEL they exceed the apiserver's
