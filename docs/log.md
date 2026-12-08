@@ -254,6 +254,23 @@ pre-1.14.0 CRD drops it without an error and `kubectl` reports success. A provid
 CRD the walk will treat every single-page result as indeterminate. For a GitHub-backed provider that is not
 an edge case: by the measurement above, **every** collection that fits in one page arrives with no header.
 
+> **Runtime verification (2026-12-08): a consumer installed this release and the field works, including
+> the CRD-ordering hazard above.** github-provider-kog 0.24.0 ships with a floor of `>= 1.14.0` and three
+> paginated findbys declaring `response.header {Link, rel="next", absentMeans: lastPage}`. Measured on a
+> cluster by that session, against the 1.14.0 charts: `floor-admit` and `floor-runtime` both pass, so the
+> field is admitted rather than pruned; a single page with the target absent produces **exactly 1 POST**
+> under `lastPage` and **0 POSTs plus a Warning** under `indeterminate`; and both values behave identically
+> on the multi-page cases, 36 of 36 assertions with no instrument failures. The ordered pairing — the CRDs
+> chart at 1.14.0 before or with 0.24.0 — is carried to the installer as a single edit.
+>
+> Three failures in that suite's first run were **its own harness**, not this release, and each is worth
+> knowing because the shape recurs: it read `status.schemaWarnings[].code` as objects when the entries are
+> strings; its `indeterminate` control used a single page with the target **present**, where `WalkPaginated`
+> returns on the match before `absentMeans` is ever read, so the control passed while measuring nothing; and
+> it waited for a controller restart that never happens, because the getter lists RestDefinitions live per
+> Get. The suite now carries a self-test over the five rendered warning shapes, so a prefix it cannot parse
+> fails loudly instead of silently.
+
 ### `totalItemsPath` is read against items received, and a page count posing as a total is probed
 
 **A declared total was compared against the page size that was requested** (issue 1252, PR #1253). The
