@@ -1658,8 +1658,8 @@ spec:
                                             sizeIn:
                                               description: |-
                                                 SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-                                                default -- but note the short-page rule cannot work without PageSize, since it compares the
-                                                number of items returned against the number requested.
+                                                default. PageSize is required only when the body signal is totalItemsPath, which derives pages
+                                                from items per page.
                                               enum:
                                               - query
                                               type: string
@@ -1678,8 +1678,9 @@ spec:
                                           type: object
                                         response:
                                           description: |-
-                                            Response: how "is there another page" is recognised. Optional: omitting it selects the
-                                            short-page rule, which is the common case.
+                                            Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
+                                            body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
+                                            apart from a server that clamps the page size, so it is never read as the last page.
                                           properties:
                                             body:
                                               description: Body recognises the end
@@ -1722,13 +1723,15 @@ spec:
                                               type: object
                                           type: object
                                           x-kubernetes-validations:
-                                          - message: 'declare at most one of header
-                                              or body: two ways to recognise the last
-                                              page cannot both be authoritative'
-                                            rule: '!(has(self.header) && has(self.body))'
+                                          - message: 'declare exactly one of header
+                                              or body: a pageNumber walk needs an
+                                              end signal, and two ways to recognise
+                                              the last page cannot both be authoritative'
+                                            rule: has(self.header) != has(self.body)
                                       required:
                                       - maxPages
                                       - request
+                                      - response
                                       type: object
                                     type:
                                       description: Type specifies the pagination strategy.
@@ -2438,8 +2441,8 @@ spec:
                                     sizeIn:
                                       description: |-
                                         SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-                                        default -- but note the short-page rule cannot work without PageSize, since it compares the
-                                        number of items returned against the number requested.
+                                        default. PageSize is required only when the body signal is totalItemsPath, which derives pages
+                                        from items per page.
                                       enum:
                                       - query
                                       type: string
@@ -2458,8 +2461,9 @@ spec:
                                   type: object
                                 response:
                                   description: |-
-                                    Response: how "is there another page" is recognised. Optional: omitting it selects the
-                                    short-page rule, which is the common case.
+                                    Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
+                                    body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
+                                    apart from a server that clamps the page size, so it is never read as the last page.
                                   properties:
                                     body:
                                       description: Body recognises the end by comparing
@@ -2498,13 +2502,15 @@ spec:
                                       type: object
                                   type: object
                                   x-kubernetes-validations:
-                                  - message: 'declare at most one of header or body:
-                                      two ways to recognise the last page cannot both
+                                  - message: 'declare exactly one of header or body:
+                                      a pageNumber walk needs an end signal, and two
+                                      ways to recognise the last page cannot both
                                       be authoritative'
-                                    rule: '!(has(self.header) && has(self.body))'
+                                    rule: has(self.header) != has(self.body)
                               required:
                               - maxPages
                               - request
+                              - response
                               type: object
                             type:
                               description: Type specifies the pagination strategy.

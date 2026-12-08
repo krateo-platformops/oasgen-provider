@@ -46,10 +46,11 @@ type PageNumberConfig struct {
 	// Request: how the page number (and optionally the page size) are sent.
 	// +required
 	Request PageNumberRequest `json:"request"`
-	// Response: how "is there another page" is recognised. Optional: omitting it selects the
-	// short-page rule, which is the common case.
-	// +optional
-	Response *PageNumberResponse `json:"response,omitempty"`
+	// Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
+	// body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
+	// apart from a server that clamps the page size, so it is never read as the last page.
+	// +required
+	Response *PageNumberResponse `json:"response"`
 	// MaxPages bounds the walk. REQUIRED, with no default, deliberately: the author must state how far
 	// this search may go rather than inheriting a number they never considered.
 	//
@@ -78,8 +79,8 @@ type PageNumberRequest struct {
 	// +required
 	StartPage int `json:"startPage"`
 	// SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-	// default -- but note the short-page rule cannot work without PageSize, since it compares the
-	// number of items returned against the number requested.
+	// default. PageSize is required only when the body signal is totalItemsPath, which derives pages
+	// from items per page.
 	// +kubebuilder:validation:Enum=query
 	// +optional
 	SizeIn string `json:"sizeIn,omitempty"`
@@ -90,12 +91,11 @@ type PageNumberRequest struct {
 	PageSize int `json:"pageSize,omitempty"`
 }
 
-// PageNumberResponse declares how the last page is recognised. Exactly one mechanism, or none.
-//
-// Omitting this block entirely selects the SHORT-PAGE rule: a page returning fewer items than
-// PageSize is the last one. That is the common default and needs no declaration -- but it requires
-// request.pageSize, because "fewer than requested" is meaningless without a request.
-// +kubebuilder:validation:XValidation:rule="!(has(self.header) && has(self.body))",message="declare at most one of header or body: two ways to recognise the last page cannot both be authoritative"
+// PageNumberResponse declares how the last page is recognised. Exactly one mechanism, and it is
+// mandatory: there is no item-count fallback, because a page shorter than the requested size is
+// undecidable from one response (a short collection and a server that clamps the page size look the
+// same), so the walk refuses rather than guesses.
+// +kubebuilder:validation:XValidation:rule="has(self.header) != has(self.body)",message="declare exactly one of header or body: a pageNumber walk needs an end signal, and two ways to recognise the last page cannot both be authoritative"
 type PageNumberResponse struct {
 	// Header recognises "more pages exist" by matching a response header, e.g. Link containing
 	// rel="next". Covers GitHub, GitLab and Jira without the engine knowing any of their names.

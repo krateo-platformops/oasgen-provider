@@ -100,22 +100,14 @@ func (p *pageNumberPaginator) Next(page Page) (PageResult, error) {
 func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
 	resp := p.config.Response
 
-	// No response block: the short-page rule. A page holding fewer items than were requested is the last
-	// one. This is the common default and the reason `response` is optional -- but it is a comparison
-	// against the requested size, so without pageSize there is nothing to compare with, and inventing a
-	// comparison would be guessing at the exact point where guessing creates duplicates.
+	// No response block: there is no end signal, and none is invented. A page holding fewer items than
+	// were requested is NOT evidence of the last page -- a server that clamps the page size below the
+	// request returns short pages all the way through. NewPaginator refuses this configuration; the
+	// case is still judged here so a paginator built directly can never turn a length into an ending.
 	if resp == nil || (resp.Header == nil && resp.Body == nil) {
-		if p.config.Request.PageSize <= 0 {
-			return Indeterminate, fmt.Errorf(
-				"pageNumber: no response signal declared and no request.pageSize set, so the short-page rule " +
-					"has nothing to compare against; declare response.header, response.body, or request.pageSize")
-		}
-		if len(page.Items) < p.config.Request.PageSize {
-			return Exhausted, nil
-		}
-		// A full page. There may or may not be another one; fetching it and finding it empty is how this
-		// rule terminates, and an empty page is short, so the walk still ends.
-		return MorePages, nil
+		return Indeterminate, fmt.Errorf(
+			"pageNumber: no response signal declared, so whether more pages exist cannot be determined; " +
+				"declare response.header or response.body -- an item count is not an end signal")
 	}
 
 	if resp.Header != nil {

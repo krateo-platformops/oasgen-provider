@@ -80,6 +80,18 @@ func NewPaginator(config *getter.Pagination) (Paginator, error) {
 		if config.PageNumber.MaxPages > MaxFindByPages {
 			return nil, fmt.Errorf("pageNumber maxPages=%d exceeds the hard findby ceiling of %d", config.PageNumber.MaxPages, MaxFindByPages)
 		}
+		// A response end-signal is REQUIRED. There used to be a fallback -- a page shorter than
+		// request.pageSize was the last -- but that compares against what the CLIENT asked for, and a
+		// server that clamps page size below the request (documented maxima such as 100 are common)
+		// would end the walk on page one and report the collection complete. A short page is
+		// undecidable from one response, so the rule was removed rather than repaired. This is the guard
+		// for RestDefinitions that predate the admission rule; refusing here is visible, whereas
+		// guessing looks like absence and the reconciler creates on absence.
+		if resp := config.PageNumber.Response; resp == nil || (resp.Header == nil && resp.Body == nil) {
+			return nil, fmt.Errorf("pagination type is 'pageNumber' but no response end-signal is declared: " +
+				"declare pageNumber.response.header (e.g. Link containing rel=\"next\") or pageNumber.response.body " +
+				"(totalPagesPath or totalItemsPath); a page shorter than the requested size is not evidence of the last page")
+		}
 		return NewPageNumberPaginator(config.PageNumber), nil
 	// other pagination types can be added here
 	default:

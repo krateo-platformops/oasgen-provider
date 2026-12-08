@@ -82,10 +82,11 @@ const (
 // -> 219,152 (+841, description prose alone: the caseFold postpones-the-rename correction, relates to #1007).
 // The other two were measured only at 218,311 and 219,152.
 // -> 220,774 (issue 1235: the SchemaWarnings description states that each entry carries its code in brackets).
+// -> 221,346 (issue 1242: pageNumber.response is required and the short-page rule's descriptions are replaced).
 var wantCRDBytes = map[string]int{
-	crdHelm:    220774,
-	crdOasgen:  220774,
-	crdFixture: 220774,
+	crdHelm:    221346,
+	crdOasgen:  221346,
+	crdFixture: 221346,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.

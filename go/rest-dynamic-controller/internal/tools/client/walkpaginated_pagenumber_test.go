@@ -25,7 +25,7 @@ import (
 // live re-run needs their user's approval in their session, which is not mine to grant or ask for;
 // this is the part that can be done without anyone's cluster, and it runs on every pull request.
 //
-// It drives the SHORT-PAGE rule (no response block) rather than a token, so the end-of-collection
+// It drives the header end-signal rather than a token, so the end-of-collection
 // decision comes from a different mechanism than the continuationToken tests exercise.
 
 func pageNumberServer(t *testing.T, pages [][]string) *httptest.Server {
@@ -45,6 +45,15 @@ func pageNumberServer(t *testing.T, pages [][]string) *httptest.Server {
 		if idx >= 0 && idx < len(pages) {
 			items = pages[idx]
 		}
+		// The declared end signal: a Link header carrying rel="next" while a later page exists. Page size
+		// is deliberately NOT what ends the walk -- see pageNumberVerb.
+		if idx+1 < len(pages) {
+			w.Header().Add("Link", fmt.Sprintf(`</items?page=%d>; rel="next"`, page+1))
+		} else {
+			// The header stays present on the last page and simply lacks rel="next": a declared header
+			// that is ABSENT is Indeterminate, not an ending.
+			w.Header().Add("Link", `</items?page=1>; rel="first"`)
+		}
 		body := `{"items": [`
 		for i, name := range items {
 			if i > 0 {
@@ -59,7 +68,8 @@ func pageNumberServer(t *testing.T, pages [][]string) *httptest.Server {
 	}))
 }
 
-// pageSize is 2, so a page with fewer than 2 items is the last one -- the short-page rule.
+// The end of the collection is recognised by the Link header the server sends, not by item counts:
+// there is no short-page rule, so a clamping server cannot end the walk early.
 func pageNumberVerb(maxPages int) *getter.VerbsDescription {
 	return &getter.VerbsDescription{
 		Action: "findby",
@@ -69,6 +79,9 @@ func pageNumberVerb(maxPages int) *getter.VerbsDescription {
 				Request: getter.PageNumberRequest{
 					PageIn: "query", PagePath: "page", StartPage: 1,
 					SizeIn: "query", SizePath: "size", PageSize: 2,
+				},
+				Response: &getter.PageNumberResponse{
+					Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`},
 				},
 				MaxPages: maxPages,
 			},
@@ -100,7 +113,7 @@ func TestWalkPaginatedPageNumberFindsOnALaterPage(t *testing.T) {
 }
 
 // TestWalkPaginatedPageNumberExhaustedIsASynthesisedNotFound is the pageNumber twin of the
-// continuationToken arm test. The short-page rule ends the collection; a complete scan with no match
+// continuationToken arm test. The absence of rel="next" ends the collection; a complete scan with no match
 // must be a Synthesised 404 so the existence checker can tell OUR 404 from the vendor's (#371).
 func TestWalkPaginatedPageNumberExhaustedIsASynthesisedNotFound(t *testing.T) {
 	server := pageNumberServer(t, [][]string{{"one", "two"}, {"three"}})
@@ -127,7 +140,7 @@ func TestWalkPaginatedPageNumberExhaustedIsASynthesisedNotFound(t *testing.T) {
 // produce a 404, because the reconciler creates on 404 -- so collapsing the two duplicates a resource
 // the walk never finished searching for.
 func TestWalkPaginatedPageNumberBoundIsNotAbsence(t *testing.T) {
-	// Every page is full, so the short-page rule never fires and only the bound can stop the walk.
+	// Every page announces a next one, so only the bound can stop the walk.
 	full := [][]string{{"a", "b"}, {"c", "d"}, {"e", "f"}, {"g", "h"}}
 	server := pageNumberServer(t, full)
 	defer server.Close()
@@ -211,5 +224,27 @@ walk with no author maxPages is bounded HERE AND NOWHERE ELSE, and four live kin
 	}
 	if !strings.Contains(err.Error(), "safety limit") {
 		t.Errorf("the error should say it is a safety limit rather than a conclusion, got %v", err)
+	}
+}
+
+// TestWalkPaginatedPageNumberServerClampsPageSize is issue 1242. The author asks for 100 per page, the
+// server caps at 2, so EVERY page is "short" against the request. Under the removed short-page rule the
+// walk ended on page one and reported the collection complete; the declared Link header sees the next
+// page and the match on page 2 is found.
+func TestWalkPaginatedPageNumberServerClampsPageSize(t *testing.T) {
+	server := pageNumberServer(t, [][]string{{"one", "two"}, {"three"}})
+	defer server.Close()
+
+	client := pagedClient(t, server.URL, "three")
+	verb := pageNumberVerb(10)
+	verb.Pagination.PageNumber.Request.PageSize = 100
+
+	resp, err := client.FindBy(context.Background(), server.Client(), "/items",
+		&RequestConfiguration{Method: http.MethodGet}, verb)
+	if err != nil {
+		t.Fatalf("a clamped first page must not end the walk: %v", err)
+	}
+	if body, _ := resp.ResponseBody.(map[string]interface{}); body["name"] != "three" {
+		t.Errorf("matched %v, want \"three\" -- the item on page 2", resp.ResponseBody)
 	}
 }

@@ -111,6 +111,7 @@ func TestPaginationCELAdmission(t *testing.T) {
 
 	pageNumber := map[string]any{
 		"request":  map[string]any{"pageIn": "query", "pagePath": "page", "startPage": 1},
+		"response": map[string]any{"header": map[string]any{"name": "Link", "matches": `rel="next"`}},
 		"maxPages": 20,
 	}
 	continuationToken := map[string]any{
@@ -185,6 +186,17 @@ func TestPageNumberBodySignalCELAdmission(t *testing.T) {
 		require.NotEmpty(t,
 			evalRules(t, rules, map[string]any{"header": header, "body": map[string]any{"totalPagesPath": "p"}}),
 			"both a header and a body signal were admitted; only one can be authoritative")
+		// Issue 1242: an empty response block carries no end signal, and there is no item-count fallback
+		// to fall back on, so it must be refused at admission rather than walked into a silent truncation.
+		require.NotEmpty(t, evalRules(t, rules, map[string]any{}),
+			"an empty response block was admitted; a pageNumber walk with no end signal cannot tell a clamped page from the last one")
+	})
+
+	t.Run("response is required", func(t *testing.T) {
+		pn := pag["properties"].(map[string]any)["pageNumber"].(map[string]any)
+		required, _ := pn["required"].([]any)
+		require.Contains(t, required, "response",
+			"pageNumber.response must be required: omitting it used to select the short-page rule, which a clamping server defeats")
 	})
 
 	t.Run("body signal", func(t *testing.T) {

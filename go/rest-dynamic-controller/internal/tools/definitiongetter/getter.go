@@ -95,7 +95,8 @@ type Pagination struct {
 type PageNumberConfig struct {
 	// Request: how the page number (and optionally the page size) are sent.
 	Request PageNumberRequest `json:"request"`
-	// Response: how "another page exists" is recognised. Omitted selects the short-page rule.
+	// Response: how "another page exists" is recognised. Required: a header or body signal must be
+	// declared; there is no item-count fallback.
 	Response *PageNumberResponse `json:"response,omitempty"`
 	// MaxPages bounds the walk. Exhausting it is its own outcome, never absence.
 	MaxPages int `json:"maxPages"`
@@ -115,7 +116,7 @@ type PageNumberRequest struct {
 	PageSize int    `json:"pageSize,omitempty"`
 }
 
-// PageNumberResponse declares how the last page is recognised. At most one mechanism.
+// PageNumberResponse declares how the last page is recognised. Exactly one mechanism.
 type PageNumberResponse struct {
 	// Header recognises "more pages exist" by matching a response header.
 	Header *PageNumberHeaderSignal `json:"header,omitempty"`

@@ -1698,12 +1698,13 @@ strategy exists to fix -- with the added insult that the bound was deliberate.<b
         <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationpagenumberresponse">response</a></b></td>
         <td>object</td>
         <td>
-          Response: how "is there another page" is recognised. Optional: omitting it selects the
-short-page rule, which is the common case.<br/>
+          Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
+body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
+apart from a server that clamps the page size, so it is never read as the last page.<br/>
           <br/>
-            <i>Validations</i>:<li>!(has(self.header) && has(self.body)): declare at most one of header or body: two ways to recognise the last page cannot both be authoritative</li>
+            <i>Validations</i>:<li>has(self.header) != has(self.body): declare exactly one of header or body: a pageNumber walk needs an end signal, and two ways to recognise the last page cannot both be authoritative</li>
         </td>
-        <td>false</td>
+        <td>true</td>
       </tr></tbody>
 </table>
 
@@ -1765,8 +1766,8 @@ Required rather than defaulted: a wrong guess here silently skips or repeats a p
         <td>enum</td>
         <td>
           SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-default -- but note the short-page rule cannot work without PageSize, since it compares the
-number of items returned against the number requested.<br/>
+default. PageSize is required only when the body signal is totalItemsPath, which derives pages
+from items per page.<br/>
           <br/>
             <i>Enum</i>: query<br/>
         </td>
@@ -1787,8 +1788,9 @@ number of items returned against the number requested.<br/>
 
 
 
-Response: how "is there another page" is recognised. Optional: omitting it selects the
-short-page rule, which is the common case.
+Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
+body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
+apart from a server that clamps the page size, so it is never read as the last page.
 
 <table>
     <thead>
@@ -2796,12 +2798,13 @@ strategy exists to fix -- with the added insult that the bound was deliberate.<b
         <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexpaginationpagenumberresponse">response</a></b></td>
         <td>object</td>
         <td>
-          Response: how "is there another page" is recognised. Optional: omitting it selects the
-short-page rule, which is the common case.<br/>
+          Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
+body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
+apart from a server that clamps the page size, so it is never read as the last page.<br/>
           <br/>
-            <i>Validations</i>:<li>!(has(self.header) && has(self.body)): declare at most one of header or body: two ways to recognise the last page cannot both be authoritative</li>
+            <i>Validations</i>:<li>has(self.header) != has(self.body): declare exactly one of header or body: a pageNumber walk needs an end signal, and two ways to recognise the last page cannot both be authoritative</li>
         </td>
-        <td>false</td>
+        <td>true</td>
       </tr></tbody>
 </table>
 
@@ -2863,8 +2866,8 @@ Required rather than defaulted: a wrong guess here silently skips or repeats a p
         <td>enum</td>
         <td>
           SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-default -- but note the short-page rule cannot work without PageSize, since it compares the
-number of items returned against the number requested.<br/>
+default. PageSize is required only when the body signal is totalItemsPath, which derives pages
+from items per page.<br/>
           <br/>
             <i>Enum</i>: query<br/>
         </td>
@@ -2885,8 +2888,9 @@ number of items returned against the number requested.<br/>
 
 
 
-Response: how "is there another page" is recognised. Optional: omitting it selects the
-short-page rule, which is the common case.
+Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
+body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
+apart from a server that clamps the page size, so it is never read as the last page.
 
 <table>
     <thead>
