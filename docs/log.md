@@ -118,6 +118,12 @@ A findby response that is an object containing exactly one array is now resolved
 - With no declared identifiers the envelope is never claimed, because "every identifier is present" over an
   empty list is vacuously true.
 
+**This one changes rest-dynamic-controller's runtime, not only the generator.** `ExtractItemsFromResponseFor`
+gained the declared identifiers as a parameter, alongside two new predicates, so the item a findby binds to is
+decided differently at reconcile time. The other three changes in this release are generator-side. A consumer
+who validates a release on a cluster should treat **this** as the change worth exercising, and a findby
+adoption arm is the arm that covers it.
+
 ## 2026-12-08 — 1.12.0
 
 **Four rest-dynamic-controller changes to what the controller reports and what it sends, and two generator
