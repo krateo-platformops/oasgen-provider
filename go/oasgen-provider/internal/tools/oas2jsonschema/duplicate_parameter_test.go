@@ -72,7 +72,7 @@ func TestSameDocumentDisagreeingParameterWarns(t *testing.T) {
 	assert.Contains(t, msg, `"delete"`)
 	assert.Contains(t, msg, "disagree")
 	assert.Contains(t, msg, "order of verbsDescription")
-	assert.Contains(t, msg, `verb "get"'s definition is the one in effect`, "first-wins: the first verb is the winner")
+	assert.Contains(t, msg, `In effect: verb "get"'s own declaration. Ignored: verb "delete"'s own declaration.`, "first-wins: the first verb is the winner")
 }
 
 func TestSameDocumentIdenticalParameterIsSilent(t *testing.T) {

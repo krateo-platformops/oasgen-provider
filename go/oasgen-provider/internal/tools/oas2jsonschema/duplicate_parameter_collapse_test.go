@@ -54,7 +54,9 @@ func TestOneOverrideAgainstTwoInheritingVerbsIsOneWarning(t *testing.T) {
 			t.Logf("rendered message (oas%s): %s", version, msg)
 			assert.Contains(t, msg, `"update"`)
 			assert.Contains(t, msg, `"delete"`)
-			assert.Equal(t, 1, strings.Count(msg, `verb "get"'s definition is the one in effect`), "the winner is named once")
+			assert.Contains(t, msg, `In effect: verb "get"'s own declaration. Ignored: the path item's declaration, inherited by "update" and "delete".`)
+			assert.Equal(t, 1, strings.Count(msg, "path item"), "the shared path-item declaration is described once, not once per verb")
+			assert.Equal(t, 1, strings.Count(msg, `verb "get"'s own declaration`), "the winner is named once")
 		})
 	}
 }
@@ -69,7 +71,7 @@ func TestDuplicateParameterWordingSeparatesDeclaredFromInherited(t *testing.T) {
 			require.Len(t, dups, 1)
 			msg := dups[0].Error()
 			t.Logf("rendered message (oas%s, verb-level): %s", version, msg)
-			assert.Contains(t, msg, `verb "get"'s definition is the one in effect and verb "delete"'s definition is ignored`)
+			assert.Contains(t, msg, `In effect: verb "get"'s own declaration. Ignored: verb "delete"'s own declaration.`)
 			assert.NotContains(t, msg, "path item", "both verbs declared it themselves; nothing was inherited")
 		})
 		t.Run("oas"+version+"/inherited", func(t *testing.T) {
@@ -78,7 +80,7 @@ func TestDuplicateParameterWordingSeparatesDeclaredFromInherited(t *testing.T) {
 			require.Len(t, dups, 1)
 			msg := dups[0].Error()
 			t.Logf("rendered message (oas%s, inherited): %s", version, msg)
-			assert.Contains(t, msg, `verb "get"'s definition is the one in effect and the definition "delete" inherits from its path item is ignored`)
+			assert.Contains(t, msg, `In effect: verb "get"'s own declaration. Ignored: the path item's declaration, inherited by "delete".`)
 			assert.NotContains(t, msg, `verb "delete"'s`, "delete declared nothing")
 		})
 		t.Run("oas"+version+"/winner-inherited", func(t *testing.T) {
@@ -89,7 +91,7 @@ func TestDuplicateParameterWordingSeparatesDeclaredFromInherited(t *testing.T) {
 			require.Len(t, dups, 1)
 			msg := dups[0].Error()
 			t.Logf("rendered message (oas%s, winner inherited): %s", version, msg)
-			assert.Contains(t, msg, `the definition "get" inherits from its path item is the one in effect and verb "update"'s definition is ignored`)
+			assert.Contains(t, msg, `In effect: the path item's declaration, which "get" inherits. Ignored: verb "update"'s own declaration.`)
 		})
 	}
 }
@@ -102,7 +104,39 @@ func TestVerbLevelDisagreementAcrossThreeVerbsIsOneWarning(t *testing.T) {
 			_, dups := buildPathLevelSpec(t, spec, []Verb{verbGet, verbUpdate, verbDelete})
 			require.Len(t, dups, 1)
 			msg := dups[0].Error()
-			assert.Contains(t, msg, `verb "update"'s definition and verb "delete"'s definition are ignored`)
+			assert.Contains(t, msg, `In effect: verb "get"'s own declaration. Ignored: verb "update"'s own declaration; verb "delete"'s own declaration.`)
+		})
+	}
+}
+
+// Several verb-level losers AND a path-item loser in one finding: separate ignored declarations, with the
+// inheriting verbs grouped under the one path-item declaration. get overrides (wins), update declares its
+// own, delete inherits.
+func TestMixedVerbLevelAndInheritedLosersAreSeparateDeclarations(t *testing.T) {
+	for _, version := range []string{"2", "3"} {
+		t.Run("oas"+version, func(t *testing.T) {
+			spec := pathLevelDoc(version, "string", []string{"get", "put", "delete"}, map[string]string{"get": "integer", "put": "boolean"})
+			_, dups := buildPathLevelSpec(t, spec, []Verb{verbGet, verbUpdate, verbDelete})
+			require.Len(t, dups, 1)
+			msg := dups[0].Error()
+			t.Logf("rendered message (oas%s, mixed): %s", version, msg)
+			assert.Contains(t, msg, `In effect: verb "get"'s own declaration. Ignored: verb "update"'s own declaration; the path item's declaration, inherited by "delete".`)
+		})
+	}
+}
+
+// Three inheriting verbs, listed in an order that is neither document order nor alphabetical, must be
+// grouped in verbsDescription order. A map-iteration regression would make this fail instead of flake.
+func TestInheritingVerbsAreGroupedInVerbsDescriptionOrder(t *testing.T) {
+	verbFindBy := Verb{Action: "findby", Method: "PATCH", Path: "/servers/{id}"}
+	for _, version := range []string{"2", "3"} {
+		t.Run("oas"+version, func(t *testing.T) {
+			spec := pathLevelDoc(version, "string", []string{"get", "put", "delete", "patch"}, map[string]string{"get": "integer"})
+			for i := 0; i < 20; i++ {
+				_, dups := buildPathLevelSpec(t, spec, []Verb{verbGet, verbDelete, verbUpdate, verbFindBy})
+				require.Len(t, dups, 1)
+				assert.Contains(t, dups[0].Error(), `Ignored: the path item's declaration, inherited by "delete", "update" and "findby".`)
+			}
 		})
 	}
 }

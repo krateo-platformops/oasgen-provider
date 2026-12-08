@@ -101,7 +101,7 @@ func TestPathLevelParameterOverriddenByOneVerbWarnsOnce(t *testing.T) {
 			msg := dups[0].Error()
 			t.Logf("rendered message (oas%s): %s", version, msg)
 			assert.Contains(t, msg, "disagree")
-			assert.Contains(t, msg, `verb "get"'s definition is the one in effect`, "get is first in verb order and its override wins")
+			assert.Contains(t, msg, `In effect: verb "get"'s own declaration`, "get is first in verb order and its override wins")
 		})
 	}
 }

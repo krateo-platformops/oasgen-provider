@@ -158,13 +158,50 @@ type ignoredDefinition struct {
 	diffs     []error
 }
 
-// definitionOf names a verb's definition the way the author will look for it: a verb that declared the
-// parameter owns it, a verb that inherited it never wrote one and the place to look is its path item.
-func definitionOf(action string, inherited bool) string {
-	if inherited {
-		return fmt.Sprintf("the definition %q inherits from its path item", action)
+// quotedList renders verb names as `"a"`, `"a" and "b"` or `"a", "b" and "c"`, in the order given.
+func quotedList(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = fmt.Sprintf("%q", n)
 	}
-	return fmt.Sprintf("verb %q's definition", action)
+	if len(q) == 1 {
+		return q[0]
+	}
+	return strings.Join(q[:len(q)-1], ", ") + " and " + q[len(q)-1]
+}
+
+// winnerDeclaration says which declaration is in effect and where it comes from.
+func winnerDeclaration(action string, inherited bool) string {
+	if inherited {
+		return fmt.Sprintf("the path item's declaration, which %q inherits", action)
+	}
+	return fmt.Sprintf("verb %q's own declaration", action)
+}
+
+// ignoredDeclarations describes the declarations that lost, as DECLARATIONS rather than per verb: every
+// verb-level loser is its own declaration, but all verbs that inherit from the path item share the ONE
+// path-item declaration, so it is described once with those verbs grouped. Order is deterministic: a
+// declaration appears where its first verb appears in verbsDescription, and its verbs keep that order
+// (pd.ignored is a slice appended in verb order; no map is iterated).
+func ignoredDeclarations(ignored []ignoredDefinition) string {
+	var parts []string
+	pathItemAt := -1
+	var inheriting []string
+	for _, ig := range ignored {
+		if !ig.inherited {
+			parts = append(parts, fmt.Sprintf("verb %q's own declaration", ig.action))
+			continue
+		}
+		if pathItemAt < 0 {
+			pathItemAt = len(parts)
+			parts = append(parts, "")
+		}
+		inheriting = append(inheriting, ig.action)
+	}
+	if pathItemAt >= 0 {
+		parts[pathItemAt] = "the path item's declaration, inherited by " + quotedList(inheriting)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // addParametersToSpec adds the parameters from all verbs to the schema.
@@ -485,11 +522,9 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 // duplicateParameterWarning renders ONE finding for a parameter name: the definition in effect, named once,
 // and every verb whose definition is ignored.
 func duplicateParameterWarning(pd *pendingDuplicate) SchemaGenerationError {
-	ignored := make([]string, 0, len(pd.ignored))
 	var diffs []error
 	seenDiff := map[string]bool{}
 	for _, ig := range pd.ignored {
-		ignored = append(ignored, definitionOf(ig.action, ig.inherited))
 		// Verbs that agree with each other disagree with the winner in the same way; say it once.
 		for _, d := range ig.diffs {
 			if !seenDiff[d.Error()] {
@@ -498,19 +533,15 @@ func duplicateParameterWarning(pd *pendingDuplicate) SchemaGenerationError {
 			}
 		}
 	}
-	verb := "is"
-	if len(ignored) > 1 {
-		verb = "are"
-	}
 	return SchemaGenerationError{
 		Path: "spec." + pd.name,
 		Code: CodeDuplicateParameter,
 		Message: fmt.Sprintf(
-			"parameter %q is defined by verbs that resolve to the same OAS document, with schemas that disagree (%v); "+
-				"the definitions are merged into one spec field and the winner is decided by the order of "+
-				"verbsDescription, so %s is the one in effect and %s %s ignored",
-			pd.name, errors.Join(diffs...), definitionOf(pd.winner.action, pd.winner.inherited),
-			strings.Join(ignored, " and "), verb),
+			"parameter %q is declared more than once in the same OAS document with schemas that disagree (%v); "+
+				"the declarations are merged into one spec field and the winner is decided by the order of "+
+				"verbsDescription. In effect: %s. Ignored: %s.",
+			pd.name, errors.Join(diffs...), winnerDeclaration(pd.winner.action, pd.winner.inherited),
+			ignoredDeclarations(pd.ignored)),
 		Got:      pd.ignored[0].schema,
 		Expected: pd.winner.schema,
 	}
