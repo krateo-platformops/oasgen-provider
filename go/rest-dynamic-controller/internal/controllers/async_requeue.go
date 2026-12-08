@@ -263,8 +263,11 @@ func (h *handler) driveAsyncRequeue(ctx context.Context, cs *clientSet, clientIn
 		// unstructured-runtime's handleObserve overwrites Ready with ObserveFailed on any error the handler
 		// returns (worker.go:649) -- so returning a bare error here would replace the Unavailable this
 		// branch just set and persisted with a generic "could not observe", which is both less accurate
-		// and, per core-provider's rollup, bucketed as CONVERGING rather than failed. A terminal async
-		// failure would present as an install still in progress, indefinitely.
+		// and ObserveFailed is one the rollup leaves UNEVALUATED, so a parent can read Ready=True/Available
+		// over this child, named only in the parent's Ready message and in
+		// status.unevaluatedChildren.notObserved (core-provider's cdc, childhealth.go:184-188 and :444-461,
+		// read 2026-12-08). Unavailable, by contrast, is classified failed by the cdc's own explicit arm, not
+		// by plumbing's terminal table (same file, read 2026-12-08), so preserving it is still strictly better.
 		//
 		// ReadyAssessed (unstructured-runtime v1.7.6, pkg/controller/ready.go:34) tells the runtime the
 		// handler owns Ready for this call: it then writes only Synced, from the error, and leaves Ready

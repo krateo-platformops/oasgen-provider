@@ -196,14 +196,16 @@ func assertDeleteDoesNotReach(t *testing.T, fset *token.FileSet, calls map[strin
 
 	// Observe SHOULD reach the 403 guard as of #436, via observeAuthorizationDenied. Asserted so the
 	// wiring cannot be silently removed: without it a permanent 403 on a read falls back to the runtime's
-	// generic ObserveFailed, which a composition rollup buckets as CONVERGING -- a credential that cannot
-	// read then presents as an install still in progress, indefinitely.
+	// generic ObserveFailed, which a composition rollup leaves UNEVALUATED -- a credential that cannot
+	// read then lets a parent read Ready=True/Available over it, the child named only in the parent's
+	// Ready message and in status.unevaluatedChildren.notObserved (core-provider's cdc,
+	// childhealth.go:184-188 and :444-461, read 2026-12-08).
 	//
 	// Only for that guard: an endpoint refusal on the OBSERVE path is a separate decision nobody has
 	// taken, and asserting it here would pin a behaviour that does not exist.
 	if slices.Contains(entryPoints, "stopOnAuthorizationDenied") {
 		require.True(t, reaches["Observe"],
 			"Observe no longer reaches %v, so a permanent 403 on a read is reported as a generic observe "+
-				"failure and rolls up as converging rather than failed (#436)", entryPoints)
+				"failure and rolls up as unevaluated rather than failed (#436)", entryPoints)
 	}
 }

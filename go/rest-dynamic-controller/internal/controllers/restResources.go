@@ -1422,9 +1422,12 @@ func (h *handler) waitOnUnresolvedPath(ctx context.Context, mg *unstructured.Uns
 // WHICH Ready condition survives it.
 //
 // Without this, unstructured-runtime's handleObserve writes Ready=Unknown/ObserveFailed (worker.go:649),
-// which per core-provider's rollup buckets as CONVERGING -- so a credential that cannot read presents as an
-// install still in progress, indefinitely, and the installer's gate (strict on False/<anything>) never
-// emits a dependent. With it, the CR keeps AuthorizationDenied, which the rollup reads as failed.
+// which core-provider's rollup leaves UNEVALUATED -- so a parent can read Ready=True/Available over a child
+// that cannot read, the child named only in the parent's Ready message and in
+// status.unevaluatedChildren.notObserved (core-provider's cdc, childhealth.go:184-188 and :444-461, read
+// 2026-12-08); that is deliberate there, so an apiserver blip on one child does not hold its parent back.
+// The installer's gate (strict on False/<anything>) has no False to act on either. With the guard, the CR
+// keeps AuthorizationDenied, which the rollup reads as failed.
 //
 // Reuses stopOnAuthorizationDenied for the whole recording path -- condition, event, log and the status
 // write -- so the two cannot describe the same refusal differently. Its FALSE return is the safe fallback
