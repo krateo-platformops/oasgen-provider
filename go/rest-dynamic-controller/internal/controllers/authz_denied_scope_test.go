@@ -199,7 +199,8 @@ func assertDeleteDoesNotReach(t *testing.T, fset *token.FileSet, calls map[strin
 	// generic ObserveFailed, which a composition rollup leaves UNEVALUATED -- a credential that cannot
 	// read then lets a parent read Ready=True/Available over it, the child named only in the parent's
 	// Ready message and in status.unevaluatedChildren.notObserved (core-provider's cdc,
-	// childhealth.go:184-188 and :444-461, read 2026-12-08).
+	// childhealth.go, read 2026-12-08: krateoEval returns childUnevaluated with causeNotObserved, and
+	// rollupManagedChildrenFrom's green arm, availableMessage, names it).
 	//
 	// Only for that guard: an endpoint refusal on the OBSERVE path is a separate decision nobody has
 	// taken, and asserting it here would pin a behaviour that does not exist.

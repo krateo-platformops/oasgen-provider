@@ -15,8 +15,9 @@ import (
 // the generic ObserveFailed (worker.go:649) -- which a composition rollup leaves UNEVALUATED, so a parent
 // can read Ready=True/Available over a child whose async operation failed terminally, the child named only
 // in the parent's Ready message and in status.unevaluatedChildren.notObserved (core-provider's cdc,
-// childhealth.go:184-188 and :444-461, read 2026-12-08). Unavailable is read as failed by the cdc's own
-// explicit arm.
+// childhealth.go, read 2026-12-08: krateoEval returns childUnevaluated with causeNotObserved, and
+// rollupManagedChildrenFrom's green arm, availableMessage, leaves the parent Available). Unavailable is read
+// as failed by the cdc's own explicit arm.
 //
 // WHY THIS IS A SOURCE-LEVEL TEST AND WHAT THAT COSTS, stated rather than glossed. Driving
 // driveAsyncRequeue behaviourally needs a clientSet, a client info, a seeded async record and a vendor
@@ -123,5 +124,5 @@ func TestEveryErrorReturnInTheAsyncFailureBranchIsReadyAssessed(t *testing.T) {
 			"controller.ReadyAssessed. That branch has already set and persisted Ready=Unavailable, and an "+
 			"unwrapped error makes the runtime overwrite it with ObserveFailed -- which the rollup "+
 			"leaves unevaluated, so a parent can read green over a terminal async failure (core-provider's cdc, "+
-			"childhealth.go:184-188 and :444-461, read 2026-12-08)", unwrapped)
+			"childhealth.go, rollupManagedChildrenFrom's green arm, availableMessage, read 2026-12-08)", unwrapped)
 }

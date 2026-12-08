@@ -1424,8 +1424,9 @@ func (h *handler) waitOnUnresolvedPath(ctx context.Context, mg *unstructured.Uns
 // Without this, unstructured-runtime's handleObserve writes Ready=Unknown/ObserveFailed (worker.go:649),
 // which core-provider's rollup leaves UNEVALUATED -- so a parent can read Ready=True/Available over a child
 // that cannot read, the child named only in the parent's Ready message and in
-// status.unevaluatedChildren.notObserved (core-provider's cdc, childhealth.go:184-188 and :444-461, read
-// 2026-12-08); that is deliberate there, so an apiserver blip on one child does not hold its parent back.
+// status.unevaluatedChildren.notObserved (core-provider's cdc, childhealth.go, read 2026-12-08: krateoEval
+// returns childUnevaluated with causeNotObserved; rollupManagedChildrenFrom's green arm, availableMessage,
+// names it); that is deliberate there, so an apiserver blip on one child does not hold its parent back.
 // The installer's gate (described as strict on False/<anything>; that premise is not verified in this
 // repository) has no False to act on either. With the guard, the CR
 // keeps AuthorizationDenied, which the rollup reads as failed.

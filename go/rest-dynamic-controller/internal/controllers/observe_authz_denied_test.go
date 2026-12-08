@@ -24,8 +24,9 @@ import (
 // error, so the runtime wrote Ready=Unknown/ObserveFailed over it (worker.go:649) -- a reason a composition
 // rollup leaves UNEVALUATED rather than failed. A credential that cannot read therefore let a parent read
 // Ready=True/Available over it, the child named only in the parent's Ready message and in
-// status.unevaluatedChildren.notObserved (core-provider's cdc, childhealth.go:184-188 and :444-461, read
-// 2026-12-08), and the installer's gate (described as strict on False/<anything>; that premise is not
+// status.unevaluatedChildren.notObserved (core-provider's cdc, childhealth.go, read 2026-12-08: krateoEval
+// returns childUnevaluated with causeNotObserved; rollupManagedChildrenFrom's green arm, availableMessage,
+// names it), and the installer's gate (described as strict on False/<anything>; that premise is not
 // verified in this repository) had no False to act on (#436).
 //
 // THE ASSERTION IS ON THE PERSISTED CONDITION, NOT ON THE WRAP, and that is deliberate: there are TWO
