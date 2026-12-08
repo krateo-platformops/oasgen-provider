@@ -12,8 +12,12 @@ import (
 
 // The OutcomeFailed branch of driveAsyncRequeue sets Ready=Unavailable and PERSISTS it, then returns an
 // error. Without a ReadyAssessed wrap, unstructured-runtime's handleObserve replaces that Unavailable with
-// the generic ObserveFailed (worker.go:649) -- which a composition rollup buckets as CONVERGING, so a
-// terminal async failure presents as an install still in progress, indefinitely.
+// the generic ObserveFailed (worker.go:649) -- which a composition rollup leaves UNEVALUATED, so a parent
+// can read Ready=True/Available over a child whose async operation failed terminally, the child named only
+// in the parent's Ready message and in status.unevaluatedChildren.notObserved (core-provider's cdc,
+// childhealth.go, read 2026-12-08: krateoEval returns childUnevaluated with causeNotObserved, and
+// rollupManagedChildrenFrom's green arm, availableMessage, leaves the parent Available). Unavailable is read
+// as failed by the cdc's own explicit arm.
 //
 // WHY THIS IS A SOURCE-LEVEL TEST AND WHAT THAT COSTS, stated rather than glossed. Driving
 // driveAsyncRequeue behaviourally needs a clientSet, a client info, a seeded async record and a vendor
@@ -118,6 +122,7 @@ func TestEveryErrorReturnInTheAsyncFailureBranchIsReadyAssessed(t *testing.T) {
 	require.Empty(t, unwrapped,
 		"async_requeue.go lines %v return an error AFTER the persist WITHOUT "+
 			"controller.ReadyAssessed. That branch has already set and persisted Ready=Unavailable, and an "+
-			"unwrapped error makes the runtime overwrite it with ObserveFailed -- which rolls up as "+
-			"converging, so a terminal async failure reads as an install still in progress", unwrapped)
+			"unwrapped error makes the runtime overwrite it with ObserveFailed -- which the rollup "+
+			"leaves unevaluated, so a parent can read green over a terminal async failure (core-provider's cdc, "+
+			"childhealth.go, rollupManagedChildrenFrom's green arm, availableMessage, read 2026-12-08)", unwrapped)
 }

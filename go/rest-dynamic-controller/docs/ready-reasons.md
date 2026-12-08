@@ -80,8 +80,8 @@ reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready r
   Typical causes: one reason with two real remedies in different classes (`CreateFailed`: change the
   allowlist, which is `outside`, or name a permitted host in the definition, which is `spec`), and a cause the
   reason does not constrain (`ObserveFailed`, `ReconcileError`).
-* `Unavailable` is `controller` (converging) although plumbing's terminal table still lists it as terminal
-  until the switch ships.
+* `Unavailable` is `controller` (converging). It was removed from plumbing's terminal table in v1.132.0
+  (plumbing#281); a plumbing older than that still lists it as terminal.
 
 ## `verdict` (no longer a JSON key on a `reasons` row)
 

@@ -44,8 +44,8 @@ const (
 	//
 	// THIS LITERAL IS A CROSS-REPO CONTRACT. core-provider's cdc rollup keys an arm on this exact string
 	// (core-provider#619) to map an affected composition to `childFailed` NAMED, rather than letting it
-	// fall to the converging default at childhealth.go:1362 -- which reported `Creating` forever for a
-	// state that is not converging.
+	// fall to the converging default (krateoEval's `default:` arm; core-provider's cdc, childhealth.go, read
+	// 2026-12-08) -- which reported `Creating` forever for a state that is not converging.
 	//
 	// SO A RENAME IS A BREAKING CHANGE FOR A REPO THAT DOES NOT BUILD AGAINST US. Their arm matches the
 	// reason only, and they pass our message through verbatim beside the child, deliberately -- the
@@ -593,7 +593,8 @@ func NoIdentifierRecorded(detail string) metav1.Condition {
 // Confirmed by the core-provider session from their own code, at their canonical ref
 // (kp/main; note their `origin` is a stale fork, so a reader checking this must name the remote):
 //
-//	childhealth.go:1044   case status == "True" && reason == "AssumedUpToDate": -> childUnevaluated
+//	childhealth.go        krateoEval, case status == "True" && reason == "AssumedUpToDate": -> childUnevaluated
+//	                      with cause causeAssertedReady (read 2026-12-08, no line number: they drift)
 //	                      pinned by assumeduptodate_test.go
 //	FIRST SERVED BY        core-provider 2.13.104
 //	ON 2.13.103 AND EARLIER it falls through the generic `status == "True"` arm to childHealthy --
