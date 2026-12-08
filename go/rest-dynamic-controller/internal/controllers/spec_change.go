@@ -493,3 +493,52 @@ func (h *handler) specChangeScopeFor(ctx context.Context, cs *clientSet, res *ge
 	}
 	return sc
 }
+
+// updateCarriesNoEditedField reports whether the update that is about to run cannot carry ANY spec edit
+// since the last applied digest, so the write would send a body with nothing of the edit in it (issue 1224).
+//
+// WHY THE PREDICATE IS "NOT CARRIED" AND NOT "OUTSIDE compareScope". The runtime dispatches a spec edit
+// straight to Update, with no Observe in between, so the comparison's verdict is not available here, and
+// asking Observe to run first would STOP the write of every field the vendor does not echo (a write-only
+// password, a masked token): the comparison skips a key absent from the response, so such an edit reads
+// "up to date" and nothing would ever send it. What an update can send is exactly what updateCarriedField
+// says, so a field it does not carry cannot be applied by this write whatever the comparison thinks of it.
+// A carried field, covered or not, keeps its write.
+//
+// ONLY WHEN THE EDIT IS THE WHOLE REASON TO WRITE. Each of these means another reason may exist, so the
+// answer is false and the write proceeds exactly as before:
+//   - no recorded digest, or no changed field: nothing says this is an edit.
+//   - the drift signature annotation is present: an Observe found drift and queued this update, and a drift
+//     in a carried field is not visible in the digests. Suppressing it would repeat forever.
+//   - a resolver source is in scope: a rotation is not a spec change either (#598).
+//
+// NOTHING IS ADOPTED. The caller returns before recordAppliedSpec, so the digest keeps the value it had and
+// the edit stays visible: the Observe the runtime schedules after any update (or the next resync) runs
+// assessSpecChange and reports Ready=False/SpecChangeOutsideCompareScope for a field no comparison covers,
+// or adopts it when the comparison does cover it -- the same verdicts the write used to be followed by.
+func (h *handler) updateCarriesNoEditedField(ctx context.Context, cs *clientSet, res *getter.Resource, mg *unstructured.Unstructured) bool {
+	if !declaresUpdate(res) || res.UpdateApiRef != nil {
+		return false
+	}
+	if mg.GetAnnotations()[annotationDriftSignature] != "" {
+		return false
+	}
+	rec, ok := recordedSpecDigests(mg)
+	if !ok {
+		return false
+	}
+	changed := changedSpecFields(rec, specFieldDigests(mg))
+	if len(changed) == 0 {
+		return false
+	}
+	if _, inScope, err := h.resolverDigestNow(ctx, res, mg); err != nil || inScope {
+		return false
+	}
+	carried := h.updateCarriedField(ctx, cs, res)
+	for _, f := range changed {
+		if carried(f) {
+			return false
+		}
+	}
+	return true
+}

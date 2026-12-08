@@ -2215,6 +2215,16 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		return err
 	}
 
+	// A SPEC EDIT NO UPDATE FIELD CAN CARRY IS NOT SENT (issue 1224). The runtime dispatches a spec edit
+	// straight here, so this is where it is judged; see updateCarriesNoEditedField for why the test is
+	// "carried" and not "outside compareScope", and what is deliberately left to Observe. Returning here,
+	// before the applied digest is recorded, is what keeps the edit visible: Observe reports it.
+	if h.updateCarriesNoEditedField(ctx, cs, &clientInfo.Resource, mg) {
+		log.Info("Not sending an update: every spec field edited since the last applied digest is one the update verb cannot carry",
+			"kind", mg.GetKind(), "name", mg.GetName())
+		return nil
+	}
+
 	// If update is delegated to a RESTAction, invoke the re-apply sequence instead of the update verb (it
 	// forwards the whole spec — the desired state — and must be idempotent), project any composed result,
 	// and return.
