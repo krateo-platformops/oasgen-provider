@@ -66,7 +66,7 @@ func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
 // the runtime constructs are named in _inheritedFrom, not rows); the completeness test derives the same
 // number from the code, so this literal is a second, independent pin.
 const (
-	wantReadyRows    = 16
+	wantReadyRows    = 17
 	wantNonReadyRows = 13
 	wantUndetermined = 11
 	wantInherited    = 12
@@ -302,10 +302,10 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 			t.Errorf("_undetermined[%s] must start with \"undetermined: \" and give one sentence of why", k)
 		}
 	}
-	// DENOMINATOR: 4 True rows, 25 non-True rows, of which 14 carry a derived value and 11 are undetermined.
+	// DENOMINATOR: 4 True rows, 26 non-True rows, of which 15 carry a derived value and 11 are undetermined.
 	// (Before the runtime's rows left the file: 8, 37, 20 and 17.)
-	if trueRows != 4 || nonTrue != 25 || withClearsBy != 25-wantUndetermined || undet != wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 25, %d, %d", trueRows, nonTrue, withClearsBy, undet, 25-wantUndetermined, wantUndetermined)
+	if trueRows != 4 || nonTrue != 26 || withClearsBy != 26-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 26, %d, %d", trueRows, nonTrue, withClearsBy, undet, 26-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}
@@ -342,6 +342,7 @@ func TestDecidedClearsByValues(t *testing.T) {
 		"Ready/CreateUnreachable":             "spec",
 		"Ready/CorrelationTokenMissing":       "spec",
 		"Ready/AuthorizationDenied":           "outside",
+		"Ready/PaginationDeclarationInvalid":  "spec",
 		"Synced/AuthorizationDenied":          "outside",
 		"Ready/CreateFailed":                  "undetermined",
 	}

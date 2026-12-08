@@ -128,6 +128,7 @@ func rdcConstructors() map[string][]metav1.Condition {
 		"CreateFailed":                   {CreateFailed("x")},
 		"UpdateFailed":                   {UpdateFailed("x")},
 		"AuthorizationDenied":            {AuthorizationDenied("create")},
+		"PaginationDeclarationInvalid":   {PaginationDeclarationInvalid("x")},
 		"Observed":                       {Observed()},
 		"NotObserved":                    {NotObserved("x")},
 		"ResolverDigestRecorded":         {ResolverDigestRecorded()},
@@ -434,7 +435,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 
 	// ---- Non-empty floor on the discovered set. A check that finds its own targets reports CLEAN when it
 	// finds none, and a half-dead arm shrinks `want` silently. Floor basis: the table documents 45 reasons
-	// today (16 Ready + 11 non-Ready here, 12 + 6 inherited); 30 is two thirds of that, so the arms must
+	// today (17 Ready + 11 non-Ready here, 12 + 6 inherited); 30 is two thirds of that, so the arms must
 	// still be broadly alive, yet adding or retiring a few reasons never touches it. The floor is a minimum
 	// on the INSTRUMENT, not an expected count: the exact set is checked by identity below.
 	const discoveredFloor = 30
@@ -580,6 +581,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		"Ready/ResourceNotUpToDate":           "converging",
 		"Ready/DispatchedButNotObserved":      "failed",
 		"Ready/CorrelationTokenMissing":       "failed",
+		"Ready/PaginationDeclarationInvalid":  "failed",
 		"Ready/Pending":                       "converging",
 	}
 	for k, v := range pinned {

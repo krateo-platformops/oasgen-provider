@@ -1,6 +1,7 @@
 package pagination
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -33,8 +34,44 @@ type Paginator interface {
 	Next(p Page) (PageResult, error)
 }
 
+// DeclarationError marks a paginator failure that comes from what the RestDefinition DECLARES, as opposed
+// to what one response happened to contain. It is the line between two classes of Indeterminate:
+//
+//   - declaration errors (this type): the same declaration refuses identically on every pass, whatever
+//     the server returns. Only an edit to the RestDefinition clears it (clearsBy: spec). These are
+//     NewPaginator refusing a block, and the page-count-posing-as-a-total contradiction (issue 1248),
+//     which is proven by the declared field itself disagreeing with the pages it was declared to count.
+//   - walk outcomes (NOT this type): a declared header absent from one response, a body path that does
+//     not parse on one page, maxPages exhausted. The next pass may see a different response or a larger
+//     collection, so calling the declaration wrong would be a guess.
+//
+// Both classes yield the Indeterminate verdict, so a consumer must key on this type and never on the
+// verdict. It is carried in the error chain, so errors.As finds it through any %w wrapping.
+type DeclarationError struct {
+	Err error
+}
+
+func (e *DeclarationError) Error() string { return e.Err.Error() }
+func (e *DeclarationError) Unwrap() error { return e.Err }
+
+// IsDeclarationError reports whether err is, or wraps, a DeclarationError.
+func IsDeclarationError(err error) bool {
+	var de *DeclarationError
+	return errors.As(err, &de)
+}
+
 // NewPaginator is a factory that returns the correct paginator based on config.
+//
+// Every error it returns is a DeclarationError: it inspects nothing but the declaration.
 func NewPaginator(config *getter.Pagination) (Paginator, error) {
+	pg, err := newPaginator(config)
+	if err != nil {
+		return nil, &DeclarationError{Err: err}
+	}
+	return pg, nil
+}
+
+func newPaginator(config *getter.Pagination) (Paginator, error) {
 	if config == nil {
 		return nil, nil // No pagination configured
 	}
