@@ -26,6 +26,155 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-08 — 1.12.0
+
+**Four rest-dynamic-controller changes to what the controller reports and what it sends, and two generator
+tightenings.** The headline is a condition that was answering a narrower question than its name invited:
+`UpdateBodyComplete` read `True` on an update body that was missing a whole top-level section. Two of the
+generator changes **add findings on definitions that generate cleanly today** — issue 1219's is a deliberate
+tightening, so a definition that passed 1.11.0 may warn here. Nothing in this release refuses a definition
+that generated before.
+
+### `UpdateBodyComplete` is not `True` while a spec field is unsendable (issue 1213, PR #1227)
+
+A consumer measured 1.11.0 on a kind whose update schema omits a whole top-level spec section. The PUT body
+carried only `metadata`; every leaf under `properties` had been in the POST and was absent from the update.
+The condition read:
+
+```
+type=UpdateBodyComplete  status=True  reason=UpdateBodyComplete
+message: "0 of 5 request-body paths were pruned from the last update"
+```
+
+Both halves are true about the subject the code actually examines and misleading as the answer to the
+question the name asks. `Inspected` counts paths in the **assembled** body, so "0 of 5" describes the
+surviving `metadata` subtree, not the spec. The whole `properties` section was never assembled, so the prune
+layer had nothing to report and correctly reported nothing.
+
+**1.8.3 was silent on this kind and 1.11.0 asserted green.** Adding a reporting channel made it worse:
+silence gives an operator nothing, a false green gives them a wrong answer.
+
+`UpdateBodyComplete` now reads `False` with reason `UpdateBodyFieldsUnsendable` when a sendability defect is
+known on the same resource. The message names the fields and points at the `RequestBodyAddressable`
+condition. `Inspected` is unchanged, and the pruned, prune-disabled and nothing-inspected arms are
+untouched.
+
+**This is the first coupling between the prune reporter and the sendability reporter**, which were separate
+by design because the two have different lifetimes. The coupling runs in one direction only:
+`pruneConditionFor` receives the sendability result as a value, and `RequestBodyAddressable` never reads the
+prune condition back, so suppressing one report cannot suppress the other. The comment in `condition.go`
+that recorded the separation now records the coupling and its direction.
+
+The guard that makes this readable is `TestUpdateBodyCompleteStillReadsTrueWhenNothingIsUnsendableAndNothingPruned`:
+a kind with nothing unsendable and nothing pruned still reads `True`. A gate that was too broad would make
+the condition useless for every healthy kind, and that arm is what fails if it is.
+
+> `Note (2026-12-08)` — a peer census across two providers puts the prevalence at 2 kinds of 12 and 3 of 25.
+> In the same census, 24 of 51 paths were **nested** objects omitted under a top-level key the update does
+> carry; those are pruned and announced correctly by path and are not affected by this change. The boundary
+> is whether the **top-level key** reaches the update body, not whether the omitted thing is an object.
+
+### A spec field the update has no destination for is reported (issue 1213, PR #1221)
+
+A new condition type, `RequestBodyAddressable`, with reason `SpecFieldNotSendable`, naming the top-level spec
+fields an update body has no destination for and the number of paths inspected. It is built in
+`unsendable_announce.go` and is deliberately **not** a reason on `UpdateBodyComplete`: the two have different
+lifetimes. Its message quotes field **names** only — the list is formatted from a `[]string` of names, so no
+value is ever in scope to echo.
+
+This shipped before PR #1227 above, which means a release carrying only this change would have reported
+`RequestBodyAddressable=False` and `UpdateBodyComplete=True` on the same object at once. Both are in 1.12.0,
+so that state does not reach a release.
+
+### An update that cannot carry the edited spec fields is not sent (issue 1224, PR #1226)
+
+An edit to a spec field outside the configured `compareScope` still dispatched a PATCH, and the body carried
+only values the vendor already had — a write with no effect, and a reconcile the kind did not need.
+
+`handler.updateCarriesNoEditedField` now suppresses the write when **every** changed top-level field fails
+`updateCarriedField`. A mixed edit still writes, because one carried field fails the "every" test.
+Suppression also requires a recorded digest, at least one changed top-level field, no
+`krateo.io/drift-signature` annotation, no resolver source in scope, an update verb present, and no
+`UpdateApiRef`. `updateCarriedField` treats unknown as **carried**, which is the safe direction: an
+unreadable schema produces a write, not a silence.
+
+An uncarried field that is in scope and really differs is still found by the observe's drift check, which
+queues its own update, so no write is lost.
+
+> `Note (2026-12-08)` — the decision recorded on issue 1224 reads "outside `compareScope` **and** not
+> carried"; what shipped is "not carried" alone. The scope half needs the vendor's response, which `Update`
+> does not have — it is dispatched on a spec change, not after a read — so attaching it would have meant
+> either an unrequested GET on every update or carrying a stale verdict. The deviation and its reasoning are
+> recorded on the issue.
+
+The control that makes the predicate readable is
+`TestAnEditToAWriteOnlyFieldTheUpdateCarriesIsStillWrittenUnderFullSpec`: it edits a field the vendor never
+returns, under the default `fullSpec`, and asserts a real `httptest` vendor receives exactly one PUT carrying
+the new value. **That arm is the regression that sank the first approach to this issue.** Mapping `CRUpdated`
+to `Observe` would have stopped a write-only field's edit being sent at all — no write, no condition, and no
+way for an operator to know — reinstating issue 1050.
+
+### A conflicted status write is retried by refetching and re-applying the caller's intent (PR #1216)
+
+`tools.UpdateStatus` already surfaced a 409 as `ErrStatusConflict`, but this module had no retry policy, so a
+conflicting status write was lost and the condition the reconcile had computed never reached the object.
+
+`handler.updateStatusRetrying` re-fetches the object on `ErrStatusConflict`, re-applies only what the caller
+set — the named conditions and the handler-owned status fields it derived — onto the fresh object, and writes
+again, to a bound of 3 writes in total. Past the bound it returns the last error, still wrapping
+`ErrStatusConflict`, which the runtime defers.
+
+22 of the 25 status-write sites move to it. `stopOnEndpointRefusal`, `waitOnUnresolvedPath` and
+`stopOnAuthorizationDenied` keep calling `tools.UpdateStatus` directly, because each observes the conflict in
+order to defer a classification.
+
+> `Note (2026-12-08)` — this handles a status write that **conflicts**. A peer asked whether it closes their
+> report of a status write that **fails**, of which a conflict is one cause; it closes the conflict-caused
+> subset only, and should not be described as closing the wider case.
+
+### A findby is a recovery route only on positive evidence of identity (issue 1219, PR #1222)
+
+**A deliberate tightening: it adds findings on definitions that generate cleanly today.**
+
+Item 4 of the issue 1192 detector inferred a recovery route from an **absence** — a findby binding a spec
+field that no update body carries. A sort or filter parameter satisfies that. Since 1.9.0 stopped
+auto-filling findby query parameters, every such parameter is an explicit binding, so declaring an ordering
+was enough to silence the warning for the whole kind.
+
+A findby now counts as a route only on positive evidence: it must also be able to **recognise** the object by
+a declared identifier that no update carries. That reuses `matchability()` — the verdict must be `CanMatch` —
+plus a carriage check under the findby's own `identifiersMatchPolicy`. No parameter name and no schema field
+name is consulted.
+
+**Issue 1223 is open and ships in 1.13.0, not here.** A findby whose 200 response is a single object is
+unwrapped to that object's one array property, so its `matchability()` verdict is `CannotMatch` and this
+detector will warn on such a kind. One test arm added by this PR records that dependency explicitly. The
+matching fix is held to its own release because it changes matching behaviour, and a behaviour change bundled
+with report fixes is one nobody reads the note for.
+
+### A `dependentLookup`'s path is checked against its own document, and its `oasPath` is wired (issue 1215, PR #1220)
+
+`types.go` claimed generation checks that a lookup's path exists under its method. **No such check existed:**
+`errors.go` had no code for it, and a lookup's `oasPath` was copied into the domain type and read by nothing.
+
+`ValidateLookupPaths` now refuses a lookup whose path, or whose method on that path, is absent from the
+lookup's **own** document, under a new code `LookupPathNotFound` (`CodeLookupNotFound` is the separate
+resolver-name check), and returns a checked/declared denominator. `DocumentSet` gains per-lookup overrides
+keyed by lookup name, built in both the render server and the controller.
+
+The severity follows the principle now written in `ValidateLookupPaths`'s doc: **refuse when a failure would
+be silent, warn when it would be loud.** A missing lookup path fails `runOneLookup` loudly, so it is a
+warning, like a verb's path. A lookup that declares `oasPath` but has no entry in the document set is a
+construction error and now returns an error rather than silently falling back to the default document. A
+missing override document remains the existing "no document supplied for oasPath" error, not the new path
+error. The `types.go` comment now describes what is actually checked.
+
+### Audit tooling for findby resolution and exposure (PRs #1212, #1214)
+
+Repository tooling under `hack/`, not shipped in either image. `findby-resolution` audits `oasPath` and
+verb-path resolution across a corpus; the findby-exposure run now **refuses** when it finds no findby verb at
+all, so a run that silently examined nothing can no longer be read as a clean result.
+
 ## 2026-12-07 — 1.11.0
 
 **One generation warning is added, one 1.10.0 warning stops firing falsely, and two rest-dynamic-controller
