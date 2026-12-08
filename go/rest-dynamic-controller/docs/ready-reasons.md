@@ -52,14 +52,14 @@ reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready r
   `Synced/ManagementPolicyInvalid`, `Synced/DeletionPolicyInvalid`). The two sets are separate on purpose, so
   the completeness test can tell a missing Ready row from a missing Synced row. Ownership is one file per
   writer, not a property of which section the validator reads, so `_nonReadyRows` (still outside v1) holds
-  only this repo's 11 rows. The completeness
+  only this repo's 12 rows. The completeness
   test needs them to compare against the code, and a cross-repo registry ignores them, so they are not
   counted twice under two writers.
 * `reasons` is **Ready-only by definition**: a consumer may reject any row in it whose `type` is not `Ready`
-  (16 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`; 11 rows)
+  (16 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`, `RequestBodyAddressable`; 12 rows)
   lives in `_nonReadyRows` with the same key shape and its real `type`, so that a later schema version that
   admits non-Ready types is a move and not a rewrite. The census test reads both sections.
-* `clearsBy` is present if and only if `status != "True"` (23 rows across both sections). Six values, anything
+* `clearsBy` is present if and only if `status != "True"` (24 rows across both sections). Six values, anything
   else is rejected; the first four and `deliberate` are shared with every other writer's file:
   * `controller`: a later pass can clear it with nothing else changing (retries, backoff, convergence).
   * `spec`: needs an edit to a Krateo object's spec, this object or one it is defined by (a RestDefinition
@@ -211,7 +211,7 @@ expectation from `clearsBy`**: the test compares against plumbing's table.
 
 A parent rolling up child health reads the child's `Ready` condition. A reason on any other type is
 invisible to it, whatever it says. `Observed` (`ResponseObtained`, `NoResponseBody`),
-`ResolverDigestRecorded` (`DigestRecorded`, `DigestFieldAbsent`), `UpdateBodyComplete` (the update-body prune report, issue 972: deliberately NOT on `Ready`, because a prune is a steady state and an unmapped not-True `Ready` reason holds a parent at Creating indefinitely) and every `Synced` row therefore have
+`ResolverDigestRecorded` (`DigestRecorded`, `DigestFieldAbsent`), `RequestBodyAddressable` (`SpecFieldNotSendable`, issue 1213: a spec field the update has no destination for; a steady state, so likewise never on `Ready`), `UpdateBodyComplete` (the update-body prune report, issue 972: deliberately NOT on `Ready`, because a prune is a steady state and an unmapped not-True `Ready` reason holds a parent at Creating indefinitely) and every `Synced` row therefore have
 verdict `unevaluated`. The same reason string can appear on two types with different meanings
 (`NoCreateVerbDeclared` and `AuthorizationDenied` are on both `Ready` and `Synced`; `ReconcilePaused` is
 `Ready=True` and `Synced=False`), so look up by `type` and `reason` together.

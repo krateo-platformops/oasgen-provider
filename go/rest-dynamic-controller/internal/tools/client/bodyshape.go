@@ -196,6 +196,19 @@ func (s *BodyShape) Prune(body map[string]interface{}) map[string]interface{} {
 // regardless of map iteration order or how many elements an array has. Issue 970 is the reason: a signature
 // built from something that progresses (a reported path, an index) resets itself and an edge-triggered
 // announcement then fires forever. Values are never recorded.
+// UnsendableReport names the top-level spec fields the UPDATE request has no destination for (issue 1213).
+//
+// It is NOT a prune result and is kept apart from PruneReport on purpose: the prune owns keys NESTED under a
+// top-level key that was assembled, and a field in no destination is never assembled, so no walk of the
+// assembled body can see it. Zero when the update does not apply or models no body.
+type UnsendableReport struct {
+	// Fields is sorted; nil when there are none.
+	Fields []string
+	// Inspected is how many top-level spec fields the check examined (the M of "N of M"). Zero means it
+	// examined nothing, and a reader must not take an empty Fields from a zero Inspected as a clean result.
+	Inspected int
+}
+
 type PruneReport struct {
 	// Removed is every key the prune dropped, by path. A dropped key whose value was an object is listed
 	// once at its own path, not once per descendant.

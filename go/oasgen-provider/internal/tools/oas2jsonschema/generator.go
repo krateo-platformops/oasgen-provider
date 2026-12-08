@@ -149,6 +149,10 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	// back to the object if that field changes (issue 1192).
 	generationWarnings = append(generationWarnings, g.warnObserveAddressedWithoutRecoveryRoute(specSchema)...)
 
+	// A top-level spec field the update operation has no destination for: served on the CR, never sent
+	// (issue 1213). Needs the finished spec, so it sits with the other spec-reading checks.
+	generationWarnings = append(generationWarnings, g.warnSpecFieldNotSendableByUpdate(specSchema)...)
+
 	// A request-direction fieldMapping whose inCustomResource names nothing the CR will carry (#458).
 	// Reported here, after BOTH schemas exist, because the source may be rooted at spec or at status and
 	// neither builder owns both -- the same reason the shadow check above sits here.

@@ -123,6 +123,13 @@ const (
 	// 1183 excludes (the update's own address). Non-fatal.
 	CodeObserveAddressedWithoutRecoveryRoute GenerationCode = "ObserveAddressedWithoutRecoveryRoute"
 
+	// CodeSpecFieldNotSendableByUpdate indicates that a top-level spec field (derived from the create body)
+	// has no destination in the update operation: not in its request body, not one of its parameters, and no
+	// fieldMapping on the update reads it. The field is served on the CR and never sent, and the update-body
+	// prune cannot report it because it only owns keys nested under a top-level key that was assembled
+	// (issue 1213). Non-fatal. The runtime counterpart is the RequestBodyAddressable condition.
+	CodeSpecFieldNotSendableByUpdate GenerationCode = "SpecFieldNotSendableByUpdate"
+
 	// CodeCreateUnreachableForActionOnlyKind reports the INVERSE of
 	// CodeIdentifierNotInFindByResponse (issue 629). For a kind whose create is its only write verb,
 	// unstructured-runtime queues a Create only on !ResourceExists, so the create is reachable

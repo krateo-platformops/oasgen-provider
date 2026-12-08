@@ -62,6 +62,11 @@ type CallInfo struct {
 	// on an update that sends a body. BodyShape is nil then, and this is what lets the build say "off" rather
 	// than leave a silence a reader cannot tell from "nothing was prunable" (issue 972).
 	PruneDisabled bool
+	// AddressedElsewhere is, for an UPDATE, the set of spec field names that another verb or an identifier
+	// consumes: a parameter of any other verb, a field another verb's mapping reads, an identifier. Such a
+	// field lives on the CR to ADDRESS the object, not to be updated, so having no destination in the update
+	// request is correct and must not be reported (issue 1213). Nil for every other action.
+	AddressedElsewhere text.StringSet
 }
 
 // bodyShaper is an OPTIONAL capability of a client, asserted rather than added to
@@ -104,12 +109,18 @@ func APICallBuilder(cli restclient.UnstructuredClientInterface, info *getter.Inf
 				}
 			}
 
+			var elsewhere text.StringSet
+			if action == apiaction.Update {
+				elsewhere = addressedElsewhere(cli, info, &descr)
+			}
+
 			callInfo := &CallInfo{
-				BodyShape:     shape,
-				PruneDisabled: pruneDisabled,
-				Path:          descr.Path,
-				Method:        descr.Method,
-				Action:        action,
+				AddressedElsewhere: elsewhere,
+				BodyShape:          shape,
+				PruneDisabled:      pruneDisabled,
+				Path:               descr.Path,
+				Method:             descr.Method,
+				Action:             action,
 				ReqParams: &RequestedParams{
 					Parameters: params, // Path parameters
 					Query:      query,
@@ -207,6 +218,10 @@ func BuildCallConfig(ctx context.Context, callInfo *CallInfo, mg *unstructured.U
 
 	// 3. Apply values from the main resource's spec (spec takes precedence over status in case of duplicates).
 	skipped, withheld := processFields(callInfo, specFields, reqConfiguration, mapBody)
+
+	// 3b. The spec fields the update has no destination for (issue 1213). Taken from the SPEC pass only: a
+	// status field in no destination is the normal case. A field a mapping reads is accounted for inside.
+	reqConfiguration.Unsendable = unsendableSpecFields(callInfo, specFields)
 
 	// 4. Apply values from the main resource's status
 	skippedStatus, withheldStatus := processFields(callInfo, statusFields, reqConfiguration, mapBody)
@@ -741,6 +756,121 @@ func unfilledFindByQuery(cfg *restclient.RequestConfiguration, withheld []string
 	}
 	sort.Strings(out)
 	return out
+}
+
+// addressedElsewhere collects the spec field names the verbs other than `self`, and the identifiers, consume
+// (see CallInfo.AddressedElsewhere). A verb whose parameters cannot be read contributes none: that can only
+// make the report louder for that verb's fields, never hide a field.
+func addressedElsewhere(cli restclient.UnstructuredClientInterface, info *getter.Info, self *getter.VerbsDescription) text.StringSet {
+	out := text.StringSet{}
+	for _, id := range info.Resource.Identifiers {
+		out.Add(id)
+	}
+	for i := range info.Resource.VerbsDescription {
+		v := &info.Resource.VerbsDescription[i]
+		if v.Action == self.Action && v.Method == self.Method && v.Path == self.Path {
+			continue
+		}
+		if params, query, headers, cookies, err := cli.RequestedParams(v.Method, v.Path); err == nil {
+			for _, set := range []text.StringSet{params, query, headers, cookies} {
+				for n := range set {
+					out.Add(n)
+				}
+			}
+		}
+		for f := range specRoots(v.FieldMapping, v.RequestFieldMapping) {
+			out.Add(f)
+		}
+	}
+	return out
+}
+
+// nonBodySpecFields are top-level spec keys that are CR plumbing, not request data, so having no destination
+// is correct for them. configurationRef points at the Configuration CR (definitiongetter reads it); reporting
+// it would fire on every kind that authenticates.
+var nonBodySpecFields = map[string]bool{"configurationRef": true}
+
+// hasDestination reports whether auto-population would put a top-level field of this name anywhere in the
+// request: path parameter, query, header, cookie or body. It is the set processFields tests, kept in one
+// place so the report cannot drift from the writer.
+func hasDestination(callInfo *CallInfo, field string) bool {
+	p := callInfo.ReqParams
+	return p.Parameters.Contains(field) || p.Query.Contains(field) || p.Headers.Contains(field) ||
+		p.Cookies.Contains(field) || p.Body.Contains(field)
+}
+
+// mappedSpecRoots returns the top-level spec fields any request-direction mapping on this verb reads. A
+// field a mapping reads reaches the request by an explicit instruction, under whatever name the author
+// chose, so it is not "never sent".
+func mappedSpecRoots(callInfo *CallInfo) map[string]bool {
+	return specRoots(callInfo.FieldMapping, callInfo.RequestFieldMapping)
+}
+
+func specRoots(fm []getter.FieldMappingItem, rfm []getter.RequestFieldMappingItem) map[string]bool {
+	roots := map[string]bool{}
+	add := func(src string) {
+		rest, ok := strings.CutPrefix(src, "spec.")
+		if !ok {
+			return
+		}
+		if i := strings.IndexAny(rest, ".["); i >= 0 {
+			rest = rest[:i]
+		}
+		if rest != "" {
+			roots[rest] = true
+		}
+	}
+	for _, m := range fm {
+		if m.InPath != "" || m.InQuery != "" || m.InBody != "" {
+			add(m.InCustomResource)
+		}
+	}
+	for _, m := range rfm {
+		add(m.InCustomResource)
+	}
+	return roots
+}
+
+// unsendableSpecFields reports the top-level spec fields set on the CR that the UPDATE request has no
+// destination for (issue 1213): not a path, query, header or cookie parameter, not in the update body's
+// top-level allowlist, and not read by a mapping. processFields has no else for such a field, so it is never
+// assembled, and the prune (which owns only keys nested under an assembled one) cannot see it.
+//
+// OBJECTS ONLY: a field whose value is an object with children (see the loop). UPDATE ONLY, and only when the update models a body (a non-empty allowlist): a bodyless or non-JSON update
+// has no allowlist to fall outside of, and calling every field unsendable there would be noise. A field the
+// update's schema DOES declare is not reported here even if a leaf inside it is dropped; that is the prune's.
+func unsendableSpecFields(callInfo *CallInfo, specFields map[string]interface{}) restclient.UnsendableReport {
+	if callInfo == nil || callInfo.Action != apiaction.Update || callInfo.ReqParams == nil || len(callInfo.ReqParams.Body) == 0 {
+		return restclient.UnsendableReport{}
+	}
+	mapped := mappedSpecRoots(callInfo)
+	var rep restclient.UnsendableReport
+	for field, value := range specFields {
+		if field == "" || nonBodySpecFields[field] {
+			continue
+		}
+		rep.Inspected++
+		// OBJECTS ONLY. A top-level object with children is composite state the CR claims to own, so
+		// "never sent" leaves it unreconcilable. A scalar with no destination is a create-time instruction
+		// (a template choice, an init flag) whose "never sent again" is correct behaviour.
+		//
+		// THIS TEST IS A STATEMENT ABOUT THIS RESOURCE: the CR's VALUE must be a non-empty map. The render half
+		// (oas2jsonschema) tests the DEFINITION's generated property instead, and differs on purpose: a CR that
+		// leaves the object empty gets the render warning and no condition, because the kind has the defect
+		// and this instance withholds nothing. Do not make one side match the other.
+		//
+		// ARRAYS ARE OUT OF SCOPE, INCLUDING A LIST OF OBJECTS, and that is a boundary rather than an
+		// oversight: the same hazard exists in principle, but no measured instance of it exists in any corpus,
+		// so widening needs its own evidence and its own controls.
+		if obj, ok := value.(map[string]interface{}); !ok || len(obj) == 0 {
+			continue
+		}
+		if !hasDestination(callInfo, field) && !mapped[field] && !callInfo.AddressedElsewhere.Contains(field) {
+			rep.Fields = append(rep.Fields, field)
+		}
+	}
+	sort.Strings(rep.Fields)
+	return rep
 }
 
 // processFields processes the given fields map (spec or status fields) and populates the request configuration accordingly.

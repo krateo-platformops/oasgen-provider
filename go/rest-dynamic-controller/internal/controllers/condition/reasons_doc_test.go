@@ -45,6 +45,7 @@ func TestEveryReasonAppearsInTheDoc(t *testing.T) {
 		ReasonUpdateBodyPruned,
 		ReasonUpdateBodyPruneDisabled,
 		ReasonUpdateBodyNothingInspected,
+		ReasonSpecFieldNotSendable,
 	}
 
 	doc := readReasonsDoc(t)
