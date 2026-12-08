@@ -140,7 +140,9 @@ func (a *libOASv2OperationAdapter) GetParameters() []ParameterInfo {
 		if _, overridden := seen[parameterKey(p.Name, p.In)]; overridden {
 			continue
 		}
-		params = append(params, convertV2Parameter(p))
+		info := convertV2Parameter(p)
+		info.InheritedFromPath = true
+		params = append(params, info)
 	}
 	return params
 }

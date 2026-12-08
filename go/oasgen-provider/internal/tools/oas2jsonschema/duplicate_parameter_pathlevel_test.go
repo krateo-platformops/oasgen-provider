@@ -14,6 +14,11 @@ import (
 // mockOperation.GetParameters returns a hand-built list, so the path-item merge in
 // libopenapi_adapter.go and libopenapi_v2_adapter.go would not run at all and a mock-based test of a
 // path-level declaration would pass while proving nothing.
+//
+// DO NOT "simplify" these fixtures into mocks. mockOperation.GetParameters() returns a hand-built list and
+// never runs either adapter, so the path-level merge (libopenapi_adapter.go and libopenapi_v2_adapter.go,
+// the loop over pathParams) does not happen at all: such a test passes while measuring only its own setup.
+// The verbosity of the real YAML is the point.
 
 // pathLevelDoc renders ONE document, ONE path, with a path-level `id` parameter of pathType. verbParams
 // maps a verb to the type of a verb-level `id` it declares itself (absent: it declares nothing).

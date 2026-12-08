@@ -138,6 +138,33 @@ type paramOrigin struct {
 	action string
 	doc    OASDocument
 	schema *Schema
+	// inherited is true when the contributing verb got the parameter from its path item rather than
+	// declaring it on the operation itself, so a message can say where the author should look.
+	inherited bool
+}
+
+// pendingDuplicate accumulates every same-document disagreement for ONE parameter name, so the warning
+// is emitted once per name after the loop rather than once per disagreeing verb.
+type pendingDuplicate struct {
+	name    string
+	winner  paramOrigin
+	ignored []ignoredDefinition
+}
+
+type ignoredDefinition struct {
+	action    string
+	inherited bool
+	schema    *Schema
+	diffs     []error
+}
+
+// definitionOf names a verb's definition the way the author will look for it: a verb that declared the
+// parameter owns it, a verb that inherited it never wrote one and the place to look is its path item.
+func definitionOf(action string, inherited bool) string {
+	if inherited {
+		return fmt.Sprintf("the definition %q inherits from its path item", action)
+	}
+	return fmt.Sprintf("verb %q's definition", action)
 }
 
 // addParametersToSpec adds the parameters from all verbs to the schema.
@@ -203,6 +230,12 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 	}
 	var pendingRemovalWarnings []pendingRemoval
 
+	// Same-document duplicate-parameter findings, keyed by parameter name and emitted after the loop (issue
+	// 1249). Emitting inside the loop compared every verb against the FIRST one recorded, so one real
+	// disagreement against N verbs that agree with each other produced N warnings for one defect.
+	var pendingDuplicates []*pendingDuplicate
+	pendingDuplicateByName := map[string]*pendingDuplicate{}
+
 	// Names the author has explicitly declared are not theirs to set. Used only to suppress the
 	// mapping-removal warning (#409): the declaration IS the acknowledgement, and the field is immutable
 	// so the author could not withdraw it even if the warning convinced them to.
@@ -256,18 +289,13 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 				// Identical declarations (an `id` path parameter on get, update and delete) produce no
 				// diffs and therefore no finding; only a real disagreement is reported.
 				if diffs := compareSchemas("spec."+param.Name, prior.schema, param.Schema, prior.action, verb.Action, g.generatorConfig); len(diffs) > 0 {
-					warnings = append(warnings, SchemaGenerationError{
-						Path: "spec." + param.Name,
-						Code: CodeDuplicateParameter,
-						Message: fmt.Sprintf(
-							"parameter %q is declared by verb %q and verb %q, which resolve to the same OAS document, "+
-								"with schemas that disagree (%v); the two definitions are merged into one spec field and the "+
-								"winner is decided by the order of verbsDescription, so verb %q's definition is the one in "+
-								"effect and verb %q's is ignored",
-							param.Name, prior.action, verb.Action, errors.Join(diffs...), prior.action, verb.Action),
-						Got:      param.Schema,
-						Expected: prior.schema,
-					})
+					pd := pendingDuplicateByName[param.Name]
+					if pd == nil {
+						pd = &pendingDuplicate{name: param.Name, winner: prior}
+						pendingDuplicateByName[param.Name] = pd
+						pendingDuplicates = append(pendingDuplicates, pd)
+					}
+					pd.ignored = append(pd.ignored, ignoredDefinition{action: verb.Action, inherited: param.InheritedFromPath, schema: param.Schema, diffs: diffs})
 				}
 			}
 			if prior, exists := uniqueParams[param.Name]; exists && prior.doc != verbDoc {
@@ -307,7 +335,7 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 				// Skipping the bookkeeping would have silently disabled that check for exactly the
 				// parameters this change touches.
 				if _, exists := uniqueParams[param.Name]; !exists {
-					uniqueParams[param.Name] = paramOrigin{action: verb.Action, doc: verbDoc, schema: param.Schema}
+					uniqueParams[param.Name] = paramOrigin{action: verb.Action, doc: verbDoc, schema: param.Schema, inherited: param.InheritedFromPath}
 
 					// SAY SO. This removal has been silent since 0.43.0, and the asymmetry was backwards:
 					// excludedSpecFields WARNS when it matches nothing -- a stanza doing no work is loud --
@@ -403,7 +431,7 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 					schema.Required = append(schema.Required, param.Name)
 				}
 
-				uniqueParams[param.Name] = paramOrigin{action: verb.Action, doc: verbDoc, schema: param.Schema}
+				uniqueParams[param.Name] = paramOrigin{action: verb.Action, doc: verbDoc, schema: param.Schema, inherited: param.InheritedFromPath}
 			}
 
 			// If the parameter is already present but optional in the base schema (e.g., in the request body schema) and it is required in a parameter definition (e.g., path parameter),
@@ -445,7 +473,47 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 		})
 	}
 
+	// The duplicate-parameter warnings, one per name (issue 1249). Deferred for the same reason as the
+	// removal warnings above: the full set of disagreeing verbs is only known once the loop has finished.
+	for _, pd := range pendingDuplicates {
+		warnings = append(warnings, duplicateParameterWarning(pd))
+	}
+
 	return requiredParameters, warnings, nil
+}
+
+// duplicateParameterWarning renders ONE finding for a parameter name: the definition in effect, named once,
+// and every verb whose definition is ignored.
+func duplicateParameterWarning(pd *pendingDuplicate) SchemaGenerationError {
+	ignored := make([]string, 0, len(pd.ignored))
+	var diffs []error
+	seenDiff := map[string]bool{}
+	for _, ig := range pd.ignored {
+		ignored = append(ignored, definitionOf(ig.action, ig.inherited))
+		// Verbs that agree with each other disagree with the winner in the same way; say it once.
+		for _, d := range ig.diffs {
+			if !seenDiff[d.Error()] {
+				seenDiff[d.Error()] = true
+				diffs = append(diffs, d)
+			}
+		}
+	}
+	verb := "is"
+	if len(ignored) > 1 {
+		verb = "are"
+	}
+	return SchemaGenerationError{
+		Path: "spec." + pd.name,
+		Code: CodeDuplicateParameter,
+		Message: fmt.Sprintf(
+			"parameter %q is defined by verbs that resolve to the same OAS document, with schemas that disagree (%v); "+
+				"the definitions are merged into one spec field and the winner is decided by the order of "+
+				"verbsDescription, so %s is the one in effect and %s %s ignored",
+			pd.name, errors.Join(diffs...), definitionOf(pd.winner.action, pd.winner.inherited),
+			strings.Join(ignored, " and "), verb),
+		Got:      pd.ignored[0].schema,
+		Expected: pd.winner.schema,
+	}
 }
 
 // reconcileParameterValidation merges a parameter's validation keywords into a body property of the same
