@@ -112,6 +112,31 @@ func TestGithubRepoExampleWarnsWithRemedy(t *testing.T) {
 		"premise: 1183 does not report the own-address shape, so this is not a duplicate")
 }
 
+// The remedy has a cost the warning must state: identifiers are immutable at admission in the shipped CRD, so
+// on a deployed kind adding the findby's key is refused (issue 1201). The sentence must sit between the
+// excludedSpecFields/additionalStatusFields remedy and the uniqueness precondition, both unchanged.
+func TestWithoutRecoveryWarningStatesIdentifiersImmutableCost(t *testing.T) {
+	ws := recoveryWarnings(t, githubRepoGen(t, nil))
+	require.Len(t, ws, 1)
+	msg := ws[0].Error()
+
+	const before = "(additionalStatusFields) so later calls bind it from there. "
+	const after = "The findby recovers the object only "
+	const cost = "refused at admission because identifiers are immutable"
+	assert.Contains(t, msg, cost)
+	assert.Contains(t, msg, "tracked in issue 1201")
+
+	b, a, c := strings.Index(msg, before), strings.Index(msg, after), strings.Index(msg, cost)
+	require.GreaterOrEqual(t, b, 0, "the fragment before the insertion is intact")
+	require.GreaterOrEqual(t, a, 0, "the fragment after the insertion is intact")
+	assert.Less(t, b, c, "the cost sentence follows the remedy fragment")
+	assert.Less(t, c, a, "the cost sentence precedes the uniqueness fragment")
+	assert.True(t, strings.HasPrefix(msg[b+len(before):], "On a kind that is already deployed"),
+		"the inserted sentence starts immediately after the before-fragment")
+	assert.True(t, strings.HasSuffix(msg[:a], "tracked in issue 1201. "),
+		"the inserted sentence ends immediately before the after-fragment")
+}
+
 // SILENT: examples/rdc-sample-resource. The get is addressed by {id}, which the example excludes from spec and
 // binds from status.
 func TestRdcSampleExampleIsSilent(t *testing.T) {

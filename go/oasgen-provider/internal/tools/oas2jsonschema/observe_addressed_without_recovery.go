@@ -184,7 +184,14 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 				"original object any more: there is no route back to it. This is true whether or not the vendor "+
 				"renames anything. Add a findby on a stable key (one the update does not change), and if the "+
 				"vendor owns that key, exclude it from spec (excludedSpecFields) and surface it in status "+
-				"(additionalStatusFields) so later calls bind it from there. The findby recovers the object only "+
+				"(additionalStatusFields) so later calls bind it from there. "+
+				"On a kind that is already deployed this is not an edit: the findby's key must be declared in "+
+				"identifiers, and adding a key to identifiers is refused at admission because identifiers are "+
+				"immutable, so it requires a delete-and-recreate migration of the kind. The excludedSpecFields "+
+				"and additionalStatusFields edits above are not refused -- it is specifically the identifiers "+
+				"key that cannot be added. A per-verb match set that makes this reachable without touching "+
+				"identifiers is tracked in issue 1201. "+
+				"The findby recovers the object only "+
 				"if its key identifies it UNIQUELY at the vendor: if two objects can share the key it may adopt "+
 				"a different object instead of recovering yours. If the address field genuinely never changes, "+
 				"this does not apply and the definition may be left as it is",
