@@ -242,8 +242,29 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 			want: MorePages,
 		},
 		{
+			// Moved off the first page: a full FIRST page whose length equals the declared total is the
+			// ambiguous case of issue 1248, and asserting Exhausted there asserted the defect. Full page,
+			// total 4 != 2 items, so the verdict comes from the arithmetic, not from a count.
 			name: "totalItems consumed by the pages fetched so far",
 			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
+				Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+			}),
+			page: Page{Body: []byte(`{"total_count":4}`), Items: items(2), Index: 1},
+			want: Exhausted,
+		},
+		{
+			name: "full first page whose length equals the declared total is ambiguous, so the walk probes",
+			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
+				Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+			}),
+			page: Page{Body: []byte(`{"total_count":2}`), Items: items(2)},
+			want: MorePages,
+		},
+		{
+			// Regression guard against over-refusing a correct declaration: the page is short, so the
+			// ambiguity condition must not fire and no probe is spent.
+			name: "short first page whose length equals the declared total is a complete reading",
+			cfg: pageNumberCfg(10, 10, &getter.PageNumberResponse{
 				Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
 			}),
 			page: Page{Body: []byte(`{"total_count":2}`), Items: items(2)},
@@ -258,11 +279,12 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 			want: MorePages,
 		},
 		{
+			// Moved to page two for the same reason as the row above (issue 1248).
 			name: "nested totalItems path, same dialect as async.poll.statusPath",
 			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
 				Body: &getter.PageNumberBodySignal{TotalItemsPath: "meta.pagination.total"},
 			}),
-			page: Page{Body: []byte(`{"meta":{"pagination":{"total":2}}}`), Items: items(2)},
+			page: Page{Body: []byte(`{"meta":{"pagination":{"total":4}}}`), Items: items(2), Index: 1},
 			want: Exhausted,
 		},
 		{
@@ -591,4 +613,73 @@ func TestMaxFindByPagesMatchesTheShippedCRD(t *testing.T) {
 		t.Fatalf("CRD admits maxPages up to %d but this loop walks at most %d: an author could configure "+
 			"a bound that a different, invisible one cuts short", int(got), MaxFindByPages)
 	}
+}
+
+// TestPageNumberAmbiguousTotalIsResolvedByTheNextPage covers the two-call resolution of issue 1248: a full
+// first page whose length equals the declared total is probed, and page two decides.
+func TestPageNumberAmbiguousTotalIsResolvedByTheNextPage(t *testing.T) {
+	cfg := func(maxPages int) *getter.PageNumberConfig {
+		return pageNumberCfg(maxPages, 2, &getter.PageNumberResponse{
+			Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+		})
+	}
+	first := Page{Body: []byte(`{"total_count":2}`), Items: items(2)}
+
+	t.Run("non-empty page two means the total is a page count", func(t *testing.T) {
+		p := NewPageNumberPaginator(cfg(10))
+		p.Init()
+		if got, err := p.Next(first); err != nil || got != MorePages {
+			t.Fatalf("first page: got %v, %v; want MorePages", got, err)
+		}
+		got, err := p.Next(Page{Body: []byte(`{"total_count":2}`), Items: items(2), Index: 1})
+		if got != Indeterminate || err == nil {
+			t.Fatalf("got %v, %v; want Indeterminate with an error", got, err)
+		}
+		for _, want := range []string{"total of 2", "first page held 2 items", "next page was non-empty", "page count"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q must contain %q", err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("empty page two confirms the total", func(t *testing.T) {
+		p := NewPageNumberPaginator(cfg(10))
+		p.Init()
+		if got, err := p.Next(first); err != nil || got != MorePages {
+			t.Fatalf("first page: got %v, %v; want MorePages", got, err)
+		}
+		got, err := p.Next(Page{Body: []byte(`{"total_count":2}`), Items: nil, Index: 1})
+		if err != nil || got != Exhausted {
+			t.Fatalf("got %v, %v; want Exhausted with no error", got, err)
+		}
+	})
+
+	t.Run("suspicion does not survive Init", func(t *testing.T) {
+		p := NewPageNumberPaginator(cfg(10))
+		p.Init()
+		if got, _ := p.Next(first); got != MorePages {
+			t.Fatalf("first page: got %v, want MorePages", got)
+		}
+		// A new walk begins without page two ever being judged. Its first page is short and complete; stale
+		// suspicion would misjudge it as a probe page and refuse it.
+		p.Init()
+		got, err := p.Next(Page{Body: []byte(`{"total_count":1}`), Items: items(1)})
+		if err != nil || got != Exhausted {
+			t.Fatalf("got %v, %v; want Exhausted with no error", got, err)
+		}
+	})
+
+	t.Run("maxPages ending the probe names the suspected declaration", func(t *testing.T) {
+		p := NewPageNumberPaginator(cfg(1))
+		p.Init()
+		got, err := p.Next(first)
+		if got != Indeterminate || err == nil {
+			t.Fatalf("got %v, %v; want Indeterminate with an error", got, err)
+		}
+		for _, want := range []string{"maxPages=1", "total of 2", "page count"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q must contain %q", err.Error(), want)
+			}
+		}
+	})
 }
