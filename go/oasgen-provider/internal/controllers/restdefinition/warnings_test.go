@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/oasgen-provider/internal/tools/oas2jsonschema"
 	"github.com/krateo-platformops/plumbing/kubeutil/eventrecorder"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,4 +93,17 @@ func TestWarningEventMessageCountSurvivesTruncation(t *testing.T) {
 		"the honest total must survive truncation even when the list does not")
 	assert.NotContains(t, cut, "see the controller log",
 		"the end of the message is what truncation drops; the count must not depend on it")
+}
+
+// Issue 1258: the Warning Event is a separate channel from status.schemaWarnings and must name the field
+// too. This goes through warningEventMessage, the function the controller calls, and so summariseWarnings.
+func TestTheEventMessageCarriesTheFieldPath(t *testing.T) {
+	inner := errors.New(`spec fields "x" are not sendable`)
+	msg := warningEventMessage([]error{
+		oas2jsonschema.WithCodeAt(oas2jsonschema.CodeSpecFieldNotSendableByUpdate, "spec.resource.verbsDescription[2]", inner),
+		oas2jsonschema.WithCode(oas2jsonschema.CodeSpecFieldNotSendableByUpdate, inner),
+	})
+	assert.Contains(t, msg, `[SpecFieldNotSendableByUpdate] at spec.resource.verbsDescription[2]: spec fields "x" are not sendable`)
+	assert.Contains(t, msg, `[SpecFieldNotSendableByUpdate] spec fields "x" are not sendable`,
+		"a warning with no path renders as before")
 }
