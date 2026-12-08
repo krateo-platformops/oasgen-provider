@@ -124,6 +124,18 @@ decided differently at reconcile time. The other three changes in this release a
 who validates a release on a cluster should treat **this** as the change worth exercising, and a findby
 adoption arm is the arm that covers it.
 
+> `Known issue (2026-12-08, issue 1240)` a findby whose vendor paginates by **offset + limit** cannot declare
+> pagination at all: only `continuationToken` and `pageNumber` are implemented, and the shipped CRD's enum
+> refuses anything else. `pageNumber` will not substitute — its page value advances by **one** per page, so
+> pointing it at an `offset` parameter sends overlapping windows. Such a findby reads **one page**, and the
+> reconciler acts on a not-found by **creating a duplicate**. This is not new in 1.13.0; it has been true of
+> every release, and it is recorded here because it was measured today, on a fleet where **0 of 36** kinds
+> declare pagination against **44** offset/limit collection GETs. Until an offset strategy exists the
+> exposure is not mitigable by configuration — and in particular
+> `absenceIsAuthoritative.lookupIsComplete: true` is **not** the workaround, because on a genuinely
+> paginated collection that assertion is false and would make a silent miss authoritative. The strategy is
+> the next thing being built.
+
 ## 2026-12-08 — 1.12.0
 
 **Four rest-dynamic-controller changes to what the controller reports and what it sends, and two generator
