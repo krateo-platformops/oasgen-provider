@@ -159,7 +159,7 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	generationWarnings = append(generationWarnings, g.warnUnresolvableMappingSource(specSchema, statusSchema)...)
 
 	// Validate Status Schema
-	validationWarnings := ValidateSchemas(g.docs, g.resourceConfig.Verbs, g.generatorConfig)
+	validationWarnings := ValidateSchemasFor(g.docs, g.resourceConfig.Verbs, g.generatorConfig, g.resourceConfig.Identifiers)
 
 	// Generate Configuration Schema if needed
 	var configurationSchema []byte

@@ -128,6 +128,9 @@ func TestRecoverDeleteIdentifierRefusesAnAmbiguousFindByMatch(t *testing.T) {
 	assert.Contains(t, err.Error(), "findby matched 2 or more items",
 		"the refusal must carry the match count, so the Event names why")
 	assert.Contains(t, err.Error(), "exactly one is required")
+	assert.Contains(t, err.Error(), "would adopt and later delete one the resource does not own", "the load-bearing reasoning stays pinned")
+	assert.Contains(t, err.Error(), "an earlier version could not match this kind at all", "the upgrade cause")
+	assert.Contains(t, err.Error(), "delete all but the intended one", "the remedy")
 
 	_, found, _ := unstructured.NestedFieldNoCopy(cr.Object, "status")
 	assert.False(t, found, "an ambiguous match must write NO identifier or status field: the delete would act on it")

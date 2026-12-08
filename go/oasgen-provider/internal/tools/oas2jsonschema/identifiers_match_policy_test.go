@@ -201,6 +201,7 @@ func TestTheCollectionCountAgreesWithTheUnwrapRule(t *testing.T) {
 	}{
 		{"bare array", arr(obj(prop("a", scalar("string")))), ""},
 		{"envelope, one array", obj(prop("items", arr(obj(prop("a", scalar("string")))))), ""},
+		{"envelope, one array of scalars (a field of the item)", obj(prop("id", scalar("string")), prop("tags", arr(scalar("string")))), ""},
 		{"envelope, two arrays", obj(
 			prop("data", arr(scalar("string"))),
 			prop("included", arr(scalar("string"))),
@@ -221,7 +222,7 @@ func TestTheCollectionCountAgreesWithTheUnwrapRule(t *testing.T) {
 			returnedTheEnvelope := err == nil && unwrapped != nil &&
 				strings.Join(propertyNames(unwrapped), ",") == strings.Join(propertyNames(tc.schema), ",")
 
-			got := findByCanReturnMoreThanOneItem(tc.schema, tc.itemsPath)
+			got := findByCanReturnMoreThanOneItem(tc.schema, tc.itemsPath, nil)
 			assert.Equal(t, !returnedTheEnvelope, got,
 				"the two halves of the envelope rule disagree about %q", tc.name)
 

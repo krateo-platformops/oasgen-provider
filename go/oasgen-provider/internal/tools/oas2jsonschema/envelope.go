@@ -40,10 +40,22 @@ func (e *ErrAmbiguousCollection) Error() string {
 //
 //	bare array            -> its Items, as before
 //	itemsPath declared    -> that property's Items
-//	exactly one array     -> that one, unambiguously
+//	exactly one array, SCALAR items -> the schema unchanged: the array is a field OF the object (a list
+//	                                   of tags, say), so the envelope IS the item (#1223)
+//	exactly one array, OBJECT items -> decided by the DECLARED IDENTIFIERS: if the envelope itself declares
+//	                                   every one of them (and there is at least one), the envelope IS the
+//	                                   item and the array is a child collection; otherwise the array is
+//	                                   unwrapped, as before. Partial overlap is not evidence of identity.
 //	two or more arrays    -> *ErrAmbiguousCollection; never a guess
 //	no array at all       -> the schema unchanged (a findby may legitimately return a single object)
+//
+// The rest-dynamic-controller's ExtractItemsFromResponseFor is the same switch decided on the actual body.
 func unwrapFindByItems(schema *Schema, itemsPath string) (*Schema, error) {
+	return unwrapFindByItemsFor(schema, itemsPath, nil)
+}
+
+// unwrapFindByItemsFor is unwrapFindByItems with the findby's declared identifiers.
+func unwrapFindByItemsFor(schema *Schema, itemsPath string, identifiers []string) (*Schema, error) {
 	if schema == nil {
 		return nil, nil
 	}
@@ -68,6 +80,12 @@ func unwrapFindByItems(schema *Schema, itemsPath string) (*Schema, error) {
 		// treats such a body as a list of one -- so this is not an error, and the envelope IS the item.
 		return schema.deepCopy(), nil
 	case 1:
+		if envelopeIsTheItem(schema, arrays[0], identifiers) {
+			// The array is a field of the object (scalar items) or a child collection of it (the
+			// object carries the identifiers itself). Unwrapping it replaced a whole resource schema
+			// with the array's items, so no identifier was ever found (#1223).
+			return schema.deepCopy(), nil
+		}
 		for _, p := range schema.Properties {
 			if p.Name == arrays[0] && p.Schema != nil && p.Schema.Items != nil {
 				return p.Schema.Items.deepCopy(), nil
@@ -77,6 +95,78 @@ func unwrapFindByItems(schema *Schema, itemsPath string) (*Schema, error) {
 	default:
 		return nil, &ErrAmbiguousCollection{Candidates: arrays}
 	}
+}
+
+// envelopeIsTheItem answers, for an object with exactly one array property, whether the OBJECT is the item.
+// Yes when the array's items are scalar, or when the object itself declares EVERY declared identifier.
+//
+// With no declared identifiers there is no identity evidence, so the answer is no: "every identifier is
+// present" over an empty list is vacuously true and would claim the envelope for every identifier-less kind.
+func envelopeIsTheItem(schema *Schema, arrayName string, identifiers []string) bool {
+	if singleArrayHasScalarItems(schema, arrayName) {
+		return true
+	}
+	return schemaDeclaresEveryIdentifier(schema, identifiers)
+}
+
+// schemaDeclaresEveryIdentifier reports whether every identifier resolves to a property of schema, using the
+// same dotted-path dialect the runtime reads identifiers with. False for an empty list.
+func schemaDeclaresEveryIdentifier(schema *Schema, identifiers []string) bool {
+	if len(identifiers) == 0 {
+		return false
+	}
+	for _, id := range identifiers {
+		segs, err := pathparsing.ParsePath(id)
+		if err != nil || len(segs) == 0 {
+			return false
+		}
+		cur := schema
+		for _, seg := range segs {
+			var next *Schema
+			if cur != nil {
+				for _, p := range cur.Properties {
+					if p.Name == seg {
+						next = p.Schema
+						break
+					}
+				}
+			}
+			if next == nil {
+				return false
+			}
+			cur = next
+		}
+	}
+	return true
+}
+
+// isScalarSchema reports whether s is a JSON scalar (string, number, integer, boolean). An untyped
+// schema, an object and an array are all NOT scalar: "cannot prove scalar" is not scalar.
+func isScalarSchema(s *Schema) bool {
+	if s == nil || len(s.Properties) > 0 || s.Items != nil {
+		return false
+	}
+	seen := false
+	for _, t := range s.Type {
+		switch t {
+		case "string", "number", "integer", "boolean":
+			seen = true
+		case "null":
+		default:
+			return false
+		}
+	}
+	return seen
+}
+
+// singleArrayHasScalarItems reports whether the named array property of schema holds scalar items.
+func singleArrayHasScalarItems(schema *Schema, name string) bool {
+	for _, p := range schema.Properties {
+		if p.Name == name && p.Schema != nil && p.Schema.Items != nil {
+			return isScalarSchema(p.Schema.Items)
+		}
+	}
+	return false
 }
 
 // findByCanReturnMoreThanOneItem answers whether a findby response can carry MORE THAN ONE candidate.
@@ -90,17 +180,22 @@ func unwrapFindByItems(schema *Schema, itemsPath string) (*Schema, error) {
 //
 //	bare array            -> true
 //	itemsPath declared    -> true  (the author named a collection property)
-//	exactly one array     -> true
+//	exactly one array     -> true, unless the body is the item (scalar items, or the object carries every
+//	                         declared identifier itself): then there is one candidate (#1223)
 //	two or more arrays    -> true  (ambiguous WHICH collection, but certainly a collection)
 //	nil schema            -> true  (undocumented response; not evidence of a single object)
 //	no array at all       -> FALSE: the body IS the item, and the controller wraps such a body as a list
 //	                         of exactly one (ExtractItemsFromResponse case 3), so there is only ever one
 //	                         candidate and OR cannot adopt anything else.
-func findByCanReturnMoreThanOneItem(schema *Schema, itemsPath string) bool {
+func findByCanReturnMoreThanOneItem(schema *Schema, itemsPath string, identifiers []string) bool {
 	if schema == nil || itemsPath != "" || schema.Items != nil {
 		return true
 	}
-	return len(arrayPropertyNames(schema)) > 0
+	arrays := arrayPropertyNames(schema)
+	if len(arrays) == 1 && envelopeIsTheItem(schema, arrays[0], identifiers) {
+		return false // the body is the item (#1223)
+	}
+	return len(arrays) > 0
 }
 
 // arrayPropertyNames returns the names of every top-level array-typed property, sorted so the error
