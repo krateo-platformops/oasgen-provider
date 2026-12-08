@@ -143,7 +143,7 @@ func (h *handler) announcePrune(ctx context.Context, mg *unstructured.Unstructur
 	spoke := h.announcePruneEvent(ctx, mg, conf, log)
 	// AFTER the annotation patch above: patchAnnotations rebinds *mg to the server's copy, which would drop
 	// a condition set before it. Update's closing UpdateStatus persists this one.
-	if cond, ok := pruneConditionFor(conf.Pruned); ok {
+	if cond, ok := pruneConditionFor(conf.Pruned, conf.Unsendable); ok {
 		if _, err := setUpdateBodyCondition(mg, cond); err != nil {
 			log.Debug("Could not set the update-body condition", "error", err)
 		}
@@ -153,7 +153,13 @@ func (h *handler) announcePrune(ctx context.Context, mg *unstructured.Unstructur
 
 // pruneConditionFor is the whole decision as a VALUE, so a test can assert what the CR receives. ok is false
 // when no update prune applies to this call (no body, no shape), in which case no condition is written.
-func pruneConditionFor(r restclient.PruneReport) (metav1.Condition, bool) {
+//
+// THE ONE COUPLING TO THE SENDABILITY REPORT (issue 1213). The clean arm may not read True when a top-level
+// spec field has no destination in the update: Inspected counts the ASSEMBLED body, so the unassembled
+// section is invisible to it and "0 pruned" would be an affirmative false-clean. The result is passed in as
+// a value rather than read back off the object's conditions. Only the clean arm is gated: a pruned body is
+// already not-True and names its paths, and the disabled and nothing-inspected arms are already Unknown.
+func pruneConditionFor(r restclient.PruneReport, u restclient.UnsendableReport) (metav1.Condition, bool) {
 	switch {
 	case r.Disabled:
 		return customcondition.UpdateBodyPruneDisabled(), true
@@ -161,6 +167,8 @@ func pruneConditionFor(r restclient.PruneReport) (metav1.Condition, bool) {
 		return metav1.Condition{}, false
 	case r.Inspected == 0:
 		return customcondition.UpdateBodyNothingInspected(), true
+	case len(r.Removed) == 0 && len(r.Emptied) == 0 && len(u.Fields) > 0:
+		return customcondition.UpdateBodyFieldsUnsendable(u.Fields, r.Inspected), true
 	case len(r.Removed) == 0 && len(r.Emptied) == 0:
 		return customcondition.UpdateBodyComplete(r.Inspected), true
 	default:

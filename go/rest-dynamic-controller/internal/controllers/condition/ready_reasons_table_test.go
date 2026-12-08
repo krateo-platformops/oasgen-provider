@@ -139,6 +139,7 @@ func rdcConstructors() map[string][]metav1.Condition {
 		"UpdateBodyPruned":               {UpdateBodyPruned([]string{"a.b"}, nil, 3)},
 		"UpdateBodyPruneDisabled":        {UpdateBodyPruneDisabled()},
 		"UpdateBodyNothingInspected":     {UpdateBodyNothingInspected()},
+		"UpdateBodyFieldsUnsendable":     {UpdateBodyFieldsUnsendable([]string{"properties"}, 3)},
 		"SpecFieldNotSendable":           {SpecFieldNotSendable([]string{"properties"}, 3)},
 	}
 }
@@ -591,8 +592,9 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		"Observed/ResponseObtained": true, "UpdateBodyComplete/UpdateBodyComplete": true,
 		"UpdateBodyComplete/UpdateBodyPathsPruned": true, "UpdateBodyComplete/UpdateBodyPruneDisabled": true,
 		"UpdateBodyComplete/UpdateBodyNothingInspected": true, "ResolverDigestRecorded/DigestRecorded": true,
-		"RequestBodyAddressable/SpecFieldNotSendable": true,
-		"ResolverDigestRecorded/DigestFieldAbsent":    true,
+		"UpdateBodyComplete/UpdateBodyFieldsUnsendable": true,
+		"RequestBodyAddressable/SpecFieldNotSendable":   true,
+		"ResolverDigestRecorded/DigestFieldAbsent":      true,
 	}
 	for k := range pinnedNonReady {
 		if r, ok := have[k]; !ok || r.Verdict != "unevaluated" {

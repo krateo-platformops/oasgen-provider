@@ -118,7 +118,7 @@ func TestConditionCleanStatesWhatWasInspected(t *testing.T) {
 
 // A REPORTER THAT INSPECTED NOTHING MUST NOT REPORT CLEAN.
 func TestConditionIsNeverCleanWhenNothingWasInspected(t *testing.T) {
-	cond, ok := pruneConditionFor(restclient.PruneReport{Ran: true})
+	cond, ok := pruneConditionFor(restclient.PruneReport{Ran: true}, restclient.UnsendableReport{})
 	require.True(t, ok)
 	assert.NotEqual(t, metav1.ConditionTrue, cond.Status, "0 pruned of 0 inspected is not a clean result")
 	assert.Equal(t, customcondition.ReasonUpdateBodyNothingInspected, cond.Reason)

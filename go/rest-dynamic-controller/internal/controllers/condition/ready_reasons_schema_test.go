@@ -67,7 +67,7 @@ func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
 // number from the code, so this literal is a second, independent pin.
 const (
 	wantReadyRows    = 16
-	wantNonReadyRows = 12
+	wantNonReadyRows = 13
 	wantUndetermined = 11
 	wantInherited    = 12
 	// wantInheritedNonReady: the runtime's non-Ready rows (all Synced), named as Type/Reason in
@@ -302,10 +302,10 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 			t.Errorf("_undetermined[%s] must start with \"undetermined: \" and give one sentence of why", k)
 		}
 	}
-	// DENOMINATOR: 4 True rows, 24 non-True rows, of which 13 carry a derived value and 11 are undetermined.
+	// DENOMINATOR: 4 True rows, 25 non-True rows, of which 14 carry a derived value and 11 are undetermined.
 	// (Before the runtime's rows left the file: 8, 37, 20 and 17.)
-	if trueRows != 4 || nonTrue != 24 || withClearsBy != 24-wantUndetermined || undet != wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 24, %d, %d", trueRows, nonTrue, withClearsBy, undet, 24-wantUndetermined, wantUndetermined)
+	if trueRows != 4 || nonTrue != 25 || withClearsBy != 25-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 25, %d, %d", trueRows, nonTrue, withClearsBy, undet, 25-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}
@@ -331,6 +331,7 @@ func TestDecidedClearsByValues(t *testing.T) {
 		"UpdateBodyComplete/UpdateBodyPathsPruned":      "spec",
 		"UpdateBodyComplete/UpdateBodyPruneDisabled":    "spec",
 		"UpdateBodyComplete/UpdateBodyNothingInspected": "spec",
+		"UpdateBodyComplete/UpdateBodyFieldsUnsendable": "spec",
 		"RequestBodyAddressable/SpecFieldNotSendable":   "spec",
 		// Derived from the writer of each reason.
 		"Ready/Updating":                      "controller",

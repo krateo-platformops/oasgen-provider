@@ -660,6 +660,10 @@ const (
 	ReasonUpdateBodyPruned           string = "UpdateBodyPathsPruned" // NOT "UpdateBodyPruned": that string is the EVENT reason (prune_announce.go)
 	ReasonUpdateBodyPruneDisabled    string = "UpdateBodyPruneDisabled"
 	ReasonUpdateBodyNothingInspected string = "UpdateBodyNothingInspected"
+	// ReasonUpdateBodyFieldsUnsendable: the body was demonstrably not complete, because a top-level spec
+	// field has no destination in the update request (issue 1213). Written INSTEAD of
+	// ReasonUpdateBodyComplete, never alongside the pruned reason.
+	ReasonUpdateBodyFieldsUnsendable string = "UpdateBodyFieldsUnsendable"
 )
 
 // UpdateBodyComplete: the prune ran, inspected `inspected` keys, and dropped none.
@@ -670,6 +674,32 @@ func UpdateBodyComplete(inspected int) metav1.Condition {
 		LastTransitionTime: metav1.Now(),
 		Reason:             ReasonUpdateBodyComplete,
 		Message:            fmt.Sprintf("0 of %d request-body paths were pruned from the last update", inspected),
+	}
+}
+
+// UpdateBodyFieldsUnsendable replaces UpdateBodyComplete's True when RequestBodyAddressable has found a
+// top-level spec field the update has no destination for (issue 1213). The prune counts the paths of the
+// ASSEMBLED body, and a section the builder never assembled is not in it, so "0 of N pruned" reads as clean
+// on a body that was missing a whole section. False, not Unknown: unlike UpdateBodyNothingInspected the
+// question HAS an answer here, and it is no. The fields are named so a reader of this condition alone is
+// not sent hunting; the message points at the sibling for the cause.
+func UpdateBodyFieldsUnsendable(fields []string, inspected int) metav1.Condition {
+	quoted := make([]string, 0, len(fields))
+	for _, f := range fields {
+		quoted = append(quoted, fmt.Sprintf("%q", f))
+	}
+	listed := strings.Join(quoted, ", ")
+	if len(quoted) > MaxUnsendableFieldsListed {
+		listed = fmt.Sprintf("%s, +%d more", strings.Join(quoted[:MaxUnsendableFieldsListed], ", "), len(quoted)-MaxUnsendableFieldsListed)
+	}
+	return metav1.Condition{
+		Type:               TypeUpdateBodyComplete,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonUpdateBodyFieldsUnsendable,
+		Message: fmt.Sprintf("the last update body is not complete: %d top-level spec field(s) have no destination in the update request and were not sent: %s. "+
+			"The %d paths that were assembled and inspected had none pruned, which says nothing about these fields. See the %s condition",
+			len(fields), listed, inspected, TypeRequestBodyAddressable),
 	}
 }
 
@@ -742,9 +772,17 @@ func UpdateBodyNothingInspected() metav1.Condition {
 // STEADY -- it holds until the vendor document changes -- so that would be indefinite, on a resource that is
 // not unhealthy. krateoEval reads only a child's Ready condition, so a dedicated type does not reach it.
 //
-// IT IS NOT A REASON ON UpdateBodyComplete because the two have different lifetimes: the pruned list
-// changes per request, while "this field can never be sent" holds until the document changes. One type
-// would stop a consumer telling which half just flipped.
+// THE TWO TYPES STAY SEPARATE and UpdateBodyComplete is not given this reason, because they have different
+// lifetimes: the pruned list changes per request, while "this field can never be sent" holds until the
+// document changes. One type would stop a consumer telling which half just flipped.
+//
+// BUT THEY ARE NO LONGER INDEPENDENT, in one direction only. The prune counts the paths of the ASSEMBLED
+// body, so a section the builder never assembled counts as zero pruned, and UpdateBodyComplete read True on
+// a body that was missing a whole section (measured by a consumer, issue 1213). UpdateBodyComplete is
+// therefore not allowed to read True while this condition is set on the same resource: the announcer hands
+// the sendability result to the prune decision (pruneConditionFor) and it emits
+// ReasonUpdateBodyFieldsUnsendable instead. This condition does not read UpdateBodyComplete back, so
+// suppressing one report can never suppress the other.
 //
 // WRITTEN ONLY WHEN THERE IS SOMETHING TO SAY. A clean update writes no condition; a False one is removed
 // when a later update finds nothing unsendable. A field whose schema DOES declare the top-level object is not
