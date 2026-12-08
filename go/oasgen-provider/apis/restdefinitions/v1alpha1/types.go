@@ -46,8 +46,15 @@ type PageNumberConfig struct {
 	// Request: how the page number (and optionally the page size) are sent.
 	// +required
 	Request PageNumberRequest `json:"request"`
-	// Response: how "is there another page" is recognised. Optional: omitting it selects the
-	// short-page rule, which is the common case.
+	// Response: how "is there another page" is recognised. It must declare a header or a body signal.
+	// There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+	// server that clamps the page size, so it is never read as the last page.
+	//
+	// Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+	// update (a required field inside this list fails every update of an existing object, and a
+	// transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+	// correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+	// start the findby walk.
 	// +optional
 	Response *PageNumberResponse `json:"response,omitempty"`
 	// MaxPages bounds the walk. REQUIRED, with no default, deliberately: the author must state how far
@@ -78,8 +85,8 @@ type PageNumberRequest struct {
 	// +required
 	StartPage int `json:"startPage"`
 	// SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-	// default -- but note the short-page rule cannot work without PageSize, since it compares the
-	// number of items returned against the number requested.
+	// default. PageSize is required only when the body signal is totalItemsPath, which derives pages
+	// from items per page.
 	// +kubebuilder:validation:Enum=query
 	// +optional
 	SizeIn string `json:"sizeIn,omitempty"`
@@ -90,12 +97,11 @@ type PageNumberRequest struct {
 	PageSize int `json:"pageSize,omitempty"`
 }
 
-// PageNumberResponse declares how the last page is recognised. Exactly one mechanism, or none.
-//
-// Omitting this block entirely selects the SHORT-PAGE rule: a page returning fewer items than
-// PageSize is the last one. That is the common default and needs no declaration -- but it requires
-// request.pageSize, because "fewer than requested" is meaningless without a request.
-// +kubebuilder:validation:XValidation:rule="!(has(self.header) && has(self.body))",message="declare at most one of header or body: two ways to recognise the last page cannot both be authoritative"
+// PageNumberResponse declares how the last page is recognised. Exactly one mechanism, and one is
+// needed (see PageNumberConfig.Response for why the block itself is optional in the schema): there is no item-count fallback, because a page shorter than the requested size is
+// undecidable from one response (a short collection and a server that clamps the page size look the
+// same), so the walk refuses rather than guesses.
+// +kubebuilder:validation:XValidation:rule="has(self.header) != has(self.body)",message="declare exactly one of header or body: a pageNumber walk needs an end signal, and two ways to recognise the last page cannot both be authoritative"
 type PageNumberResponse struct {
 	// Header recognises "more pages exist" by matching a response header, e.g. Link containing
 	// rel="next". Covers GitHub, GitLab and Jira without the engine knowing any of their names.
@@ -114,6 +120,22 @@ type PageNumberHeaderSignal struct {
 	// Matches is a substring whose PRESENCE means another page exists, e.g. `rel="next"`.
 	// +required
 	Matches string `json:"matches"`
+	// AbsentMeans declares what a response WITHOUT this header means. Some servers send the header only
+	// while another page exists, or omit it entirely on a single-page result, so the author has three
+	// states to tell apart: no header means exactly one page, a header carrying Matches means more, a
+	// header without it means the end.
+	//
+	// "indeterminate" (the default): an absent header is an error, never an ending; the walk reports that
+	// it could not tell. "lastPage": an absent header is the last page.
+	//
+	// "lastPage" has a failure mode that is yours to weigh: if an intermediary (a proxy, a gateway)
+	// strips the header from page one of a multi-page collection, the walk reports the collection
+	// complete -- a silent truncation reachable by declaration. It is narrower than a rule that needs no
+	// declaration at all, but it is the same class, which is why the default is "indeterminate".
+	// +kubebuilder:validation:Enum=lastPage;indeterminate
+	// +kubebuilder:default=indeterminate
+	// +optional
+	AbsentMeans string `json:"absentMeans,omitempty"`
 }
 
 // PageNumberBodySignal reads a total from the body and compares it against progress so far.

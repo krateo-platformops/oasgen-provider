@@ -95,7 +95,8 @@ type Pagination struct {
 type PageNumberConfig struct {
 	// Request: how the page number (and optionally the page size) are sent.
 	Request PageNumberRequest `json:"request"`
-	// Response: how "another page exists" is recognised. Omitted selects the short-page rule.
+	// Response: how "another page exists" is recognised. A header or body signal must be declared;
+	// there is no item-count fallback, and construction refuses a block without one.
 	Response *PageNumberResponse `json:"response,omitempty"`
 	// MaxPages bounds the walk. Exhausting it is its own outcome, never absence.
 	MaxPages int `json:"maxPages"`
@@ -115,7 +116,7 @@ type PageNumberRequest struct {
 	PageSize int    `json:"pageSize,omitempty"`
 }
 
-// PageNumberResponse declares how the last page is recognised. At most one mechanism.
+// PageNumberResponse declares how the last page is recognised. Exactly one mechanism.
 type PageNumberResponse struct {
 	// Header recognises "more pages exist" by matching a response header.
 	Header *PageNumberHeaderSignal `json:"header,omitempty"`
@@ -129,7 +130,14 @@ type PageNumberHeaderSignal struct {
 	Name string `json:"name"`
 	// Matches is a substring whose presence means another page exists, e.g. `rel="next"`.
 	Matches string `json:"matches"`
+	// AbsentMeans says what an ABSENT header means: "lastPage" or "indeterminate" (the default,
+	// also what an empty value means).
+	AbsentMeans string `json:"absentMeans,omitempty"`
 }
+
+// AbsentMeansLastPage is the AbsentMeans value declaring that a response without the header is the
+// last page of the collection.
+const AbsentMeansLastPage = "lastPage"
 
 // PageNumberBodySignal reads a total from the body and compares it against progress so far.
 type PageNumberBodySignal struct {

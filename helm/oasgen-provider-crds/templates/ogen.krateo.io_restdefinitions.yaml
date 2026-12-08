@@ -1658,8 +1658,8 @@ spec:
                                             sizeIn:
                                               description: |-
                                                 SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-                                                default -- but note the short-page rule cannot work without PageSize, since it compares the
-                                                number of items returned against the number requested.
+                                                default. PageSize is required only when the body signal is totalItemsPath, which derives pages
+                                                from items per page.
                                               enum:
                                               - query
                                               type: string
@@ -1678,8 +1678,15 @@ spec:
                                           type: object
                                         response:
                                           description: |-
-                                            Response: how "is there another page" is recognised. Optional: omitting it selects the
-                                            short-page rule, which is the common case.
+                                            Response: how "is there another page" is recognised. It must declare a header or a body signal.
+                                            There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+                                            server that clamps the page size, so it is never read as the last page.
+
+                                            Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+                                            update (a required field inside this list fails every update of an existing object, and a
+                                            transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+                                            correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+                                            start the findby walk.
                                           properties:
                                             body:
                                               description: Body recognises the end
@@ -1707,6 +1714,25 @@ spec:
                                                 Header recognises "more pages exist" by matching a response header, e.g. Link containing
                                                 rel="next". Covers GitHub, GitLab and Jira without the engine knowing any of their names.
                                               properties:
+                                                absentMeans:
+                                                  default: indeterminate
+                                                  description: |-
+                                                    AbsentMeans declares what a response WITHOUT this header means. Some servers send the header only
+                                                    while another page exists, or omit it entirely on a single-page result, so the author has three
+                                                    states to tell apart: no header means exactly one page, a header carrying Matches means more, a
+                                                    header without it means the end.
+
+                                                    "indeterminate" (the default): an absent header is an error, never an ending; the walk reports that
+                                                    it could not tell. "lastPage": an absent header is the last page.
+
+                                                    "lastPage" has a failure mode that is yours to weigh: if an intermediary (a proxy, a gateway)
+                                                    strips the header from page one of a multi-page collection, the walk reports the collection
+                                                    complete -- a silent truncation reachable by declaration. It is narrower than a rule that needs no
+                                                    declaration at all, but it is the same class, which is why the default is "indeterminate".
+                                                  enum:
+                                                  - lastPage
+                                                  - indeterminate
+                                                  type: string
                                                 matches:
                                                   description: Matches is a substring
                                                     whose PRESENCE means another page
@@ -1722,10 +1748,11 @@ spec:
                                               type: object
                                           type: object
                                           x-kubernetes-validations:
-                                          - message: 'declare at most one of header
-                                              or body: two ways to recognise the last
-                                              page cannot both be authoritative'
-                                            rule: '!(has(self.header) && has(self.body))'
+                                          - message: 'declare exactly one of header
+                                              or body: a pageNumber walk needs an
+                                              end signal, and two ways to recognise
+                                              the last page cannot both be authoritative'
+                                            rule: has(self.header) != has(self.body)
                                       required:
                                       - maxPages
                                       - request
@@ -2438,8 +2465,8 @@ spec:
                                     sizeIn:
                                       description: |-
                                         SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-                                        default -- but note the short-page rule cannot work without PageSize, since it compares the
-                                        number of items returned against the number requested.
+                                        default. PageSize is required only when the body signal is totalItemsPath, which derives pages
+                                        from items per page.
                                       enum:
                                       - query
                                       type: string
@@ -2458,8 +2485,15 @@ spec:
                                   type: object
                                 response:
                                   description: |-
-                                    Response: how "is there another page" is recognised. Optional: omitting it selects the
-                                    short-page rule, which is the common case.
+                                    Response: how "is there another page" is recognised. It must declare a header or a body signal.
+                                    There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+                                    server that clamps the page size, so it is never read as the last page.
+
+                                    Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+                                    update (a required field inside this list fails every update of an existing object, and a
+                                    transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+                                    correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+                                    start the findby walk.
                                   properties:
                                     body:
                                       description: Body recognises the end by comparing
@@ -2484,6 +2518,25 @@ spec:
                                         Header recognises "more pages exist" by matching a response header, e.g. Link containing
                                         rel="next". Covers GitHub, GitLab and Jira without the engine knowing any of their names.
                                       properties:
+                                        absentMeans:
+                                          default: indeterminate
+                                          description: |-
+                                            AbsentMeans declares what a response WITHOUT this header means. Some servers send the header only
+                                            while another page exists, or omit it entirely on a single-page result, so the author has three
+                                            states to tell apart: no header means exactly one page, a header carrying Matches means more, a
+                                            header without it means the end.
+
+                                            "indeterminate" (the default): an absent header is an error, never an ending; the walk reports that
+                                            it could not tell. "lastPage": an absent header is the last page.
+
+                                            "lastPage" has a failure mode that is yours to weigh: if an intermediary (a proxy, a gateway)
+                                            strips the header from page one of a multi-page collection, the walk reports the collection
+                                            complete -- a silent truncation reachable by declaration. It is narrower than a rule that needs no
+                                            declaration at all, but it is the same class, which is why the default is "indeterminate".
+                                          enum:
+                                          - lastPage
+                                          - indeterminate
+                                          type: string
                                         matches:
                                           description: Matches is a substring whose
                                             PRESENCE means another page exists, e.g.
@@ -2498,10 +2551,11 @@ spec:
                                       type: object
                                   type: object
                                   x-kubernetes-validations:
-                                  - message: 'declare at most one of header or body:
-                                      two ways to recognise the last page cannot both
+                                  - message: 'declare exactly one of header or body:
+                                      a pageNumber walk needs an end signal, and two
+                                      ways to recognise the last page cannot both
                                       be authoritative'
-                                    rule: '!(has(self.header) && has(self.body))'
+                                    rule: has(self.header) != has(self.body)
                               required:
                               - maxPages
                               - request

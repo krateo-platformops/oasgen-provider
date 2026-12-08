@@ -105,7 +105,8 @@ func toDomainVerbs(verbs []definitionv1alpha1.VerbsDescription) []oas2jsonschema
 			// rather than a filter whose rule has to be kept in step with the consumer's (#444).
 			IdentifiersMatchPolicy: v.IdentifiersMatchPolicy,
 			// Presence only; see oas2jsonschema.Verb.HasPagination.
-			HasPagination: v.Pagination != nil,
+			HasPagination:              v.Pagination != nil,
+			PageNumberWithoutEndSignal: pageNumberWithoutEndSignal(v.Pagination),
 			// Copied for EVERY verb, not just create: the extractor merges them per verb, and a filter
 			// here would be a second rule to keep in step with the consumer's -- the same reasoning the
 			// comment above gives for IdentifiersMatchPolicy.
@@ -445,4 +446,18 @@ func observeStatusSchema(ref *definitionv1alpha1.ApiRef) map[string]string {
 		out[name] = string(t)
 	}
 	return out
+}
+
+// pageNumberWithoutEndSignal reports a pageNumber block that declares no response header or body signal.
+// The runtime refuses to walk it (a page shorter than the requested size is not an end signal), so
+// generation carries the fact to warn about it. Other strategies, and an absent block, are never flagged.
+func pageNumberWithoutEndSignal(p *definitionv1alpha1.Pagination) bool {
+	if p == nil || p.Type != "pageNumber" {
+		return false
+	}
+	if p.PageNumber == nil {
+		return true // the block itself is missing, so there is no signal either
+	}
+	r := p.PageNumber.Response
+	return r == nil || (r.Header == nil && r.Body == nil)
 }

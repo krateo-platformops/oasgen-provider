@@ -298,6 +298,11 @@ and a wrong guess silently skips or repeats a page — with no symptom other tha
 that is never found. `maxPages` is likewise required: it states how far this search may go,
 and reaching it is reported as *"I stopped looking"*, never as absence.
 
+`response` is required too, and there is no item-count fallback: a page shorter than `pageSize` is
+not treated as the last one, because a server that caps the page size below the request returns
+short pages all the way through. A server that exposes no `Link` header or total count cannot declare
+`pageNumber`, and the RestDefinition is refused.
+
 Three ways to recognise the last page, exactly one per declaration:
 
 | Declaration | End of collection when |

@@ -47,9 +47,10 @@ func (r PageResult) String() string {
 //
 // Items is carried here, already extracted, because the caller has parsed the body anyway and its
 // extractor (ExtractItemsFromResponse) handles three different response shapes. A strategy that needed
-// the item count -- the "a short page is the last page" rule -- would otherwise have to re-implement
-// that from raw bytes, giving two extractors that drift apart. One extraction, one definition of how
-// many items a page held.
+// the item count (for instance to tell an empty page from a full one) would otherwise have to
+// re-implement that from raw bytes, giving two extractors that drift apart. The count is never an end
+// signal on its own: pageNumber used to treat a short page as the last one and no longer does.
+// One extraction, one definition of how many items a page held.
 type Page struct {
 	// Response is the HTTP response, for header-based signals.
 	Response *http.Response

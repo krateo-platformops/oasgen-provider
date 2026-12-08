@@ -45,6 +45,11 @@ func pageNumberCfg(maxPages int, size int, resp *getter.PageNumberResponse) *get
 	}
 }
 
+// linkSignal is the smallest valid end-signal: GitHub-style Link header.
+func linkSignal() *getter.PageNumberResponse {
+	return &getter.PageNumberResponse{Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`}}
+}
+
 // TestPageNumberNeverConcludesAbsenceFromAMissingSignal is the forbidding test for #119.
 //
 // Every row here is a case where the paginator has NO trustworthy basis to say the collection ended. The
@@ -62,6 +67,13 @@ func TestPageNumberNeverConcludesAbsenceFromAMissingSignal(t *testing.T) {
 			name: "declared header is absent from the response",
 			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
 				Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`},
+			}),
+			page: Page{Response: headerResp("Content-Type", "application/json"), Items: items(2)},
+		},
+		{
+			name: "absentMeans indeterminate (explicit) keeps an absent header an error",
+			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
+				Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`, AbsentMeans: "indeterminate"},
 			}),
 			page: Page{Response: headerResp("Content-Type", "application/json"), Items: items(2)},
 		},
@@ -101,14 +113,31 @@ func TestPageNumberNeverConcludesAbsenceFromAMissingSignal(t *testing.T) {
 			page: Page{Body: []byte(`{"total_count":90}`), Items: items(2)},
 		},
 		{
-			name: "short-page rule selected but no page size was requested",
+			name: "no response block and no page size",
 			cfg:  pageNumberCfg(10, 0, nil),
 			page: Page{Items: items(2)},
 		},
 		{
-			name: "empty response block is the same as none, and still needs a page size",
+			name: "empty response block is the same as none",
 			cfg:  pageNumberCfg(10, 0, &getter.PageNumberResponse{}),
 			page: Page{Items: items(2)},
+		},
+		// The rows below are what the removed short-page rule used to call Exhausted. A page shorter than
+		// the requested size is what a server that CLAMPS the page size returns on page one of many.
+		{
+			name: "short page with no signal: a clamping server, not an ending",
+			cfg:  pageNumberCfg(10, 5, nil),
+			page: Page{Items: items(3)},
+		},
+		{
+			name: "empty page with no signal",
+			cfg:  pageNumberCfg(10, 5, nil),
+			page: Page{Items: nil},
+		},
+		{
+			name: "short page under an empty response block",
+			cfg:  pageNumberCfg(10, 5, &getter.PageNumberResponse{}),
+			page: Page{Items: items(3)},
 		},
 	}
 
@@ -245,21 +274,35 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 			want: Exhausted,
 		},
 		{
-			name: "short page ends the walk when no signal is declared",
-			cfg:  pageNumberCfg(10, 5, nil),
-			page: Page{Items: items(3)},
+			// absentMeans: lastPage turns an absent header into the ending the author declared. The page is
+			// FULL (5 of 5) so the verdict cannot be coming from a count.
+			name: "absentMeans lastPage: absent header is the last page",
+			cfg: pageNumberCfg(10, 5, &getter.PageNumberResponse{
+				Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`, AbsentMeans: getter.AbsentMeansLastPage},
+			}),
+			page: Page{Response: headerResp("Content-Type", "application/json"), Items: items(5)},
 			want: Exhausted,
 		},
 		{
-			name: "full page continues under the short-page rule",
-			cfg:  pageNumberCfg(10, 5, nil),
-			page: Page{Items: items(5)},
+			name: "absentMeans lastPage: a present header with rel=next still means more",
+			cfg: pageNumberCfg(10, 5, &getter.PageNumberResponse{
+				Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`, AbsentMeans: getter.AbsentMeansLastPage},
+			}),
+			page: Page{Response: headerResp("Link", `<x?page=2>; rel="next"`), Items: items(1)},
 			want: MorePages,
 		},
 		{
-			name: "empty page is short, so an over-run terminates rather than spinning",
-			cfg:  pageNumberCfg(10, 5, nil),
-			page: Page{Items: nil},
+			// Negative control for the removal of the short-page rule: a short page is still Exhausted
+			// when the DECLARED signal says so, and still MorePages when it says so with a short page.
+			name: "short page with a header signal that says more: the signal wins over the count",
+			cfg:  pageNumberCfg(10, 5, linkSignal()),
+			page: Page{Response: headerResp("Link", `<x?page=2>; rel="next"`), Items: items(3)},
+			want: MorePages,
+		},
+		{
+			name: "full page with a header signal that says last: the signal wins over the count",
+			cfg:  pageNumberCfg(10, 5, linkSignal()),
+			page: Page{Response: headerResp("Link", `<x?page=1>; rel="prev"`), Items: items(5)},
 			want: Exhausted,
 		},
 	}
@@ -283,7 +326,7 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 // with a 0-based API, leaving the first page implicit is exactly where an off-by-one skips the page a
 // match was sitting on.
 func TestPageNumberUpdateRequest(t *testing.T) {
-	cfg := pageNumberCfg(10, 25, nil)
+	cfg := pageNumberCfg(10, 25, linkSignal())
 	cfg.Request.StartPage = 0
 
 	p := NewPageNumberPaginator(cfg)
@@ -310,7 +353,7 @@ func TestPageNumberUpdateRequest(t *testing.T) {
 	}
 
 	// Advance once and confirm the number moves.
-	if _, err := p.Next(Page{Items: items(25)}); err != nil {
+	if _, err := p.Next(Page{Response: headerResp("Link", `<x?page=1>; rel="next"`), Items: items(25)}); err != nil {
 		t.Fatalf("Next: %v", err)
 	}
 	req = newReq()
@@ -345,7 +388,7 @@ func TestPageNumberUpdateRequestRejectsUnsupportedLocations(t *testing.T) {
 // TestNewPaginatorPageNumber covers the factory's refusals. maxPages having NO default is the point: a
 // zero must be rejected, never quietly replaced with a bound nobody chose.
 func TestNewPaginatorPageNumber(t *testing.T) {
-	ok := pageNumberCfg(10, 25, nil)
+	ok := pageNumberCfg(10, 25, linkSignal())
 
 	cases := []struct {
 		name    string
@@ -373,13 +416,29 @@ func TestNewPaginatorPageNumber(t *testing.T) {
 		},
 		{
 			name:    "maxPages unset",
-			cfg:     &getter.Pagination{Type: "pageNumber", PageNumber: pageNumberCfg(0, 25, nil)},
+			cfg:     &getter.Pagination{Type: "pageNumber", PageNumber: pageNumberCfg(0, 25, linkSignal())},
 			wantErr: "no default",
 		},
 		{
 			name:    "maxPages above the hard ceiling",
-			cfg:     &getter.Pagination{Type: "pageNumber", PageNumber: pageNumberCfg(MaxFindByPages+1, 25, nil)},
+			cfg:     &getter.Pagination{Type: "pageNumber", PageNumber: pageNumberCfg(MaxFindByPages+1, 25, linkSignal())},
 			wantErr: "ceiling",
+		},
+		{
+			name:    "no response block: no end signal",
+			cfg:     &getter.Pagination{Type: "pageNumber", PageNumber: pageNumberCfg(10, 25, nil)},
+			wantErr: "no response end-signal",
+		},
+		{
+			name:    "empty response block: no end signal",
+			cfg:     &getter.Pagination{Type: "pageNumber", PageNumber: pageNumberCfg(10, 25, &getter.PageNumberResponse{})},
+			wantErr: "no response end-signal",
+		},
+		{
+			name: "body signal is a signal",
+			cfg: &getter.Pagination{Type: "pageNumber", PageNumber: pageNumberCfg(10, 25, &getter.PageNumberResponse{
+				Body: &getter.PageNumberBodySignal{TotalPagesPath: "total_pages"},
+			})},
 		},
 	}
 
@@ -469,7 +528,7 @@ func TestPageNumberWalksAServerOfMorePagesThanOne(t *testing.T) {
 			break
 		}
 
-		// The item count is what the short-page rule and this test both need; the real loop gets it from
+		// The item count is carried on Page for the real loop, which gets it from
 		// ExtractItemsFromResponse.
 		count := strings.Count(string(body), `{"name":`)
 		verdict, err := p.Next(Page{Response: resp, Body: body, Items: items(count), Index: i})

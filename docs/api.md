@@ -101,9 +101,15 @@ Delete ← `delete`):
     0- and 1-based APIs are both common and a wrong guess silently skips a page) and
     optionally `sizePath`/`pageSize`. `response` declares how the LAST page is recognised —
     `header` (a header whose content marks a next page, e.g. `Link` containing `rel="next"`)
-    or `body` (`totalPagesPath` or `totalItemsPath`); omit `response` entirely for the
-    short-page rule, which needs `request.pageSize` to compare against. `maxPages` is
-    required and has no default.
+    or `body` (`totalPagesPath` or `totalItemsPath`). `response` must
+    declare exactly one of them: there is no item-count fallback, because a page shorter than
+    the requested size cannot be told apart from a server that clamps the page size.
+    A header that a server omits on its last or only page can be declared with
+    `absentMeans: lastPage` (default `indeterminate`); a proxy stripping the header from page
+    one would then read as a complete collection. `response` is optional in the schema only so
+    stored definitions keep updating; omitting it makes generation warn
+    (`PageNumberWithoutEndSignal`) and the controller refuse the walk.
+    `maxPages` is required and has no default.
   - `type: continuationToken` — request token in `query` or `header`, response token in
     `header` or `body`.
 

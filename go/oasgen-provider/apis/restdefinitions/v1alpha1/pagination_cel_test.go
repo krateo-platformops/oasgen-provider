@@ -111,6 +111,7 @@ func TestPaginationCELAdmission(t *testing.T) {
 
 	pageNumber := map[string]any{
 		"request":  map[string]any{"pageIn": "query", "pagePath": "page", "startPage": 1},
+		"response": map[string]any{"header": map[string]any{"name": "Link", "matches": `rel="next"`}},
 		"maxPages": 20,
 	}
 	continuationToken := map[string]any{
@@ -185,6 +186,35 @@ func TestPageNumberBodySignalCELAdmission(t *testing.T) {
 		require.NotEmpty(t,
 			evalRules(t, rules, map[string]any{"header": header, "body": map[string]any{"totalPagesPath": "p"}}),
 			"both a header and a body signal were admitted; only one can be authoritative")
+		// Issue 1242: an empty response block carries no end signal, and there is no item-count fallback
+		// to fall back on, so it must be refused at admission rather than walked into a silent truncation.
+		require.NotEmpty(t, evalRules(t, rules, map[string]any{}),
+			"an empty response block was admitted; a pageNumber walk with no end signal cannot tell a clamped page from the last one")
+	})
+
+	t.Run("header with absentMeans lastPage is admissible, and the enum is closed", func(t *testing.T) {
+		rules := rulesOf(t, pnResp)
+		lastPage := map[string]any{"name": "Link", "matches": `rel="next"`, "absentMeans": "lastPage"}
+		require.Empty(t, evalRules(t, rules, map[string]any{"header": lastPage}))
+
+		absent := pnResp["properties"].(map[string]any)["header"].(map[string]any)["properties"].(map[string]any)["absentMeans"].(map[string]any)
+		require.ElementsMatch(t, []any{"lastPage", "indeterminate"}, absent["enum"],
+			"absentMeans must admit exactly the two readings; a typo must be refused at admission")
+		require.Equal(t, "indeterminate", absent["default"],
+			"the default must be the safe reading: lastPage is a deliberate declaration, never an accident")
+	})
+
+	// response is deliberately NOT required and carries no transition rule: verbsDescription is an atomic
+	// list, so the block is not correlatable (the apiserver refuses a CRD whose transition rule sits on
+	// an uncorrelatable portion), and a required field would fail every update of a stored definition.
+	// Enforcement is the generation warning plus the controller's construction guard.
+	t.Run("response is optional and has no transition rule", func(t *testing.T) {
+		pn := pag["properties"].(map[string]any)["pageNumber"].(map[string]any)
+		required, _ := pn["required"].([]any)
+		require.NotContains(t, required, "response")
+		for _, r := range rulesOf(t, pn) {
+			require.NotContains(t, r.Rule, "oldSelf", "a transition rule on pageNumber cannot be applied: not correlatable")
+		}
 	})
 
 	t.Run("body signal", func(t *testing.T) {
