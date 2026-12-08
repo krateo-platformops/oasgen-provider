@@ -627,7 +627,7 @@ func (u *UnstructuredClient) WalkPaginated(
 		}
 
 		// Normalize the response to a list of items.
-		itemList, err := ExtractItemsFromResponse(response.ResponseBody, itemsPath)
+		itemList, err := ExtractItemsFromResponseFor(response.ResponseBody, itemsPath, u.IdentifierFields)
 		if err != nil {
 			// If extraction fails, we can't continue.
 			return Response{}, err
@@ -789,7 +789,7 @@ func (u *UnstructuredClient) CallFindBySingle(ctx context.Context, cli *http.Cli
 	}
 
 	// Extract the list of items from the response.
-	itemList, err := ExtractItemsFromResponse(response.ResponseBody, itemsPath)
+	itemList, err := ExtractItemsFromResponseFor(response.ResponseBody, itemsPath, u.IdentifierFields)
 	if err != nil {
 		return Response{}, err
 	}
@@ -1122,17 +1122,23 @@ func (u *UnstructuredClient) CallForPagination(ctx context.Context, cli *http.Cl
 //	itemsPath declared    -> that property
 //	exactly one array, of scalars   -> the object itself, as a list of one: the array is a field OF the
 //	                                   object (a list of tags), not the collection (#1223)
-//	exactly one array, of objects   -> an error naming itemsPath; an object with one list of objects is
-//	                                   indistinguishable from a one-property envelope, never a guess
-//	exactly one array, EMPTY        -> that (empty) array: with no elements there is nothing to tell scalar
-//	                                   from object, and an empty collection is the common legitimate case
+//	exactly one array, otherwise    -> decided by the DECLARED IDENTIFIERS (ExtractItemsFromResponseFor): when
+//	                                   the object itself carries every one of them (and there is at least
+//	                                   one) it IS the item, a list of one; else the array is the collection
 //	two or more arrays    -> an error; never a guess
 //	no array at all       -> the object itself, as a list of one
 //
-// This is the generator's unwrapFindByItems switch decided on the actual body. The generator can only
-// refuse at generation time; this has real data, so its refusal is an explicit error and never a silent
-// not-found, which the reconciler acts on by creating.
+// This is the generator's unwrapFindByItems switch decided on the actual body. This entry point has no
+// identifiers, so it applies only the scalar rule; findby callers use ExtractItemsFromResponseFor.
 func ExtractItemsFromResponse(body interface{}, itemsPath string) ([]interface{}, error) {
+	return ExtractItemsFromResponseFor(body, itemsPath, nil)
+}
+
+// ExtractItemsFromResponseFor is ExtractItemsFromResponse with the findby's declared identifiers, which decide
+// the one-array-of-objects case: a resource that merely carries a child collection (a VPC and its subnets)
+// is the item, and a wrapper that carries the items is not. With no identifiers there is no identity
+// evidence and the array is unwrapped.
+func ExtractItemsFromResponseFor(body interface{}, itemsPath string, identifiers []string) ([]interface{}, error) {
 	// Case 1: The body is already a standard list (JSON array).
 	if list, ok := body.([]interface{}); ok {
 		return list, nil
@@ -1190,29 +1196,46 @@ func ExtractItemsFromResponse(body interface{}, itemsPath string) ([]interface{}
 		return []interface{}{bodyMap}, nil
 	case 1:
 		list := bodyMap[names[0]].([]interface{})
-		if len(list) == 0 {
-			return list, nil
-		}
-		allScalar := true
-		for _, el := range list {
-			switch el.(type) {
-			case map[string]interface{}, []interface{}, nil:
-				allScalar = false
-			}
-		}
-		if allScalar {
+		if len(list) > 0 && allScalarItems(list) {
 			return []interface{}{bodyMap}, nil
 		}
-		return nil, fmt.Errorf(
-			"findby response is an object with one array property (%s) whose items are objects, so whether it is "+
-				"the collection or a field of the item cannot be determined; declare itemsPath on the findby verb "+
-				"to say which", names[0])
+		if bodyCarriesEveryIdentifier(bodyMap, identifiers) {
+			return []interface{}{bodyMap}, nil
+		}
+		return list, nil
 	default:
 		return nil, fmt.Errorf(
 			"findby response is an envelope with %d array properties (%s), so which one holds the collection "+
 				"cannot be determined; declare itemsPath on the findby verb to say which",
 			len(names), strings.Join(names, ", "))
 	}
+}
+
+// allScalarItems reports whether no element is an object, an array or null.
+func allScalarItems(list []interface{}) bool {
+	for _, el := range list {
+		switch el.(type) {
+		case map[string]interface{}, []interface{}, nil:
+			return false
+		}
+	}
+	return true
+}
+
+// bodyCarriesEveryIdentifier reports whether every declared identifier resolves to a non-null value in body.
+// False for an empty list: "every identifier is present" over nothing is vacuously true, and would claim the
+// envelope for every identifier-less kind.
+func bodyCarriesEveryIdentifier(body map[string]interface{}, identifiers []string) bool {
+	if len(identifiers) == 0 {
+		return false
+	}
+	for _, id := range identifiers {
+		raw, found, err := valueAtPath(body, id)
+		if err != nil || !found || raw == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // valueAtPath resolves a dotted path in a decoded JSON object, using the same dialect as

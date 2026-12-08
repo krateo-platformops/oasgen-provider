@@ -93,7 +93,7 @@ func (g *OASSchemaGenerator) warnIdentifiersMatchPolicyOmitted() error {
 		// A findby whose response schema is missing is its own defect, tracked separately (#445).
 		schema = nil
 	}
-	if !findByCanReturnMoreThanOneItem(schema, findBy.ItemsPath) {
+	if !findByCanReturnMoreThanOneItem(schema, findBy.ItemsPath, identifiers) {
 		return nil
 	}
 

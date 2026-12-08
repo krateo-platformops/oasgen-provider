@@ -15,7 +15,7 @@ import (
 func actionOnlyVerbs() []Verb {
 	return []Verb{
 		{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"},
-		findByVerb("/v1/nodes", "", "nodes"),
+		findByVerb("/v1/nodes", "", ""),
 	}
 }
 
@@ -185,7 +185,7 @@ func TestUnderORWithSomeIdentifiersPresentTheVerdictIsCanMatch(t *testing.T) {
 		// argument. Passing "AND" third sets itemsPath instead, which makes unwrapFindByItems
 		// fail and the verdict Indeterminate, and the arm then fails for a reason that has
 		// nothing to do with policy.
-		findByVerb("/v1/nodes", "AND", "nodes"),
+		findByVerb("/v1/nodes", "AND", ""),
 	}
 	gAnd := matchGen([]string{"uuid", "name"}, andVerbs, ironicShapedDoc())
 	andResult := gAnd.matchability()
@@ -370,7 +370,7 @@ func TestTheRealIronicRegressionIsCaught(t *testing.T) {
 	}}}}
 	// ironic-node-provision, verbatim: findby + create, one identifier, OR policy.
 	g := matchGen([]string{"node_id"}, []Verb{
-		findByVerb("/v1/nodes", "OR", "nodes"),
+		findByVerb("/v1/nodes", "OR", ""),
 		{Action: ActionCreate, Method: "PUT", Path: "/v1/nodes/{node_id}/states/provision"},
 	}, doc)
 
@@ -385,7 +385,7 @@ func TestTheRealIronicRegressionIsCaught(t *testing.T) {
 
 	// CONTROL: without the transform -- the configuration they shipped as the fix -- it must be SILENT.
 	clean := matchGen([]string{"node_id"}, []Verb{
-		findByVerb("/v1/nodes", "OR", "nodes"),
+		findByVerb("/v1/nodes", "OR", ""),
 		{Action: ActionCreate, Method: "PUT", Path: "/v1/nodes/{node_id}/states/provision"},
 	}, ironicShapedDoc())
 	assert.Empty(t, clean.warnCreateUnreachableForActionOnlyKind(clean.matchability()),

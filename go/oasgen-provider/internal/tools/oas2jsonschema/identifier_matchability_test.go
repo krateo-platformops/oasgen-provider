@@ -65,7 +65,7 @@ func TestAnIdentifierPresentInGetButAbsentFromTheFindByItemIsWarned(t *testing.T
 		[]string{"uuid", "name"},
 		[]Verb{
 			{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"},
-			findByVerb("/v1/nodes", "", "nodes"),
+			findByVerb("/v1/nodes", "", ""),
 			{Action: ActionGet, Method: "GET", Path: "/v1/nodes/{uuid}"},
 		},
 		ironicShapedDoc(),
@@ -87,7 +87,7 @@ func TestAnIdentifierPresentInGetButAbsentFromTheFindByItemIsWarned(t *testing.T
 func TestTheWarningReachesAKindWithACreateVerb(t *testing.T) {
 	verbs := []Verb{
 		{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"},
-		findByVerb("/v1/nodes", "", "nodes"),
+		findByVerb("/v1/nodes", "", ""),
 		// A get verb is REQUIRED here now, and not incidental to this test's point. Without it the
 		// fixture is the action-only shape (create as the only write verb), for which issue 625
 		// deliberately SUPPRESSES this warning -- so the arm would fail for a reason that has nothing
@@ -105,7 +105,7 @@ func TestTheWarningReachesAKindWithACreateVerb(t *testing.T) {
 func TestTheANDPolicyIsNamedWithoutAssertingAConsequence(t *testing.T) {
 	g := matchGen(
 		[]string{"uuid", "name"},
-		[]Verb{findByVerb("/v1/nodes", "AND", "nodes")},
+		[]Verb{findByVerb("/v1/nodes", "AND", "")},
 		ironicShapedDoc(),
 	)
 
@@ -117,7 +117,7 @@ func TestTheANDPolicyIsNamedWithoutAssertingAConsequence(t *testing.T) {
 func TestEveryIdentifierAbsentIsReportedAsPolicyIndependent(t *testing.T) {
 	g := matchGen(
 		[]string{"name", "owner"}, // neither is in the abridged item
-		[]Verb{findByVerb("/v1/nodes", "", "nodes")},
+		[]Verb{findByVerb("/v1/nodes", "", "")},
 		ironicShapedDoc(),
 	)
 
@@ -128,7 +128,7 @@ func TestEveryIdentifierAbsentIsReportedAsPolicyIndependent(t *testing.T) {
 
 func TestTheMatchabilityWarningStaysSilentWhenItShould(t *testing.T) {
 	t.Run("every identifier present in the item", func(t *testing.T) {
-		g := matchGen([]string{"uuid", "power_state"}, []Verb{findByVerb("/v1/nodes", "", "nodes")}, ironicShapedDoc())
+		g := matchGen([]string{"uuid", "power_state"}, []Verb{findByVerb("/v1/nodes", "", "")}, ironicShapedDoc())
 		assert.Empty(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
 	})
 
@@ -139,7 +139,7 @@ func TestTheMatchabilityWarningStaysSilentWhenItShould(t *testing.T) {
 	})
 
 	t.Run("observation delegated", func(t *testing.T) {
-		g := matchGen([]string{"uuid", "name"}, []Verb{findByVerb("/v1/nodes", "", "nodes")}, ironicShapedDoc())
+		g := matchGen([]string{"uuid", "name"}, []Verb{findByVerb("/v1/nodes", "", "")}, ironicShapedDoc())
 		g.resourceConfig.ObserveDelegated = true
 		assert.Empty(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
 	})
@@ -174,7 +174,7 @@ func TestTheMatchabilityWarningStaysSilentWhenItShould(t *testing.T) {
 	})
 
 	t.Run("no identifiers declared", func(t *testing.T) {
-		g := matchGen(nil, []Verb{findByVerb("/v1/nodes", "", "nodes")}, ironicShapedDoc())
+		g := matchGen(nil, []Verb{findByVerb("/v1/nodes", "", "")}, ironicShapedDoc())
 		assert.Empty(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
 	})
 }
@@ -210,7 +210,7 @@ func TestTheMatchabilityWarningReachesGenerationWarnings(t *testing.T) {
 		Identifiers: []string{"uuid", "name"},
 		Verbs: []Verb{
 			{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"},
-			findByVerb("/v1/nodes", "", "nodes"),
+			findByVerb("/v1/nodes", "", ""),
 			// See the note in TestTheWarningReachesAKindWithACreateVerb: without a get verb this is
 			// the action-only shape and the warning is suppressed by design (issue 625). This test
 			// pins the PLUMBING -- that the warning reaches GenerationWarnings -- so it needs a shape

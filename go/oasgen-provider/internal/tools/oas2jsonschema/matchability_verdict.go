@@ -119,7 +119,7 @@ func (g *OASSchemaGenerator) matchability() matchabilityResult {
 		// what the response contains, and a positive claim cannot rest on an unread document.
 		return indeterminate(IndeterminateResponseUnreadable)
 	}
-	item, uerr := unwrapFindByItems(envelope, findBy.ItemsPath)
+	item, uerr := unwrapFindByItemsFor(envelope, findBy.ItemsPath, g.resourceConfig.Identifiers)
 	if uerr != nil || item == nil {
 		// An ambiguous envelope is its own, louder diagnostic (ErrAmbiguousCollection); do not pile a
 		// speculative claim in either direction on top of it.

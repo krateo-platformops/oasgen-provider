@@ -68,7 +68,6 @@ func pagedClient(t *testing.T, serverURL, wantName string) *UnstructuredClient {
 
 func tokenVerb() *getter.VerbsDescription {
 	return &getter.VerbsDescription{
-		ItemsPath: "items",
 		Pagination: &getter.Pagination{
 			Type: "continuationToken",
 			ContinuationToken: &getter.ContinuationTokenConfig{

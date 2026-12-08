@@ -39,7 +39,7 @@ func TestFindByFieldMappingScopesTheMatchabilityWarning(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fb := findByVerb("/v1/nodes", "", "nodes")
+			fb := findByVerb("/v1/nodes", "", "")
 			fb.FieldMapping = tc.mapping
 			g := matchGen([]string{tc.identifier}, []Verb{
 				{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"},
@@ -60,14 +60,14 @@ func TestFindByFieldMappingScopesTheMatchabilityWarning(t *testing.T) {
 	t.Run("a mapping under get does not supply a findby identifier", func(t *testing.T) {
 		g := matchGen([]string{"name"}, []Verb{
 			{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"},
-			findByVerb("/v1/nodes", "", "nodes"),
+			findByVerb("/v1/nodes", "", ""),
 			{Action: ActionGet, Method: "GET", Path: "/v1/nodes/{uuid}", FieldMapping: []FieldMappingEntry{onIdentifier}},
 		}, ironicShapedDoc())
 		requireOneWarning(t, g.warnIdentifiersMissingFromFindByResponse(g.matchability()))
 	})
 
 	t.Run("request-direction entry does not count", func(t *testing.T) {
-		fb := findByVerb("/v1/nodes", "", "nodes")
+		fb := findByVerb("/v1/nodes", "", "")
 		fb.FieldMapping = []FieldMappingEntry{{InBody: "name", InCustomResource: "spec.name"}}
 		g := matchGen([]string{"name"}, []Verb{
 			{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"}, fb,
@@ -78,7 +78,7 @@ func TestFindByFieldMappingScopesTheMatchabilityWarning(t *testing.T) {
 
 	t.Run("a destination that merely contains the identifier does not supply it", func(t *testing.T) {
 		// "surname" CONTAINS "name": a Contains/HasSuffix matcher would wrongly silence this.
-		fb := findByVerb("/v1/nodes", "", "nodes")
+		fb := findByVerb("/v1/nodes", "", "")
 		fb.FieldMapping = []FieldMappingEntry{{InResponse: "request.name", InCustomResource: "spec.surname"}}
 		g := matchGen([]string{"name"}, []Verb{
 			{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"}, fb,
@@ -98,7 +98,7 @@ func TestFindByFieldMappingScopesTheMatchabilityWarning(t *testing.T) {
 		{"child-path containment: spec.metadata.name.child", "spec.metadata.name.child"},
 	} {
 		t.Run(tc.name+" does not supply the identifier", func(t *testing.T) {
-			fb := findByVerb("/v1/nodes", "", "nodes")
+			fb := findByVerb("/v1/nodes", "", "")
 			fb.FieldMapping = []FieldMappingEntry{{InResponse: "request.name", InCustomResource: tc.dest}}
 			g := matchGen([]string{"name"}, []Verb{
 				{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"}, fb,
@@ -111,7 +111,7 @@ func TestFindByFieldMappingScopesTheMatchabilityWarning(t *testing.T) {
 	// Dotted-identifier rows. Identifier "metadata.name", destination compared after stripping spec./status.
 	// Measured against the shipped build by a consumer before being added; synthetic.
 	dotted := func(dest string) []error {
-		fb := findByVerb("/v1/nodes", "", "nodes")
+		fb := findByVerb("/v1/nodes", "", "")
 		fb.FieldMapping = []FieldMappingEntry{{InResponse: "request.name", InCustomResource: dest}}
 		g := matchGen([]string{"metadata.name"}, []Verb{
 			{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"}, fb,
@@ -145,7 +145,7 @@ func TestFindByFieldMappingScopesTheMatchabilityWarning(t *testing.T) {
 	}
 
 	t.Run("status. prefix is stripped", func(t *testing.T) {
-		fb := findByVerb("/v1/nodes", "", "nodes")
+		fb := findByVerb("/v1/nodes", "", "")
 		fb.FieldMapping = []FieldMappingEntry{{InResponse: "request.name", InCustomResource: "status.name"}}
 		g := matchGen([]string{"name"}, []Verb{
 			{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"}, fb,

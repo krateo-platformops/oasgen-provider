@@ -31,7 +31,7 @@ func TestAMappingSuppliedIdentifierMakesAnActionOnlyKindsCreateUnreachable(t *te
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fb := findByVerb("/v1/nodes", "", "nodes")
+			fb := findByVerb("/v1/nodes", "", "")
 			fb.FieldMapping = tc.mapping
 			g := matchGen([]string{tc.identifier}, []Verb{{Action: ActionCreate, Method: "POST", Path: "/v1/nodes"}, fb}, ironicShapedDoc())
 			assert.True(t, g.isActionOnly(), "fixture must be the action-only shape")

@@ -222,7 +222,7 @@ func TestTheCollectionCountAgreesWithTheUnwrapRule(t *testing.T) {
 			returnedTheEnvelope := err == nil && unwrapped != nil &&
 				strings.Join(propertyNames(unwrapped), ",") == strings.Join(propertyNames(tc.schema), ",")
 
-			got := findByCanReturnMoreThanOneItem(tc.schema, tc.itemsPath)
+			got := findByCanReturnMoreThanOneItem(tc.schema, tc.itemsPath, nil)
 			assert.Equal(t, !returnedTheEnvelope, got,
 				"the two halves of the envelope rule disagree about %q", tc.name)
 

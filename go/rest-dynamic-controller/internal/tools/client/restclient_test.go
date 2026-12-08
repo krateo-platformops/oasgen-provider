@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/pb33f/libopenapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -796,7 +795,7 @@ func TestFindBy(t *testing.T) {
 				Transport: mockTransport,
 			}
 
-			result, err := client.FindBy(context.Background(), testClient, tt.path, tt.opts, &getter.VerbsDescription{ItemsPath: "items"})
+			result, err := client.FindBy(context.Background(), testClient, tt.path, tt.opts, nil)
 
 			if tt.expectedError != "" {
 				require.Error(t, err)
@@ -931,10 +930,9 @@ func TestExtractItemsFromResponse(t *testing.T) {
 			want: []interface{}{singleItem, map[string]interface{}{"id": 2}},
 		},
 		{
-			name:      "wrapped list response",
-			body:      map[string]interface{}{"items": []interface{}{singleItem}, "count": 1},
-			itemsPath: "items",
-			want:      []interface{}{singleItem},
+			name: "wrapped list response",
+			body: map[string]interface{}{"items": []interface{}{singleItem}, "count": 1},
+			want: []interface{}{singleItem},
 		},
 		{
 			name: "single object response",

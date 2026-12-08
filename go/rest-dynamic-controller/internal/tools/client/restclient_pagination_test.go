@@ -93,8 +93,6 @@ func TestFindBy_Pagination_HeaderToken(t *testing.T) {
 	}
 
 	findByAction := &getter.VerbsDescription{
-
-		ItemsPath: "items",
 		Pagination: &getter.Pagination{
 			Type: "continuationToken",
 			ContinuationToken: &getter.ContinuationTokenConfig{
@@ -216,7 +214,7 @@ func TestFindBy_NoPagination(t *testing.T) {
 	}
 
 	// No pagination in FindBy action
-	findByAction := &getter.VerbsDescription{ItemsPath: "items"}
+	findByAction := &getter.VerbsDescription{}
 
 	opts := &RequestConfiguration{
 		Method: http.MethodGet,
@@ -269,7 +267,6 @@ func TestFindBy_Pagination_NeverTerminating(t *testing.T) {
 		IdentifierFields: []string{"name"},
 	}
 	findByAction := &getter.VerbsDescription{
-		ItemsPath: "items",
 		Pagination: &getter.Pagination{
 			Type: "continuationToken",
 			ContinuationToken: &getter.ContinuationTokenConfig{

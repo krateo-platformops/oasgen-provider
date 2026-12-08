@@ -32,7 +32,7 @@ func allOfWrappedFindByDoc() *mockOASDocument {
 // WHICH identifiers are missing, by name: a count cannot tell "resolved the wrappers" from "suppressed
 // everything".
 func TestAllOfWrappedIdentifiersResolveInMatchability(t *testing.T) {
-	verbs := []Verb{findByVerb("/v1/items", "", "items")}
+	verbs := []Verb{findByVerb("/v1/items", "", "")}
 
 	t.Run("positive: identifiers behind an allOf+nullable wrapper resolve", func(t *testing.T) {
 		g := matchGen([]string{"metadata.name", "metadata.namespace"}, verbs, allOfWrappedFindByDoc())

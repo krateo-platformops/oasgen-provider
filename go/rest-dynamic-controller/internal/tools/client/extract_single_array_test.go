@@ -2,7 +2,6 @@ package restclient
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,13 +12,16 @@ import (
 )
 
 // Issue 1223: a body that is an object with exactly one array property used to be unwrapped to that
-// array whatever it held, so an object carrying a list of tags was read as a collection of strings, no
-// identifier could match, and findby reported not-found (which the reconciler acts on by creating).
+// array whatever it held. An object carrying a list of tags, or a resource carrying a child collection,
+// was read as the collection, no identifier could match, and findby reported not-found (which the
+// reconciler acts on by creating).
 //
-// These arms go through FindBy against an httptest vendor and assert on what FindBy RETURNS, not on an
-// intermediate map.
+// The rule: scalar items -> the object is the item; object items -> the object is the item only when it
+// carries EVERY declared identifier itself, otherwise the array is unwrapped as before.
+//
+// The FindBy arms assert on what FindBy RETURNS from an httptest vendor, not on an intermediate map.
 
-func findByAgainst(t *testing.T, body, itemsPath string) (Response, error) {
+func findByAgainst(t *testing.T, body string) (Response, error) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -27,71 +29,96 @@ func findByAgainst(t *testing.T, body, itemsPath string) (Response, error) {
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
-	client := pagedClient(t, srv.URL, "widget")
+	client := pagedClient(t, srv.URL, "widget") // identifier: name, wanted value "widget"
 	return client.FindBy(context.Background(), srv.Client(), "/items",
-		&RequestConfiguration{Method: http.MethodGet}, &getter.VerbsDescription{ItemsPath: itemsPath})
+		&RequestConfiguration{Method: http.MethodGet}, &getter.VerbsDescription{})
 }
 
-// SCALAR ARM: the object is the item. `name` is a field the object has and the array does not.
-func TestFindByOneScalarArrayIsAFieldOfTheItem(t *testing.T) {
-	resp, err := findByAgainst(t, `{"name":"widget","id":"7","topics":["a","b"]}`, "")
-	require.NoError(t, err, "the object must be matchable on its own identifier")
-	got, ok := resp.ResponseBody.(map[string]interface{})
-	require.True(t, ok, "got %T", resp.ResponseBody)
+// ARM 1, wrapper envelope: the envelope has no `name`, so the array is the collection.
+func TestFindByWrapperEnvelopeIsUnwrapped(t *testing.T) {
+	resp, err := findByAgainst(t, `{"total":2,"values":[{"id":"1","name":"other"},{"id":"2","name":"widget"}]}`)
+	require.NoError(t, err)
+	assert.Equal(t, "2", resp.ResponseBody.(map[string]interface{})["id"])
+}
+
+// ARM 2, the envelope IS the item: it carries the identifier itself and its array is a child collection.
+// Before the fix this unwrapped to subnets[0], which has no `name`, and findby reported not-found.
+func TestFindByEnvelopeThatCarriesTheIdentifierIsTheItem(t *testing.T) {
+	resp, err := findByAgainst(t, `{"id":"vpc-7","name":"widget","subnets":[{"id":"s1","cidr":"10.0.0.0/24"}]}`)
+	require.NoError(t, err, "the VPC must match on its own name")
+	got := resp.ResponseBody.(map[string]interface{})
+	assert.Equal(t, "vpc-7", got["id"], "the item is the envelope, not subnets[0]")
 	assert.Equal(t, "widget", got["name"])
-	assert.Equal(t, "7", got["id"])
 }
 
-// OBJECT ARM: undecidable, so an explicit error naming the remedy -- never a silent not-found.
-func TestFindByOneObjectArrayWithoutItemsPathIsRefused(t *testing.T) {
-	_, err := findByAgainst(t, `{"items":[{"name":"widget"}],"total":1}`, "")
+// ARM 3, scalar items: the array is a field, whatever the identifiers say.
+func TestFindByScalarArrayIsAFieldOfTheItem(t *testing.T) {
+	resp, err := findByAgainst(t, `{"name":"widget","id":"7","topics":["a","b"]}`)
+	require.NoError(t, err)
+	assert.Equal(t, "7", resp.ResponseBody.(map[string]interface{})["id"])
+
+	// The brief's shape: no identifier on the envelope, still never unwrapped to a list of strings.
+	items, err := ExtractItemsFromResponseFor(map[string]interface{}{"total": float64(1), "values": []interface{}{"allow-ssh"}}, "", []string{"name"})
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "allow-ssh", items[0].(map[string]interface{})["values"].([]interface{})[0])
+}
+
+// ARM 4, no identifiers: "every identifier present" is vacuously true over nothing, so the guard must
+// unwrap, not claim the envelope.
+func TestNoIdentifiersNeverClaimsTheEnvelope(t *testing.T) {
+	a := map[string]interface{}{"id": "1", "name": "x"}
+	b := map[string]interface{}{"id": "2", "name": "y"}
+	body := map[string]interface{}{"total": float64(2), "values": []interface{}{a, b}}
+	for _, ids := range [][]string{nil, {}} {
+		items, err := ExtractItemsFromResponseFor(body, "", ids)
+		require.NoError(t, err)
+		assert.Equal(t, []interface{}{a, b}, items)
+	}
+}
+
+func TestExtractItemsFromResponseForSingleArrayRules(t *testing.T) {
+	child := map[string]interface{}{"id": "s1"}
+	vpc := map[string]interface{}{"id": "vpc-7", "name": "prod", "subnets": []interface{}{child}}
+
+	// Partial overlap is not evidence of identity.
+	items, err := ExtractItemsFromResponseFor(vpc, "", []string{"name", "arn"})
+	require.NoError(t, err)
+	assert.Equal(t, []interface{}{child}, items)
+
+	// Every identifier present -> the envelope, including a dotted one.
+	nested := map[string]interface{}{"metadata": map[string]interface{}{"name": "prod"}, "xs": []interface{}{child}}
+	items, err = ExtractItemsFromResponseFor(nested, "", []string{"metadata.name"})
+	require.NoError(t, err)
+	assert.Equal(t, []interface{}{nested}, items)
+
+	// An EMPTY array: a resource with no children is still the item; a wrapper with no items is empty.
+	empty := map[string]interface{}{"name": "prod", "subnets": []interface{}{}}
+	items, err = ExtractItemsFromResponseFor(empty, "", []string{"name"})
+	require.NoError(t, err)
+	assert.Equal(t, []interface{}{empty}, items)
+	items, err = ExtractItemsFromResponseFor(map[string]interface{}{"total": float64(0), "values": []interface{}{}}, "", []string{"name"})
+	require.NoError(t, err)
+	assert.Equal(t, []interface{}{}, items)
+
+	// A declared itemsPath is authoritative over the identifiers.
+	items, err = ExtractItemsFromResponseFor(vpc, "subnets", []string{"name"})
+	require.NoError(t, err)
+	assert.Equal(t, []interface{}{child}, items)
+
+	// Two arrays still refuse, naming itemsPath.
+	_, err = ExtractItemsFromResponseFor(map[string]interface{}{"a": []interface{}{"x"}, "b": []interface{}{"y"}}, "", []string{"name"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "itemsPath")
-	var se *StatusError
-	assert.False(t, errors.As(err, &se), "must not read as a vendor or synthesised not-found")
 }
 
-// The declared itemsPath still resolves the same shape.
-func TestFindByOneObjectArrayWithItemsPathMatches(t *testing.T) {
-	resp, err := findByAgainst(t, `{"items":[{"name":"widget"}],"total":1}`, "items")
-	require.NoError(t, err)
-	assert.Equal(t, "widget", resp.ResponseBody.(map[string]interface{})["name"])
-}
-
-// THE BODY-TYPE BRANCH STILL WINS: a response that IS a JSON array is unaffected, with no itemsPath.
+// THE BODY-TYPE BRANCH STILL WINS: a response that IS a JSON array is unaffected.
 func TestFindByBareArrayIsUnaffected(t *testing.T) {
-	resp, err := findByAgainst(t, `[{"name":"other"},{"name":"widget"}]`, "")
+	resp, err := findByAgainst(t, `[{"name":"other"},{"name":"widget","id":"9"}]`)
 	require.NoError(t, err)
-	assert.Equal(t, "widget", resp.ResponseBody.(map[string]interface{})["name"])
+	assert.Equal(t, "9", resp.ResponseBody.(map[string]interface{})["id"])
 
-	items, err := ExtractItemsFromResponse([]interface{}{"a", "b"}, "")
+	items, err := ExtractItemsFromResponseFor([]interface{}{"a", "b"}, "", []string{"name"})
 	require.NoError(t, err)
-	assert.Equal(t, []interface{}{"a", "b"}, items, "a bare array of scalars is the collection itself")
-}
-
-func TestExtractItemsFromResponseSingleArrayRules(t *testing.T) {
-	obj := map[string]interface{}{"name": "w", "topics": []interface{}{"a", "b"}}
-	got, err := ExtractItemsFromResponse(obj, "")
-	require.NoError(t, err)
-	assert.Equal(t, []interface{}{obj}, got)
-
-	// Numbers and booleans are scalars too.
-	obj2 := map[string]interface{}{"name": "w", "ports": []interface{}{float64(80), true}}
-	got, err = ExtractItemsFromResponse(obj2, "")
-	require.NoError(t, err)
-	assert.Equal(t, []interface{}{obj2}, got)
-
-	// An EMPTY single array stays an empty collection: no element says scalar vs object.
-	got, err = ExtractItemsFromResponse(map[string]interface{}{"items": []interface{}{}}, "")
-	require.NoError(t, err)
-	assert.Equal(t, []interface{}{}, got)
-
-	// Mixed content is not provably scalar.
-	_, err = ExtractItemsFromResponse(map[string]interface{}{"x": []interface{}{"a", map[string]interface{}{}}}, "")
-	require.Error(t, err)
-
-	// Two arrays still refuse, with the same itemsPath remedy.
-	_, err = ExtractItemsFromResponse(map[string]interface{}{"a": []interface{}{"x"}, "b": []interface{}{"y"}}, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "itemsPath")
+	assert.Equal(t, []interface{}{"a", "b"}, items)
 }

@@ -287,7 +287,7 @@ func (g *OASSchemaGenerator) getBaseSchemaForStatus() (*Schema, error) {
 	var firstErr error
 	actions := []string{ActionGet, ActionFindBy}
 	for _, action := range actions {
-		schema, err := ExtractSchemaForAction(g.docs, g.resourceConfig.Verbs, action, g.generatorConfig)
+		schema, err := ExtractSchemaForActionFor(g.docs, g.resourceConfig.Verbs, action, g.generatorConfig, g.resourceConfig.Identifiers)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -327,6 +327,12 @@ func (g *OASSchemaGenerator) getBaseSchemaForStatus() (*Schema, error) {
 // many items the response can carry. Sharing the walk is deliberate: a second copy of it would be a
 // second thing to keep in step with per-verb document resolution.
 func ExtractSchemaForAction(docs *DocumentSet, verbs []Verb, targetAction string, config *GeneratorConfig) (*Schema, error) {
+	return ExtractSchemaForActionFor(docs, verbs, targetAction, config, nil)
+}
+
+// ExtractSchemaForActionFor is ExtractSchemaForAction with the resource's declared identifiers, which a findby
+// whose response is an object with one array of objects needs to tell the item from a wrapper (#1223).
+func ExtractSchemaForActionFor(docs *DocumentSet, verbs []Verb, targetAction string, config *GeneratorConfig, identifiers []string) (*Schema, error) {
 	schema, itemsPath, err := extractRawResponseSchemaForAction(docs, verbs, targetAction, config)
 	if err != nil {
 		return nil, err
@@ -341,7 +347,7 @@ func ExtractSchemaForAction(docs *DocumentSet, verbs []Verb, targetAction string
 	// identifier was valid or genuinely absent, which made it useless for the one job it exists to do
 	// (#110).
 	if strings.EqualFold(targetAction, ActionFindBy) {
-		return unwrapFindByItems(schema, itemsPath)
+		return unwrapFindByItemsFor(schema, itemsPath, identifiers)
 	}
 	return schema.deepCopy(), nil
 }

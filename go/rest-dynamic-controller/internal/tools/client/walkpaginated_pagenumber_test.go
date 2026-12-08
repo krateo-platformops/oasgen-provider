@@ -62,8 +62,7 @@ func pageNumberServer(t *testing.T, pages [][]string) *httptest.Server {
 // pageSize is 2, so a page with fewer than 2 items is the last one -- the short-page rule.
 func pageNumberVerb(maxPages int) *getter.VerbsDescription {
 	return &getter.VerbsDescription{
-		ItemsPath: "items",
-		Action:    "findby",
+		Action: "findby",
 		Pagination: &getter.Pagination{
 			Type: "pageNumber",
 			PageNumber: &getter.PageNumberConfig{
@@ -184,9 +183,7 @@ func TestWalkPaginatedHardBackstopIsNotAbsence(t *testing.T) {
 	client := pagedClient(t, server.URL, "absent")
 
 	verb := &getter.VerbsDescription{
-
-		ItemsPath: "items",
-		Action:    "findby",
+		Action: "findby",
 		Pagination: &getter.Pagination{
 			Type: "continuationToken",
 			ContinuationToken: &getter.ContinuationTokenConfig{

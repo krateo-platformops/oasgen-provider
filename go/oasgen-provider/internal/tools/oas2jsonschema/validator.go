@@ -21,6 +21,11 @@ const (
 )
 
 func ValidateSchemas(docs *DocumentSet, verbs []Verb, config *GeneratorConfig) []error {
+	return ValidateSchemasFor(docs, verbs, config, nil)
+}
+
+// ValidateSchemasFor is ValidateSchemas with the declared identifiers (#1223).
+func ValidateSchemasFor(docs *DocumentSet, verbs []Verb, config *GeneratorConfig, identifiers []string) []error {
 	baseAction, err := determineBaseAction(verbs)
 	if err != nil {
 		return []error{err}
@@ -50,7 +55,7 @@ func ValidateSchemas(docs *DocumentSet, verbs []Verb, config *GeneratorConfig) [
 
 		if isComparable {
 			// Perform the comparison against the base action schema.
-			errors = append(errors, compareActionResponseSchemas(docs, verbs, verb.Action, baseAction, config)...)
+			errors = append(errors, compareActionResponseSchemas(docs, verbs, verb.Action, baseAction, config, identifiers)...)
 		}
 	}
 
@@ -94,7 +99,7 @@ func determineBaseAction(verbs []Verb) (string, error) {
 	}
 }
 
-func compareActionResponseSchemas(docs *DocumentSet, verbs []Verb, action1, action2 string, config *GeneratorConfig) []error {
+func compareActionResponseSchemas(docs *DocumentSet, verbs []Verb, action1, action2 string, config *GeneratorConfig, identifiers []string) []error {
 	// A SUCCESS RESPONSE WITH NO BODY IS NOT AN AUTHORING ERROR, so there is nothing to report and nothing
 	// to compare (#484's sibling). A documented 204 is the normal case: the vendor says success carries no
 	// body, the author cannot add one, and rewriting the asset to silence the warning would make the
@@ -105,7 +110,7 @@ func compareActionResponseSchemas(docs *DocumentSet, verbs []Verb, action1, acti
 	// extractor's to make: it alone knows whether a success response was declared with no content or with
 	// content it could not read. The second IS worth reporting -- something was returned and we could not
 	// use it -- and that path still warns.
-	schema2, err := ExtractSchemaForAction(docs, verbs, action2, config)
+	schema2, err := ExtractSchemaForActionFor(docs, verbs, action2, config, identifiers)
 	if err != nil {
 		if errors.Is(err, ErrSuccessResponseHasNoBody) {
 			return nil
@@ -116,7 +121,7 @@ func compareActionResponseSchemas(docs *DocumentSet, verbs []Verb, action1, acti
 		}}
 	}
 
-	schema1, err := ExtractSchemaForAction(docs, verbs, action1, config)
+	schema1, err := ExtractSchemaForActionFor(docs, verbs, action1, config, identifiers)
 	if err != nil {
 		if errors.Is(err, ErrSuccessResponseHasNoBody) {
 			return nil
