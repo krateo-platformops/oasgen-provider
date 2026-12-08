@@ -338,15 +338,16 @@ func TestWalkPaginatedPageNumberPerPageTotalIsNotACompleteCollection(t *testing.
 	}
 }
 
-// TestWalkPaginatedPageNumberHonestTotalCostsOneProbeOnlyWhenAmbiguous: a short first page with a
-// matching total is complete with NO second request; a full one with an honest total spends one probe.
+// TestWalkPaginatedPageNumberHonestTotalCostsOneProbeOnlyWhenAmbiguous: a first page whose length equals
+// the declared total spends one probe, short or full. A short page used to conclude with NO second request;
+// fullness compared against the requested size and was dropped from the condition (issue 1252).
 func TestWalkPaginatedPageNumberHonestTotalCostsOneProbeOnlyWhenAmbiguous(t *testing.T) {
 	cases := []struct {
 		name         string
 		pageSize     int
 		wantRequests int
 	}{
-		{"short first page, no probe", 10, 1},
+		{"short first page, one probe that comes back empty (changed by issue 1252)", 10, 2},
 		{"full first page, one probe that comes back empty", 2, 2},
 	}
 	for _, tc := range cases {

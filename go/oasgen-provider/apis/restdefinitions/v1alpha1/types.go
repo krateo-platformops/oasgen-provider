@@ -85,8 +85,8 @@ type PageNumberRequest struct {
 	// +required
 	StartPage int `json:"startPage"`
 	// SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-	// default. PageSize is required only when the body signal is totalItemsPath, which derives pages
-	// from items per page.
+	// default. PageSize is never required: a totalItemsPath is compared against the items actually
+	// read, not against a page count derived from the requested size.
 	// +kubebuilder:validation:Enum=query
 	// +optional
 	SizeIn string `json:"sizeIn,omitempty"`
@@ -144,8 +144,8 @@ type PageNumberBodySignal struct {
 	// TotalPagesPath is a path to the total NUMBER OF PAGES, e.g. ".total_pages".
 	// +optional
 	TotalPagesPath string `json:"totalPagesPath,omitempty"`
-	// TotalItemsPath is a path to the total NUMBER OF ITEMS, e.g. ".total_count". Requires
-	// request.pageSize, since pages are derived from items per page.
+	// TotalItemsPath is a path to the total NUMBER OF ITEMS, e.g. ".total_count". It is compared
+	// against the items actually read, so request.pageSize is not needed and is never used to judge the end.
 	// +optional
 	TotalItemsPath string `json:"totalItemsPath,omitempty"`
 }

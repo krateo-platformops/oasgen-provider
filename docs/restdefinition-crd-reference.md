@@ -1772,8 +1772,8 @@ Required rather than defaulted: a wrong guess here silently skips or repeats a p
         <td>enum</td>
         <td>
           SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-default. PageSize is required only when the body signal is totalItemsPath, which derives pages
-from items per page.<br/>
+default. PageSize is never required: a totalItemsPath is compared against the items actually
+read, not against a page count derived from the requested size.<br/>
           <br/>
             <i>Enum</i>: query<br/>
         </td>
@@ -1854,8 +1854,8 @@ Body recognises the end by comparing against a total the API reports.
         <td><b>totalItemsPath</b></td>
         <td>string</td>
         <td>
-          TotalItemsPath is a path to the total NUMBER OF ITEMS, e.g. ".total_count". Requires
-request.pageSize, since pages are derived from items per page.<br/>
+          TotalItemsPath is a path to the total NUMBER OF ITEMS, e.g. ".total_count". It is compared
+against the items actually read, so request.pageSize is not needed and is never used to judge the end.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -2905,8 +2905,8 @@ Required rather than defaulted: a wrong guess here silently skips or repeats a p
         <td>enum</td>
         <td>
           SizeIn / SizePath / PageSize optionally request a page size. Omit them to accept the API's
-default. PageSize is required only when the body signal is totalItemsPath, which derives pages
-from items per page.<br/>
+default. PageSize is never required: a totalItemsPath is compared against the items actually
+read, not against a page count derived from the requested size.<br/>
           <br/>
             <i>Enum</i>: query<br/>
         </td>
@@ -2987,8 +2987,8 @@ Body recognises the end by comparing against a total the API reports.
         <td><b>totalItemsPath</b></td>
         <td>string</td>
         <td>
-          TotalItemsPath is a path to the total NUMBER OF ITEMS, e.g. ".total_count". Requires
-request.pageSize, since pages are derived from items per page.<br/>
+          TotalItemsPath is a path to the total NUMBER OF ITEMS, e.g. ".total_count". It is compared
+against the items actually read, so request.pageSize is not needed and is never used to judge the end.<br/>
         </td>
         <td>false</td>
       </tr><tr>
