@@ -312,7 +312,8 @@ func TestAddParametersToSpec(t *testing.T) {
 	}
 
 	g := &OASSchemaGenerator{
-		docs: NewDocumentSet(mockDoc), // Inject the mock document
+		generatorConfig: DefaultGeneratorConfig(), // the same-document comparison (issue 1249) reads it
+		docs:            NewDocumentSet(mockDoc),  // Inject the mock document
 		resourceConfig: &ResourceConfig{
 			Verbs: []Verb{
 				{Path: "/path1", Method: "get"},

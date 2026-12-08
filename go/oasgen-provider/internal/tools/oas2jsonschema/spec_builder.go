@@ -246,10 +246,30 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 
 			// A name already merged from a DIFFERENT document must agree with what is there (#108).
 			//
-			// Scoped to cross-document deliberately: two verbs sharing one document that declare the same
-			// parameter differently is pre-existing, long-standing, and resolved by first-wins, so checking
-			// it here would refuse RestDefinitions that work today. A disagreement is only reachable at all
-			// once a verb overrides spec.oasPath, which is exactly the new surface this guards.
+			// The FATAL check is scoped to cross-document deliberately: two verbs sharing one document that
+			// declare the same parameter differently is pre-existing, long-standing, and resolved by
+			// first-wins, so refusing it here would refuse RestDefinitions that work today. A disagreement
+			// is only reachable at all once a verb overrides spec.oasPath, which is exactly the new surface
+			// this guards. The same-document case is reported as a WARNING instead (issue 1249): it refuses
+			// nothing, and tells the author which verb first-wins chose.
+			if prior, exists := uniqueParams[param.Name]; exists && prior.doc == verbDoc {
+				// Identical declarations (an `id` path parameter on get, update and delete) produce no
+				// diffs and therefore no finding; only a real disagreement is reported.
+				if diffs := compareSchemas("spec."+param.Name, prior.schema, param.Schema, prior.action, verb.Action, g.generatorConfig); len(diffs) > 0 {
+					warnings = append(warnings, SchemaGenerationError{
+						Path: "spec." + param.Name,
+						Code: CodeDuplicateParameter,
+						Message: fmt.Sprintf(
+							"parameter %q is declared by verb %q and verb %q, which resolve to the same OAS document, "+
+								"with schemas that disagree (%v); the two definitions are merged into one spec field and the "+
+								"winner is decided by the order of verbsDescription, so verb %q's definition is the one in "+
+								"effect and verb %q's is ignored",
+							param.Name, prior.action, verb.Action, errors.Join(diffs...), prior.action, verb.Action),
+						Got:      param.Schema,
+						Expected: prior.schema,
+					})
+				}
+			}
 			if prior, exists := uniqueParams[param.Name]; exists && prior.doc != verbDoc {
 				if diffs := compareSchemas("spec."+param.Name, prior.schema, param.Schema, prior.action, verb.Action, g.generatorConfig); len(diffs) > 0 {
 					return nil, warnings, SchemaGenerationError{
