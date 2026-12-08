@@ -269,10 +269,23 @@ func (e SchemaGenerationError) Error() string {
 	// which reads as a missing format argument -- a reader's first thought is that the warning itself is
 	// broken, which is a poor way to introduce a warning whose whole job is to be believed. Omit the
 	// clause instead of printing an empty location.
-	if e.Path == "" {
-		return fmt.Sprintf("generation error: %s", e.Message)
+	//
+	// Code is rendered in brackets right after the prefix, the form ParserError already uses, so a
+	// consumer can key on the code instead of the prose (issue 1235). An empty Code renders no bracket
+	// rather than "[]".
+	return renderCoded("generation error", string(e.Code), e.Path, e.Message)
+}
+
+// renderCoded renders "<prefix> [<code>] at <path>: <message>", omitting the bracket when code is empty and
+// the "at" clause when path is empty.
+func renderCoded(prefix, code, path, message string) string {
+	if code != "" {
+		prefix = fmt.Sprintf("%s [%s]", prefix, code)
 	}
-	return fmt.Sprintf("generation error at %s: %s", e.Path, e.Message)
+	if path == "" {
+		return fmt.Sprintf("%s: %s", prefix, message)
+	}
+	return fmt.Sprintf("%s at %s: %s", prefix, path, message)
 }
 
 // --------------------------------------------------------------------------------------------
@@ -322,5 +335,7 @@ type SchemaValidationError struct {
 }
 
 func (e SchemaValidationError) Error() string {
-	return fmt.Sprintf("validation error at %s: %s", e.Path, e.Message)
+	// Same shape and the same empty-path guard as SchemaGenerationError: a whole-schema warning has no
+	// location, and "validation error at : ..." reads as a missing format argument (issue 1235).
+	return renderCoded("validation error", string(e.Code), e.Path, e.Message)
 }

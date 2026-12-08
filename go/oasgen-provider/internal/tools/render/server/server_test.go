@@ -309,7 +309,7 @@ func TestRender_CodeIsAdditive(t *testing.T) {
 		assert.Equal(t, resp.Errors[i].Message, o.Message)
 		assert.Equal(t, resp.Errors[i].Severity, o.Severity)
 	}
-	// Pinned prose for the known trigger: adding a code must not reword anything.
+	// Pinned prose for the known trigger. The Message now carries the code in brackets (issue 1235); the Code field is unchanged.
 	var nss *Problem
 	for i := range resp.Errors {
 		if resp.Errors[i].Code == string(oas2jsonschema.CodeNoStatusSchema) {
@@ -317,7 +317,7 @@ func TestRender_CodeIsAdditive(t *testing.T) {
 		}
 	}
 	require.NotNil(t, nss)
-	assert.Equal(t, "generation error: no identifiers or additional status fields defined, skipping status schema generation", nss.Message)
+	assert.Equal(t, "generation error [NoStatusSchema]: no identifiers or additional status fields defined, skipping status schema generation", nss.Message)
 	assert.Equal(t, "gh-system/gh-repo", nss.RestDefinition)
 }
 
