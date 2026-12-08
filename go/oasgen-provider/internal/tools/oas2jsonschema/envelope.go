@@ -25,6 +25,12 @@ type ErrAmbiguousCollection struct {
 }
 
 func (e *ErrAmbiguousCollection) Error() string {
+	if len(e.Candidates) == 1 {
+		return fmt.Sprintf(
+			"findby response is an object with one array property (%s) whose items are objects, so whether it "+
+				"is the collection or a field of the item cannot be determined; declare itemsPath on the findby "+
+				"verb to say which", e.Candidates[0])
+	}
 	return fmt.Sprintf(
 		"findby response is an envelope with %d array properties (%s), so which one holds the collection "+
 			"cannot be determined; declare itemsPath on the findby verb to say which",
@@ -40,9 +46,15 @@ func (e *ErrAmbiguousCollection) Error() string {
 //
 //	bare array            -> its Items, as before
 //	itemsPath declared    -> that property's Items
-//	exactly one array     -> that one, unambiguously
+//	exactly one array, SCALAR items -> the schema unchanged: the array is a field OF the object (a list
+//	                                   of tags, say), so the envelope IS the item (#1223)
+//	exactly one array, OBJECT items -> *ErrAmbiguousCollection; an object with one list of objects is
+//	                                   indistinguishable from a one-property envelope, so never a guess
 //	two or more arrays    -> *ErrAmbiguousCollection; never a guess
 //	no array at all       -> the schema unchanged (a findby may legitimately return a single object)
+//
+// The rest-dynamic-controller's ExtractItemsFromResponse is the same switch decided on the actual body;
+// it has real data, so it errors where this one refuses.
 func unwrapFindByItems(schema *Schema, itemsPath string) (*Schema, error) {
 	if schema == nil {
 		return nil, nil
@@ -68,15 +80,45 @@ func unwrapFindByItems(schema *Schema, itemsPath string) (*Schema, error) {
 		// treats such a body as a list of one -- so this is not an error, and the envelope IS the item.
 		return schema.deepCopy(), nil
 	case 1:
-		for _, p := range schema.Properties {
-			if p.Name == arrays[0] && p.Schema != nil && p.Schema.Items != nil {
-				return p.Schema.Items.deepCopy(), nil
-			}
+		if singleArrayHasScalarItems(schema, arrays[0]) {
+			// The array is a field of the object, not the collection. Unwrapping it replaced a
+			// whole resource schema with {type: string}, so no identifier was ever found (#1223).
+			return schema.deepCopy(), nil
 		}
-		return schema.deepCopy(), nil
+		// Object (or untyped) items: not decidable from the document. Same refusal, same remedy.
+		return nil, &ErrAmbiguousCollection{Candidates: arrays}
 	default:
 		return nil, &ErrAmbiguousCollection{Candidates: arrays}
 	}
+}
+
+// isScalarSchema reports whether s is a JSON scalar (string, number, integer, boolean). An untyped
+// schema, an object and an array are all NOT scalar: "cannot prove scalar" takes the refusing side.
+func isScalarSchema(s *Schema) bool {
+	if s == nil || len(s.Properties) > 0 || s.Items != nil {
+		return false
+	}
+	seen := false
+	for _, t := range s.Type {
+		switch t {
+		case "string", "number", "integer", "boolean":
+			seen = true
+		case "null":
+		default:
+			return false
+		}
+	}
+	return seen
+}
+
+// singleArrayHasScalarItems reports whether the named array property of schema holds scalar items.
+func singleArrayHasScalarItems(schema *Schema, name string) bool {
+	for _, p := range schema.Properties {
+		if p.Name == name && p.Schema != nil && p.Schema.Items != nil {
+			return isScalarSchema(p.Schema.Items)
+		}
+	}
+	return false
 }
 
 // findByCanReturnMoreThanOneItem answers whether a findby response can carry MORE THAN ONE candidate.
@@ -90,7 +132,7 @@ func unwrapFindByItems(schema *Schema, itemsPath string) (*Schema, error) {
 //
 //	bare array            -> true
 //	itemsPath declared    -> true  (the author named a collection property)
-//	exactly one array     -> true
+//	exactly one array     -> true, unless its items are scalar: then the body is the item (#1223)
 //	two or more arrays    -> true  (ambiguous WHICH collection, but certainly a collection)
 //	nil schema            -> true  (undocumented response; not evidence of a single object)
 //	no array at all       -> FALSE: the body IS the item, and the controller wraps such a body as a list
@@ -100,7 +142,11 @@ func findByCanReturnMoreThanOneItem(schema *Schema, itemsPath string) bool {
 	if schema == nil || itemsPath != "" || schema.Items != nil {
 		return true
 	}
-	return len(arrayPropertyNames(schema)) > 0
+	arrays := arrayPropertyNames(schema)
+	if len(arrays) == 1 && singleArrayHasScalarItems(schema, arrays[0]) {
+		return false // the body is the item (#1223)
+	}
+	return len(arrays) > 0
 }
 
 // arrayPropertyNames returns the names of every top-level array-typed property, sorted so the error

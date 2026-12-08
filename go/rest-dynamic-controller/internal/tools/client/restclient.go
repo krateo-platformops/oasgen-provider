@@ -1120,9 +1120,18 @@ func (u *UnstructuredClient) CallForPagination(ctx context.Context, cli *http.Cl
 //
 //	bare array            -> itself
 //	itemsPath declared    -> that property
-//	exactly one array     -> that one, unambiguously
+//	exactly one array, of scalars   -> the object itself, as a list of one: the array is a field OF the
+//	                                   object (a list of tags), not the collection (#1223)
+//	exactly one array, of objects   -> an error naming itemsPath; an object with one list of objects is
+//	                                   indistinguishable from a one-property envelope, never a guess
+//	exactly one array, EMPTY        -> that (empty) array: with no elements there is nothing to tell scalar
+//	                                   from object, and an empty collection is the common legitimate case
 //	two or more arrays    -> an error; never a guess
 //	no array at all       -> the object itself, as a list of one
+//
+// This is the generator's unwrapFindByItems switch decided on the actual body. The generator can only
+// refuse at generation time; this has real data, so its refusal is an explicit error and never a silent
+// not-found, which the reconciler acts on by creating.
 func ExtractItemsFromResponse(body interface{}, itemsPath string) ([]interface{}, error) {
 	// Case 1: The body is already a standard list (JSON array).
 	if list, ok := body.([]interface{}); ok {
@@ -1180,7 +1189,24 @@ func ExtractItemsFromResponse(body interface{}, itemsPath string) ([]interface{}
 		// Case 3: no list inside the object, so the object itself is the single item -- e.g. `{"id": 1}`.
 		return []interface{}{bodyMap}, nil
 	case 1:
-		return bodyMap[names[0]].([]interface{}), nil
+		list := bodyMap[names[0]].([]interface{})
+		if len(list) == 0 {
+			return list, nil
+		}
+		allScalar := true
+		for _, el := range list {
+			switch el.(type) {
+			case map[string]interface{}, []interface{}, nil:
+				allScalar = false
+			}
+		}
+		if allScalar {
+			return []interface{}{bodyMap}, nil
+		}
+		return nil, fmt.Errorf(
+			"findby response is an object with one array property (%s) whose items are objects, so whether it is "+
+				"the collection or a field of the item cannot be determined; declare itemsPath on the findby verb "+
+				"to say which", names[0])
 	default:
 		return nil, fmt.Errorf(
 			"findby response is an envelope with %d array properties (%s), so which one holds the collection "+
@@ -1275,7 +1301,9 @@ func (u *UnstructuredClient) findItemInList(items []interface{}) (map[string]int
 			if matched > 1 {
 				return nil, false, nil, fmt.Errorf("findby matched %d or more items on the declared identifiers (%v); "+
 					"exactly one is required, because acting on a list that identifies several resources would adopt "+
-					"and later delete one the resource does not own", matched, u.IdentifierFields)
+					"and later delete one the resource does not own. If this appeared after an upgrade, an earlier "+
+					"version could not match this kind at all and may have created a duplicate on each reconcile; "+
+					"delete all but the intended one", matched, u.IdentifierFields)
 			}
 			first, firstReport = itemMap, report
 		}

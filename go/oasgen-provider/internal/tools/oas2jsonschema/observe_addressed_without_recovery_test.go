@@ -127,20 +127,18 @@ func TestRdcSampleExampleIsSilent(t *testing.T) {
 // carries (license_template is create-only) is not enough on its own (issue 1219); one on a key the update
 // DOES carry fires too.
 //
-// REVISIT WHEN ISSUE 1223 IS FIXED. The CannotMatch this depends on comes from 1223, not from the findby being
-// unable to recognise the object: the response's one array-valued property (topics) is taken as the payload,
-// so the findby response is unwrapped to a list of scalars and every identifier is reported missing. The
-// verdict is nonetheless correct about current runtime behaviour, because ExtractItemsFromResponse in
-// rest-dynamic-controller applies the same one-array rule. Once 1223 is fixed this kind becomes matchable and
-// the findby arm below should go back to silent; the name and assertion then need to change.
-func TestGithubRepoWithAFindByThatCannotRecogniseTheObjectStillWarns(t *testing.T) {
+// Issue 1223 made this example's findby matchable: the response's one array-valued property (topics) holds
+// scalars, so it is a field of the repository and the object IS the item. This test used to depend on the
+// opposite reading. It now asserts what it always meant to, with a kind that genuinely cannot be
+// recognised: a declared identifier the findby response does not carry at all.
+func TestGithubRepoWithAFindByWhoseResponseLacksTheIdentifierStillWarns(t *testing.T) {
 	require.Len(t, recoveryWarnings(t, githubRepoGen(t, nil)), 1, "control: the unmodified example fires")
 
 	// Every binding of the findby (its path parameters included, which now count as keys) reads `source`, so
 	// the two arms differ in that one field.
-	findBy := func(source string) func(*ResourceConfig) {
+	findByOn := func(identifier, source string) func(*ResourceConfig) {
 		return func(rc *ResourceConfig) {
-			rc.Identifiers = []string{"full_name"}
+			rc.Identifiers = []string{identifier}
 			rc.Verbs = append(rc.Verbs, Verb{Action: ActionFindBy, Method: "GET", Path: "/repos/{org}/{name}",
 				FieldMapping: []FieldMappingEntry{
 					{InPath: "org", InCustomResource: source},
@@ -149,9 +147,14 @@ func TestGithubRepoWithAFindByThatCannotRecogniseTheObjectStillWarns(t *testing.
 				}})
 		}
 	}
-	// Issue 1219 changed this arm's verdict from silent to warning. The findby here reads the single-object
-	// path /repos/{org}/{name}: no declared identifier can be matched in its response (matchability reports
-	// CannotMatch for each candidate tried), so it has no positive evidence of identity and binding an
+	findBy := func(source string) func(*ResourceConfig) { return findByOn("no_such_field", source) }
+	// Control for the retarget: the SAME findby with an identifier the response DOES carry is matchable
+	// (issue 1223), so it is a recovery route and silent. Without this the arms below could not be told
+	// apart from a test that fires whatever the identifier is.
+	assert.Empty(t, recoveryWarnings(t, githubRepoGen(t, findByOn("full_name", "spec.license_template"))),
+		"control: a findby that can recognise the object by a stable identifier is a recovery route")
+	// Issue 1219 changed this arm's verdict from silent to warning. The identifier is absent from the
+	// response of /repos/{org}/{name} (matchability reports CannotMatch for it), so the findby has no positive evidence of identity and binding an
 	// uncarried key is not enough. The genuine silent arm, a findby that can recognise the object by a stable
 	// identifier, is in TestRecoveryRouteNeedsPositiveEvidenceOfIdentity.
 	assert.Len(t, recoveryWarnings(t, githubRepoGen(t, findBy("spec.license_template"))), 1,

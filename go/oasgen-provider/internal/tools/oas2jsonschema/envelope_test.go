@@ -44,7 +44,7 @@ func TestUnwrapFindByItems_Envelope(t *testing.T) {
 		prop("values", arr(item())),
 	)
 
-	got, err := unwrapFindByItems(envelope, "")
+	got, err := unwrapFindByItems(envelope, "values")
 	require.NoError(t, err)
 
 	md := findProp(got, "metadata")
