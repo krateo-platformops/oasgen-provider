@@ -171,6 +171,14 @@ func TestObserveStatusWarningStatesFindByUniquenessPrecondition(t *testing.T) {
 	assert.Contains(t, ws[0].Error(), "may match a different object")
 }
 
+// The remedy has a cost the warning must state: identifiers are immutable at admission in the shipped
+// CRD, so on a deployed kind adding a key is refused (issue 1201).
+func TestObserveStatusWarningStatesIdentifiersImmutableCost(t *testing.T) {
+	ws := observeStatusWarnings(t, statusGen(func(rc *ResourceConfig) { rc.ExcludedSpecFields = []string{"id"} }))
+	require.Len(t, ws, 1)
+	assert.Contains(t, ws[0].Error(), "refused at admission because identifiers are immutable")
+}
+
 // No create verb: nothing populates status from a create.
 func TestNoCreateVerbDoesNotWarn(t *testing.T) {
 	ws := observeStatusWarnings(t, statusGen(func(rc *ResourceConfig) {
