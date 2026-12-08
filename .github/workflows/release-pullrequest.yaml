@@ -26,12 +26,14 @@ on:
 
 jobs:
   lint-docs:
-    uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@5da099340d33853b376b04f97f31dc27730fac41  # krateo-platformops/.github 3.5.1; see #909
+    # see #909
+    uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@5da099340d33853b376b04f97f31dc27730fac41  # 3.5.1
     permissions:
       contents: read
 
   build:
-    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@5da099340d33853b376b04f97f31dc27730fac41  # krateo-platformops/.github 3.5.1; see #909
+    # see #909
+    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@5da099340d33853b376b04f97f31dc27730fac41  # 3.5.1
     permissions:
       contents: read
       packages: write
