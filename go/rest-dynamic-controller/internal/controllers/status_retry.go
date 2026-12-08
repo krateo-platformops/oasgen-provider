@@ -58,6 +58,11 @@ func (h *handler) updateStatusRetrying(ctx context.Context, mg *unstructured.Uns
 	}
 	last := err
 
+	// The generation the verdict was computed against, captured ONCE from the caller's object and never
+	// re-taken from a refetch. If it were taken from the previous attempt's fresh object, a spec edit
+	// landing between attempts 2 and 3 would slip through.
+	baseline := mg.GetGeneration()
+
 	gvr, gerr := h.pluralizer.GVKtoGVR(mg.GroupVersionKind())
 	if gerr != nil {
 		return updated, last
@@ -70,6 +75,21 @@ func (h *handler) updateStatusRetrying(ctx context.Context, mg *unstructured.Uns
 		if ferr != nil {
 			// Still wraps ErrStatusConflict, so the runtime defers rather than reporting a failure.
 			return updated, fmt.Errorf("%w (refetching for retry %d failed: %v)", last, attempt, ferr)
+		}
+		// WHY STOP ON A MOVED GENERATION. mg's conditions were computed against the spec at `baseline`. If
+		// the refetched object is at another generation, re-applying them would persist a Ready that
+		// describes the OLD spec beside the NEWER generation, and nothing necessarily recomputes it: a spec
+		// edit enqueues Update, not Observe. So the verdict is discarded and the next pass judges. The
+		// signal is generation, not resourceVersion: a status write does not bump generation (only a spec
+		// change does), whereas resourceVersion moves on any write, another controller's status write
+		// included, and would refuse a retry whose verdict is still valid. Still wraps ErrStatusConflict,
+		// so the runtime defers instead of reading this as a failure.
+		if fg := fresh.GetGeneration(); fg != baseline {
+			h.logger.Info("status write abandoned: the object's generation moved since the verdict was computed; "+
+				"discarding the verdict, the next pass will judge",
+				"kind", mg.GetKind(), "name", mg.GetName(), "namespace", mg.GetNamespace(),
+				"baselineGeneration", baseline, "observedGeneration", fg, "attempt", attempt)
+			return updated, fmt.Errorf("%w (generation moved from %d to %d; not re-applying a verdict computed against the older spec)", last, baseline, fg)
 		}
 		if reapply != nil {
 			if rerr := reapply(fresh); rerr != nil {

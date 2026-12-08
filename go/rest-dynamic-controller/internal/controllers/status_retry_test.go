@@ -41,6 +41,9 @@ type retryHarness struct {
 	dyn      *fake.FakeDynamicClient
 	attempts []string // resourceVersion carried by each status write the apiserver saw
 	gets     int      // refetches
+	// genAfter maps the 1-based number of a conflicting write to the metadata.generation the concurrent
+	// writer's object carries (a spec edit). Unlisted conflicts keep the generation unchanged.
+	genAfter map[int]int64
 }
 
 // newRetryHarness seeds the object at resourceVersion "1" and injects `conflicts` conflicts on the status
@@ -76,6 +79,9 @@ func newRetryHarness(t *testing.T, conflicts int, failWith error) *retryHarness 
 		require.NoError(t, cerr)
 		newer := cur.(*unstructured.Unstructured).DeepCopy() // built from the STORE, never from the attempted write
 		newer.SetResourceVersion(fmt.Sprint(n + 1))
+		if g, ok := rh.genAfter[n]; ok {
+			newer.SetGeneration(g)
+		}
 		_ = unstructured.SetNestedField(newer.Object, concurrentManaged, "status", "managed")
 		_ = unstructured.SetNestedField(newer.Object, "newer", "status", "note")
 		_ = unstructuredtools.SetConditions(newer, metav1.Condition{
@@ -214,4 +220,62 @@ func TestExemptHelpersStillObserveASingleConflict(t *testing.T) {
 	assert.True(t, apierrors.IsConflict(err))
 	assert.False(t, handled)
 	assert.Len(t, rh.attempts, 1, "one write, never retried")
+}
+
+// generationHarness is newRetryHarness with a spec edit landing on the given conflicts. The dynamic fake
+// neither assigns nor bumps metadata.generation (it stores what it is given), so the generations are set
+// explicitly, and the fixture is checked to start at the generation the caller's object carries.
+func generationHarness(t *testing.T, conflicts int, genAfter map[int]int64) *retryHarness {
+	t.Helper()
+	rh := newRetryHarness(t, conflicts, nil)
+	rh.genAfter = genAfter
+	seeded, err := rh.dyn.Tracker().Get(widgetGVR, "default", "w1")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), seeded.(*unstructured.Unstructured).GetGeneration())
+	return rh
+}
+
+// GUARD, SUBJECT. The generation moves between the first write and the refetch: the verdict was computed
+// against the old spec, so NO write of it may happen, and the error still defers.
+func TestStatusRetryRefusesToReapplyAcrossAGenerationChange(t *testing.T) {
+	rh := generationHarness(t, 1, map[int]int64{1: 2})
+	mg, reapply := rh.intended()
+
+	_, err := rh.h.updateStatusRetrying(context.Background(), mg, reapply)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, tools.ErrStatusConflict), "the runtime's deferral keys on this")
+
+	// What the apiserver RECEIVED: only the first write; the refetch happened, the re-write did not.
+	assert.Equal(t, []string{"1"}, rh.attempts, "only the first write may reach the apiserver")
+	assert.Equal(t, 1, rh.gets, "the refetch is what revealed the new generation")
+	stored := rh.persisted(t)
+	assert.Equal(t, int64(2), stored.GetGeneration(), "the fixture really moved the generation")
+	assert.NotEqual(t, "IntendedByTheCaller", readyReason(stored), "no Ready about the old spec beside the new generation")
+}
+
+// GUARD, BASELINE. The edit lands between attempts 2 and 3, not before attempt 2: the baseline must come
+// from the original object, not from the previous attempt's refetch.
+func TestStatusRetryBaselineIsTheOriginalObjectNotThePreviousRefetch(t *testing.T) {
+	rh := generationHarness(t, -1, map[int]int64{2: 2})
+	mg, reapply := rh.intended()
+
+	_, err := rh.h.updateStatusRetrying(context.Background(), mg, reapply)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, tools.ErrStatusConflict))
+	assert.Equal(t, []string{"1", "2"}, rh.attempts, "attempt 3 must not be written")
+	assert.Equal(t, 2, rh.gets)
+}
+
+// GUARD, CONTROL. The generation is unchanged across the conflict (a status-only writer): the retry
+// re-applies and writes exactly as before. Fails if the guard is too strict, e.g. keyed on resourceVersion.
+func TestStatusRetryStillReappliesWhenTheGenerationIsUnchanged(t *testing.T) {
+	rh := generationHarness(t, 1, nil)
+	mg, reapply := rh.intended()
+
+	_, err := rh.h.updateStatusRetrying(context.Background(), mg, reapply)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1", "2"}, rh.attempts, "the retry wrote")
+	stored := rh.persisted(t)
+	assert.Equal(t, int64(1), stored.GetGeneration())
+	assert.Equal(t, "IntendedByTheCaller", readyReason(stored))
 }
