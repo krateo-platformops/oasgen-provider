@@ -128,6 +128,29 @@ again, to a bound of 3 writes in total. Past the bound it returns the last error
 `stopOnAuthorizationDenied` keep calling `tools.UpdateStatus` directly, because each observes the conflict in
 order to defer a classification.
 
+**AND THE RETRY IS GUARDED ON GENERATION, which is why this release was held (PR #1230).** The retry as
+first written re-applied the caller's conditions onto the refetched object with no check that the object
+was still the same generation, so a verdict computed against the old spec could be persisted onto a newer
+one -- a `Ready` describing a spec that no longer exists, beside a newer `metadata.generation`. That is not
+a corner case: a 409 on a status write means something else wrote the object, and a spec edit is the common
+cause. It also would not self-heal quickly, because a spec edit enqueues `Update`, not `Observe`.
+
+`updateStatusRetrying` now captures the baseline generation **once, from the caller's object, before the
+loop** -- not from the previous attempt's refetch, or an edit landing between attempts 2 and 3 would slip
+through -- and if the refetched generation differs it stops without writing, returning the error still
+wrapping `ErrStatusConflict` so the runtime defers. A log line records the discarded verdict with both
+generations. The bound of 3 is unchanged; the check, not the bound, is the load-bearing part.
+
+`resourceVersion` would have been the wrong signal: it moves on any write, including another controller's
+status write, so a guard keyed on it would refuse where the verdict is still valid. Generation moves only on
+a spec change, which is exactly the condition that invalidates a verdict.
+
+> `Note (2026-12-08)` -- the hazard was named by the maintainers of the sibling runtime, which declines to
+> retry a conflicted status write within a pass for this reason. No release ever carried the unguarded
+> retry: #1216 was merged but never tagged, so the guard lands before the first release containing either.
+> A reader cannot yet confirm the guard from the object itself, because these conditions carry no
+> per-condition `observedGeneration`; adding it is tracked separately.
+
 > `Note (2026-12-08)` — this handles a status write that **conflicts**. A peer asked whether it closes their
 > report of a status write that **fails**, of which a conflict is one cause; it closes the conflict-caused
 > subset only, and should not be described as closing the wider case.
