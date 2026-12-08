@@ -26,6 +26,172 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-08 — 1.15.0
+
+Four changes: a coded warning now names the field it is about, a parameter declared twice in one
+document with disagreeing schemas is reported, a findby pagination block that cannot be walked fails
+loudly instead of looking like it is still converging, and two shipped documents that disagreed with
+each other about one condition reason now agree.
+
+**1.13.0 promised that a consumer matching on the prose of a warning keeps matching "with exactly two
+exceptions". This release is a third, and it is a different kind of change from those two.** Those
+reworded two message bodies. This one rewords nothing: it inserts a segment into the envelope, between
+the bracketed code and the sentence. A matcher anchored on the message body is unaffected; a matcher
+anchored on what follows the bracket is not. The exact before and after is in the first section, with
+all five shapes the renderers produce.
+
+`status.schemaWarnings` stays `items: type: string`. No CRD schema changed in this release.
+
+### A coded warning names the field it is about (issue 1258, PR #1259)
+
+Before this release the two `Schema*Error` types rendered `at <path>` and the `codedError` type did
+not, although both carried a path. So half the warnings said which field they were about and half did
+not, and the half that did not had the information available in the structured channel the whole time:
+`PathOf` returned it, and exactly one consumer in this repo read it. `status.schemaWarnings`, the log
+line and the Warning event all took the rendered message, so for twelve detectors the field never
+reached any of the three channels an author actually reads.
+
+The two families now render the same shape. Measured, by running the real renderers rather than reading
+them:
+
+```
+WithCodeAt            (code + path) => [DuplicateParameter] at spec.id: <sentence>
+WithCode              (code, no path) => [CRDGenWarning] <sentence>
+SchemaGenerationError (code + path) => generation error [PathNotFound] at spec.resource.verbsDescription[0].path: <sentence>
+SchemaGenerationError (code, no path) => generation error [PathNotFound]: <sentence>
+SchemaValidationError (code + path) => validation error [TypeMismatch] at spec.id: <sentence>
+```
+
+**Twelve detectors gain the `at <path>` segment and two do not.** The twelve are the `WithCodeAt` call
+sites; the two are the `WithCode` sites, which carry no path and so render no `at` clause. The two
+`Schema*Error` families are untouched — they already rendered the path.
+
+Two notes for a consumer parsing these strings, neither of which is new in this release but both of
+which this release makes worth stating.
+
+The code is still the first bracketed token, and nothing is inserted before it. A regex anchored at the
+start on the bracket keeps working.
+
+**There are two kind prefixes, not one.** `generation error ` and `validation error `, and an entry
+emitted without a code has no bracket at all. The field's own description in the shipped CRD has
+documented both since 1.13.0, with examples. A consumer whose parser allowed only one of the two
+prefixes was already blind to the other, independently of this change; one such parser was found while
+preparing this release, and it had been dropping a whole family of warnings silently because the jq
+expression reading them failed without erroring.
+
+### A parameter declared twice in one document with disagreeing schemas is named (issue 1249, PR #1254)
+
+The same parameter can be declared more than once in one OAS document — on several verbs, or on a path
+item and overridden on one verb. Those declarations are merged into a single spec field, and when their
+schemas disagree the winner is decided by the order of `verbsDescription`. Nothing said so.
+
+The warning now names the parameter, the disagreement, and which declaration won:
+
+```
+parameter "id" is declared more than once in the same OAS document with schemas that disagree
+(<diffs>); the declarations are merged into one spec field and the winner is decided by the order
+of verbsDescription.
+  In effect: verb "get"'s own declaration. Ignored: the path item's declaration, inherited by
+  "update" and "delete".
+```
+
+Three properties of that message are deliberate, and each was a defect found during review rather than
+a design decision made up front.
+
+**One warning per parameter, not one per disagreeing verb.** An override against three inheriting verbs
+used to emit three near-identical warnings.
+
+**Real provenance, not a hedge.** The message distinguishes a verb's own declaration from one it
+inherits from the path item. An earlier draft told an author that `delete` "declared" a parameter it
+had inherited, which sends them to edit the wrong place; the fix carries the inheritance on the
+parameter rather than wording around it.
+
+**A deterministic order.** The ignored declarations are listed in verb order, so the message is stable
+across renders of the same document.
+
+**Measured cost to consumers: zero, on both fleets that were asked.** One fleet of 36 kinds and one of
+7 returned no occurrences, each with a planted positive control confirming the check fires when a
+schema is perturbed. The seven-asset fleet was additionally run through the real generator rather than
+a reimplementation of its rule, because a reimplementation tests the author's model of the comparator
+and not the comparator; that run also exercised the path-level-versus-operation-level merge, which is
+the part a reimplementation is most likely to get wrong. So this warning ships having fired on nothing
+in any known configuration.
+
+### A findby pagination block that cannot be walked fails loudly (issue 1251, PR #1263)
+
+A findby refused because its `pagination` block cannot drive a walk used to present to every
+condition-reading consumer as **still converging, indefinitely** — `Ready=Unknown/ObserveFailed`, which
+a composition rollup buckets as in-progress. An install gate waiting on the kind never emitted its
+dependent, `kubectl get` showed `Ready: Unknown` forever, and the precise diagnosis existed only in the
+controller log and a Warning event.
+
+It is a permanent fault: it will refuse identically on every pass, and the only thing that clears it is
+an edit to the RestDefinition. So it is now classified the way a permanent authorisation refusal
+already was — a persisted `Ready=False` with a specific reason, and the error wrapped so the runtime
+keeps it instead of overwriting:
+
+```
+Ready   False   PaginationNotWalkable
+Synced  False   ReconcileError          (unchanged)
+```
+
+`Synced` is deliberately untouched. A consumer reads it to decide whether the last reconcile errored,
+and that guard must not depend on which `Ready` was chosen.
+
+**The reason is `PaginationNotWalkable` and not a verdict word.** All sixteen reasons this repo already
+writes name a situation — `CreateUnreachable`, `CorrelationTokenMissing`, `DriftNotConverging` — and
+none uses a word like Invalid or Malformed. The name also has to cover the case where every declared
+field is individually valid and only the pair disagrees, which "invalid" misdescribes.
+
+**What is classified, and what deliberately is not.** The paginator factory wraps **every** error it
+returns, on the stated ground that it inspects nothing but the declaration — which covers a `pageNumber`
+block with no declared end signal and a `response.body` that declares neither a total-pages nor a
+total-items path. Added to that is one fault found during the walk rather than at construction: a
+declared total that the pages prove is really a per-page count. It is in because the declaration is
+contradicted by what was read, which no later pass will undo.
+
+Not classified, and keeping today's behaviour: a declared header absent from one response, `maxPages`
+exhausted, and the body-path value errors. Those can differ on the next pass, and telling an operator
+to edit a declaration that is correct is worse than the status quo. The classification follows that
+line in the code and **not** the `Indeterminate` verdict, which covers both classes — keying on the
+verdict would have misclassified every transient outcome as a spec fault.
+
+### Two shipped documents disagreed about one reason (PR #1257)
+
+At the 1.14.0 tag, `go/rest-dynamic-controller/docs/ready-reasons.md` contradicted itself about
+`Unavailable`: one line said plumbing's terminal table "still lists it as terminal until the switch
+ships", and another said it "left plumbing's terminal table in v1.132.0". The second is right. A
+consumer reading the first went back to a model that stopped being true.
+
+Both documents now carry the boundary rather than the bare fact: removed from plumbing's terminal table
+in **v1.132.0** (plumbing#281), and a plumbing older than that, such as v1.128.0, still lists it as
+terminal. The boundary is what tells a reader what a given plumbing pin does; "it was removed" does not.
+
+Six further comments in the same package described a rollup verdict that has since changed, and are
+corrected. Four neighbouring comments that are still accurate were left alone, and five more were
+checked and found still correct. Every citation into another repository by line number was replaced by
+a symbol name plus the date it was read, because three of three such citations had drifted — and a
+precise wrong line number reads as more verified than no line number at all.
+
+### What this asks of a consumer
+
+1. **If you parse rendered warning strings, allow both kind prefixes.** `generation error ` and
+   `validation error `, with the bracketed code first in both. Nothing is inserted before the bracket by
+   this release, so a matcher anchored there is safe; a matcher anchored immediately after it is not.
+2. **If you match on message bodies, nothing changes.** No sentence was reworded in this release.
+3. **Twelve warnings now tell you which field they are about.** If you were resolving that by hand, or
+   not at all, the `at <path>` segment is now in the message, the log line and the Warning event.
+4. **One new `Ready` reason: `PaginationNotWalkable`**, with `clearsBy: spec`. It is a terminal
+   condition in the sense that no later pass clears it, and it means a field in the RestDefinition's
+   `pagination` block must be edited. If you treat unknown reasons as transient, this one will be
+   waited on forever.
+5. **A kind that previously looked like it was converging may now be red.** That is the point of the
+   change, not a regression: the kinds affected were already not working, and were reporting
+   `Ready=Unknown` while doing nothing.
+6. **`DuplicateParameter` fired on nothing in either fleet that was measured.** If it fires for you, the
+   message names the winning declaration, so the remedy is to make the declarations agree or to accept
+   the stated winner.
+
 ## 2026-12-08 — 1.14.0
 
 **A `pageNumber` findby now requires a declared end signal, and the short-page rule is gone.** This is the
