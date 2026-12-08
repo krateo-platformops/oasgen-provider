@@ -26,6 +26,116 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-08 — 1.13.0
+
+**Every schema warning now carries its machine-readable code, two sibling warning messages gain a sentence,
+and a findby that returns one array inside an envelope is resolved by the declared identifiers.** Nothing in
+this release refuses a definition that generated before. A consumer matching on the prose of a warning keeps
+matching after it, with exactly two exceptions, in the second and third sections below.
+
+### Every schema warning carries its code inline (issue 1235, PR #1237)
+
+`status.schemaWarnings`, the controller log and the Warning event were code-less for most warnings: a consumer
+could only key on prose. Three types held a machine-readable code and dropped it when rendering: the two struct
+warning types, and `codedError`, the wrapper used by the 15 call sites whose warnings originate as bare
+errors. `ParserError` already rendered its code, and is the convention the others now follow. The code goes in
+brackets after the prefix:
+
+```
+generation error [StatusFieldNotFound] at identifiers.realm: ...
+```
+
+**The code is added to the prefix; message bodies are unchanged.** A consumer matching on the prose of a
+warning keeps matching after this release, so re-keying onto the code is a robustness improvement and not a
+forced migration. The one exception is the issue-1184 message, below. An empty code renders no bracket.
+
+`status.schemaWarnings` stays `items: type: string`. This is not a CRD schema change and nothing breaks on
+shape: only the field's description text changed, to name the code as the stable key.
+
+Two further changes in the same fix:
+
+- A whole-schema validation warning used to render a dangling empty location, `validation error at : ...`.
+  It now omits the clause, as the sibling generation type had done for a while.
+- One call site gained its own code, `ParameterOmittedByMapping`. A parameter that is omitted because a
+  request-direction fieldMapping supplies it is an expected steady state; it had shared `FieldNotFound` with
+  ten genuine defects, so a consumer could not tell the two apart without reading the prose.
+
+### The issue-1184 warning states the cost of its remedy (PR #1234)
+
+The warning tells the author to supply a replacement identifier from spec. A findby matches only on
+`spec.resource.identifiers`, and identifiers are immutable, so on a kind that is already deployed that remedy
+is refused at admission.
+
+> `Correction (2026-12-08)` an earlier draft of this section, and PR #1234's own body, said "a consumer fleet
+> hit this on 13 kinds". **Nobody has reported hitting the refusal.** The 13 was a consumer's count of
+> identifier fields renamed by their vendor's update PUT — 13 of 16 — repurposed into a claim about kinds
+> hitting oasgen, which no one made. The defect is real and derived from the immutability rule the shipped
+> CRD carries on `identifiers`; the attribution was not.
+
+The message now says so: adding a key to `identifiers` on a deployed kind is not an edit, and requires a
+delete-and-recreate migration of the kind. A per-verb match set that would make the remedy reachable without
+touching identifiers is tracked in issue 1201, which stays open. The detector, its code, its path and its
+severity are unchanged.
+
+**This message's body changes, and so does its sibling's — see the next section.** The text is inserted
+mid-message, so a consumer whose matcher spans the junction between `recovery path).` and `That recovery holds
+only if` must re-anchor it. Those two junctions are the only matcher breakages in the release.
+
+### The sibling warning states the cost of its remedy too (issue 1239, PR #1241)
+
+PR #1234, above, fixed **one of two sibling detectors**, and the one it fixed is not the one the reporting
+consumer draws.
+
+| detector | fires when the observe is addressed by | the remedy it recommends |
+|---|---|---|
+| `ObserveAddressedByCreatePopulatedStatus` | a **status** field only the create response populates | supply a replacement identifier from spec |
+| `ObserveAddressedWithoutRecoveryRoute` | a **spec** field an update body also carries | add a findby on a stable key |
+
+Both remedies need a key in `spec.resource.identifiers`. The shipped CRD carries `rule: self == oldSelf` on
+that field, so **both are refused at admission on a deployed kind** — and before this release only the first
+one said so. A consumer fleet draws the second on 4 of its kinds.
+
+The sibling now carries the same statement, plus the part that is *not* refused: the `excludedSpecFields` and
+`additionalStatusFields` half of its remedy is accepted, and it is specifically the `identifiers` key that
+cannot be added. The detector, its code, its path and its severity are unchanged.
+
+**This is the release's second matcher breakage.** The insertion sits between
+`(additionalStatusFields) so later calls bind it from there.` and `The findby recovers the object only`.
+
+> `Note (2026-12-08)` nothing caught this at the time because each detector is locally coherent: reading
+> either one alone gives no reason to look at the other. The generalisation a consumer offered for it is
+> worth more than the fix — for any computed signal, ask **how many consumers read it, and is the population
+> they serve the population the signal describes?** Issue 1240, filed the same day, is the one-reader case of
+> exactly that shape.
+
+### A findby object holding one array is the item when it carries the identifiers (issue 1223, PR #1231)
+
+A findby response that is an object containing exactly one array is now resolved by the declared identifiers:
+
+- If the envelope itself declares every identifier, **the envelope is the item.**
+- Otherwise the single array is unwrapped, as before.
+- A declared `itemsPath` stays authoritative over identifiers.
+- With no declared identifiers the envelope is never claimed, because "every identifier is present" over an
+  empty list is vacuously true.
+
+**This one changes rest-dynamic-controller's runtime, not only the generator.** `ExtractItemsFromResponseFor`
+gained the declared identifiers as a parameter, alongside two new predicates, so the item a findby binds to is
+decided differently at reconcile time. The other three changes in this release are generator-side. A consumer
+who validates a release on a cluster should treat **this** as the change worth exercising, and a findby
+adoption arm is the arm that covers it.
+
+> `Known issue (2026-12-08, issue 1240)` a findby whose vendor paginates by **offset + limit** cannot declare
+> pagination at all: only `continuationToken` and `pageNumber` are implemented, and the shipped CRD's enum
+> refuses anything else. `pageNumber` will not substitute — its page value advances by **one** per page, so
+> pointing it at an `offset` parameter sends overlapping windows. Such a findby reads **one page**, and the
+> reconciler acts on a not-found by **creating a duplicate**. This is not new in 1.13.0; it has been true of
+> every release, and it is recorded here because it was measured today, on a fleet where **0 of 36** kinds
+> declare pagination against **44** offset/limit collection GETs. Until an offset strategy exists the
+> exposure is not mitigable by configuration — and in particular
+> `absenceIsAuthoritative.lookupIsComplete: true` is **not** the workaround, because on a genuinely
+> paginated collection that assertion is false and would make a silent miss authoritative. The strategy is
+> the next thing being built.
+
 ## 2026-12-08 — 1.12.0
 
 **Four rest-dynamic-controller changes to what the controller reports and what it sends, and two generator
