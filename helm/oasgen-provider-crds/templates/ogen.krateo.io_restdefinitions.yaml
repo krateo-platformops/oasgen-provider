@@ -2984,6 +2984,12 @@ spec:
                   SchemaWarnings: the generation and validation warnings produced by the CURRENT render of this
                   RestDefinition, as rendered messages.
 
+                  Each entry carries its machine-readable code in brackets right after the kind prefix, for example
+                  `generation error [StatusFieldNotFound] at identifiers.realm: ...` or
+                  `validation error [MissingBaseAction]: ...`; an entry emitted without a code has no bracket. Key on
+                  the code, not the prose: the code is the stable key for a consumer, and the wording after it may be
+                  reworded between releases.
+
                   These are deliberately non-fatal -- a RestDefinition carrying them is still Ready and still Synced,
                   because failing generation over a declaration that names a missing field would break working
                   installs. They are recorded here because the FACT is permanent while the channel that used to carry

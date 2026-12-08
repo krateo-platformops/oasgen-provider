@@ -75,11 +75,11 @@ func TestParameterValidationConflictCarriesThePath(t *testing.T) {
 	}
 }
 
-func TestWithCodeAtDoesNotChangeTheMessage(t *testing.T) {
+func TestWithCodeAtRendersTheCodeAndKeepsTheWrappedMessage(t *testing.T) {
 	inner := errors.New("boom")
 	err := WithCodeAt(CodeFieldNotFound, "spec.x", inner)
-	if err.Error() != "boom" {
-		t.Errorf("message = %q, want it untouched", err.Error())
+	if err.Error() != "[FieldNotFound] boom" {
+		t.Errorf("message = %q, want the code in brackets then the wrapped message", err.Error())
 	}
 	if p, _ := PathOf(err); p != "spec.x" {
 		t.Errorf("PathOf = %q", p)

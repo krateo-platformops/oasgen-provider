@@ -67,6 +67,11 @@ const (
 	CodeNoStatusSchema GenerationCode = "NoStatusSchema"
 	// CodeFieldNotFound indicates that a field was not found in the schema.
 	CodeFieldNotFound GenerationCode = "FieldNotFound"
+	// CodeParameterOmittedByMapping indicates that a parameter is omitted from the generated spec because a
+	// request-direction fieldMapping supplies it. This is an EXPECTED steady state, not a defect: the
+	// parameter is genuinely not the author's to set. It has its own code so a consumer keying on
+	// CodeFieldNotFound is not handed a by-design condition alongside real defects.
+	CodeParameterOmittedByMapping GenerationCode = "ParameterOmittedByMapping"
 
 	// CodeStatusFieldShadowsParameter: a DOTTED status field whose first segment names a request
 	// parameter, so the status renders an object where the request needs a scalar. See
@@ -219,12 +224,25 @@ type codedError struct {
 
 func (e codedError) ErrorPath() string { return e.path }
 
-func (e codedError) Error() string     { return e.err.Error() }
-func (e codedError) Unwrap() error     { return e.err }
+// Error renders "[<code>] <wrapped message>", the same bracketed code the two Schema*Error types render, so a
+// consumer keys on the code for every schema warning whichever type produced it (issue 1235). The wrapped
+// error is a bare sentence with no "generation error" prefix of its own, so no prefix is invented here.
+// An empty code renders the wrapped message unchanged, never "[]".
+func (e codedError) Error() string {
+	if e.code == "" {
+		return e.err.Error()
+	}
+	return fmt.Sprintf("[%s] %s", e.code, e.err.Error())
+}
+func (e codedError) Unwrap() error { return e.err }
+
 func (e codedError) ErrorCode() string { return string(e.code) }
 
-// WithCode attaches code to err WITHOUT altering its message, so adding a code to an existing warning
-// cannot change the text a consumer already parses. The outermost code wins when errors are nested.
+// WithCode attaches code to err and renders it: Error() is "[<code>] <message>", so the message IS altered,
+// once. That reverses the earlier rule that a code must never change the text. The reason is that the code,
+// not the prose, is the stable key for a consumer (issue 1235), and a code that reaches the structured
+// channel but not the rendered message leaves status.schemaWarnings, the log and the Event keyed on prose.
+// The outermost code wins when errors are nested (CodeOf); the message is the wrapped one, unreworded.
 func WithCode(code GenerationCode, err error) error {
 	if err == nil {
 		return nil
@@ -232,8 +250,8 @@ func WithCode(code GenerationCode, err error) error {
 	return codedError{code: code, err: err}
 }
 
-// WithCodeAt is WithCode plus the field path the warning is about. The message is still untouched; the path
-// travels only in the structured channel.
+// WithCodeAt is WithCode plus the field path the warning is about. The path travels only in the structured
+// channel; the rendered message carries the code and the wrapped sentence.
 func WithCodeAt(code GenerationCode, path string, err error) error {
 	if err == nil {
 		return nil
@@ -269,10 +287,23 @@ func (e SchemaGenerationError) Error() string {
 	// which reads as a missing format argument -- a reader's first thought is that the warning itself is
 	// broken, which is a poor way to introduce a warning whose whole job is to be believed. Omit the
 	// clause instead of printing an empty location.
-	if e.Path == "" {
-		return fmt.Sprintf("generation error: %s", e.Message)
+	//
+	// Code is rendered in brackets right after the prefix, the form ParserError already uses, so a
+	// consumer can key on the code instead of the prose (issue 1235). An empty Code renders no bracket
+	// rather than "[]".
+	return renderCoded("generation error", string(e.Code), e.Path, e.Message)
+}
+
+// renderCoded renders "<prefix> [<code>] at <path>: <message>", omitting the bracket when code is empty and
+// the "at" clause when path is empty.
+func renderCoded(prefix, code, path, message string) string {
+	if code != "" {
+		prefix = fmt.Sprintf("%s [%s]", prefix, code)
 	}
-	return fmt.Sprintf("generation error at %s: %s", e.Path, e.Message)
+	if path == "" {
+		return fmt.Sprintf("%s: %s", prefix, message)
+	}
+	return fmt.Sprintf("%s at %s: %s", prefix, path, message)
 }
 
 // --------------------------------------------------------------------------------------------
@@ -322,5 +353,7 @@ type SchemaValidationError struct {
 }
 
 func (e SchemaValidationError) Error() string {
-	return fmt.Sprintf("validation error at %s: %s", e.Path, e.Message)
+	// Same shape and the same empty-path guard as SchemaGenerationError: a whole-schema warning has no
+	// location, and "validation error at : ..." reads as a missing format argument (issue 1235).
+	return renderCoded("validation error", string(e.Code), e.Path, e.Message)
 }

@@ -420,7 +420,7 @@ func (g *OASSchemaGenerator) addParametersToSpec(schema *Schema) (map[string]boo
 		}
 		warnings = append(warnings, SchemaGenerationError{
 			Path:    "spec." + pending.name,
-			Code:    CodeFieldNotFound,
+			Code:    CodeParameterOmittedByMapping,
 			Message: mappingRemovalMessage(pending.name, pending.src),
 		})
 	}

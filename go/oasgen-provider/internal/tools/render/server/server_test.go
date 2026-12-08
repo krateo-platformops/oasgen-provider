@@ -264,10 +264,10 @@ func TestRender_CodeMatchesTheDeclaredConstant(t *testing.T) {
 		require.Len(t, errs, 1)
 		assert.Equal(t, string(oas2jsonschema.CodeAbsenceIsAuthoritativeRefused), errs[0].Code)
 	})
-	t.Run("WithCode keeps the message and the outermost code wins", func(t *testing.T) {
+	t.Run("WithCode renders its code over the wrapped message and the outermost code wins", func(t *testing.T) {
 		inner := oas2jsonschema.SchemaGenerationError{Code: oas2jsonschema.CodeFieldNotFound, Message: "m"}
 		wrapped := oas2jsonschema.WithCode(oas2jsonschema.CodeCRDGenWarning, inner)
-		assert.Equal(t, inner.Error(), wrapped.Error())
+		assert.Equal(t, "[CRDGenWarning] "+inner.Error(), wrapped.Error())
 		c, ok := oas2jsonschema.CodeOf(wrapped)
 		require.True(t, ok)
 		assert.Equal(t, string(oas2jsonschema.CodeCRDGenWarning), c)
@@ -309,7 +309,7 @@ func TestRender_CodeIsAdditive(t *testing.T) {
 		assert.Equal(t, resp.Errors[i].Message, o.Message)
 		assert.Equal(t, resp.Errors[i].Severity, o.Severity)
 	}
-	// Pinned prose for the known trigger: adding a code must not reword anything.
+	// Pinned prose for the known trigger. The Message now carries the code in brackets (issue 1235); the Code field is unchanged.
 	var nss *Problem
 	for i := range resp.Errors {
 		if resp.Errors[i].Code == string(oas2jsonschema.CodeNoStatusSchema) {
@@ -317,7 +317,7 @@ func TestRender_CodeIsAdditive(t *testing.T) {
 		}
 	}
 	require.NotNil(t, nss)
-	assert.Equal(t, "generation error: no identifiers or additional status fields defined, skipping status schema generation", nss.Message)
+	assert.Equal(t, "generation error [NoStatusSchema]: no identifiers or additional status fields defined, skipping status schema generation", nss.Message)
 	assert.Equal(t, "gh-system/gh-repo", nss.RestDefinition)
 }
 

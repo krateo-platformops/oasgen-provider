@@ -1,6 +1,7 @@
 package oas2jsonschema
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestSchemaGenerationErrorOmitsAnEmptyLocation(t *testing.T) {
 	got := withoutPath.Error()
 
 	assert.NotContains(t, got, "at :", "an empty location must be omitted, not printed")
-	assert.Equal(t, "generation error: status field 'metadata.tags' not found in response, defaulting to string", got)
+	assert.Equal(t, "generation error [StatusFieldNotFound]: status field 'metadata.tags' not found in response, defaulting to string", got)
 
 	withPath := SchemaGenerationError{
 		Path:    "identifiers.metadata.name",
@@ -30,7 +31,7 @@ func TestSchemaGenerationErrorOmitsAnEmptyLocation(t *testing.T) {
 		Message: "identifier is not present in the response schema",
 	}
 	assert.Equal(t,
-		"generation error at identifiers.metadata.name: identifier is not present in the response schema",
+		"generation error [IdentifierNotResolvable] at identifiers.metadata.name: identifier is not present in the response schema",
 		withPath.Error(),
 		"a location that exists must still be shown")
 }
@@ -45,6 +46,55 @@ func TestStatusFieldWarningsCarryALocation(t *testing.T) {
 		Code:    CodeStatusFieldNotFound,
 		Message: "status field 'metadata.tags' not found in response, defaulting to string",
 	}
-	assert.True(t, strings.HasPrefix(e.Error(), "generation error at additionalStatusFields.metadata.tags:"),
+	assert.True(t, strings.HasPrefix(e.Error(), "generation error [StatusFieldNotFound] at additionalStatusFields.metadata.tags:"),
 		"got %q", e.Error())
+}
+
+// TestSchemaWarningRendersItsCode is the matrix for issue 1235: the machine-readable code is rendered in
+// brackets after the prefix (the form ParserError uses), an empty Path omits the "at" clause for BOTH types,
+// and an empty Code omits the bracket rather than rendering "[]".
+func TestSchemaWarningRendersItsCode(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"generation code+path", SchemaGenerationError{Path: "identifiers.realm", Code: CodeStatusFieldNotFound, Message: "m"},
+			"generation error [StatusFieldNotFound] at identifiers.realm: m"},
+		{"generation code, no path", SchemaGenerationError{Code: CodeStatusFieldNotFound, Message: "m"},
+			"generation error [StatusFieldNotFound]: m"},
+		{"generation no code, path", SchemaGenerationError{Path: "identifiers.realm", Message: "m"},
+			"generation error at identifiers.realm: m"},
+		{"generation no code, no path", SchemaGenerationError{Message: "m"},
+			"generation error: m"},
+		{"validation code+path", SchemaValidationError{Path: "a.b", Code: CodeMissingBaseAction, Message: "m"},
+			"validation error [MissingBaseAction] at a.b: m"},
+		{"validation code, no path", SchemaValidationError{Code: CodeMissingBaseAction, Message: "m"},
+			"validation error [MissingBaseAction]: m"},
+		{"validation no code, path", SchemaValidationError{Path: "a.b", Message: "m"},
+			"validation error at a.b: m"},
+		{"validation no code, no path", SchemaValidationError{Message: "m"},
+			"validation error: m"},
+		{"validation real whole-schema warning", SchemaValidationError{Code: CodeMissingBaseAction,
+			Message: "no 'get' or 'findby' action found to serve as a base for schema validation"},
+			"validation error [MissingBaseAction]: no 'get' or 'findby' action found to serve as a base for schema validation"},
+		// codedError wraps a bare sentence: the code, then the sentence, no invented prefix.
+		{"coded code, no path", WithCode(CodeCELRuleDropped, errors.New("m")), "[CELRuleDropped] m"},
+		{"coded code+path", WithCodeAt(CodeCELRuleDropped, "spec.x", errors.New("m")), "[CELRuleDropped] m"},
+		{"coded empty code", WithCode("", errors.New("m")), "m"},
+		{"coded empty code+path", WithCodeAt("", "spec.x", errors.New("m")), "m"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, c.err.Error())
+			assert.NotContains(t, c.err.Error(), "[]", "an empty code must not render an empty bracket")
+			assert.NotContains(t, c.err.Error(), "at :", "an empty path must not render a dangling location")
+		})
+	}
+}
+
+// ParserError is the exemplar the two types above now follow; this pins that it was not touched.
+func TestParserErrorFormatIsUnchanged(t *testing.T) {
+	assert.Equal(t, "parser error [X]: msg", ParserError{Code: "X", Message: "msg"}.Error())
+	assert.Equal(t, "parser error [X]: msg: boom", ParserError{Code: "X", Message: "msg", Err: errors.New("boom")}.Error())
 }
