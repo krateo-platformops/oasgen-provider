@@ -148,7 +148,12 @@ func (g *OASSchemaGenerator) warnObserveAddressedByCreatePopulatedStatus(specSch
 				"repopulate status, but that observe cannot build its request without the field, so the object "+
 				"is orphaned at the vendor and nothing reconciles it again. A replacement identifier must be a "+
 				"field the update does not change and that uniquely addresses the object, supplied from spec "+
-				"(a findby addressed by spec fields is a recovery path). That recovery holds only if the "+
+				"(a findby addressed by spec fields is a recovery path). "+
+				"On a kind that is already deployed this is not an edit: adding a key to identifiers is "+
+				"refused at admission because identifiers are immutable, so it requires a "+
+				"delete-and-recreate migration of the kind. A per-verb match set that makes this "+
+				"reachable without touching identifiers is tracked in issue 1201. "+
+				"That recovery holds only if the "+
 				"findby key identifies the object UNIQUELY at the vendor: check that it does, because if the "+
 				"vendor permits two objects with the same key the findby may match a different object and "+
 				"adopt it instead of recovering yours. If the vendor offers no such field, "+
