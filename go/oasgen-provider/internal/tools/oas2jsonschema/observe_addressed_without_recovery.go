@@ -31,7 +31,11 @@ import (
 //  3. some update verb's own request body carries one of those address fields. The carried set is the
 //     body's top-level properties, with an inBody mapping replacing the body property it names by the spec
 //     field it reads;
-//  4. there is NO findby addressed by a DIFFERENT key that no update body carries. A findby key is a spec
+//  4. there is NO findby that is a recovery route. A findby is one only when BOTH hold (issue 1219): it is
+//     addressed by a DIFFERENT key that no update body carries (below), AND it can recognise the object in
+//     its response by a declared identifier no update body carries (findByRecognisesOnStableIdentity).
+//     The second clause is the positive evidence: the first alone is an absence of carriage, which a pure
+//     sort-order parameter satisfies. A findby key is a spec
 //     field read by ANY binding of that findby, path or query, under one predicate: a path parameter bound
 //     to a spec field addresses the object as much as a query parameter does. We cannot tell a path
 //     parameter that merely narrows a collection (a shared scope such as an org) from a key, so a scope
@@ -135,9 +139,20 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 				if b.Unknown {
 					return nil // a key we cannot name: possibly a recovery route
 				}
+			}
+			// POSITIVE evidence of identity (issue 1219). A findby binding a spec field no update carries is
+			// not, by that alone, a route back to the object: a sort order or a filter satisfies it. The
+			// route recovers the object only if the findby can RECOGNISE it in the response, which is what
+			// its declared identifiers decide, and only if the identifier it recognises it by is a field no
+			// update changes. This never asks what a query parameter means.
+			uncarriedBinding := false
+			for _, b := range bindings {
 				if f := specField(b); f != "" && !carried[f] {
-					return nil // a findby on a key no update changes is the recovery route
+					uncarriedBinding = true
 				}
+			}
+			if uncarriedBinding && g.findByRecognisesOnStableIdentity(v, carried) {
+				return nil // a findby on a key no update changes, able to recognise the object, is the recovery route
 			}
 		}
 		if routeCount == 0 {
@@ -206,4 +221,44 @@ func (g *OASSchemaGenerator) updateBodyFields(v Verb) map[string]bool {
 		}
 	}
 	return out
+}
+
+// findByRecognisesOnStableIdentity reports whether a findby can recognise the object in its response by an
+// identifier no update body carries (issue 1219). It reuses matchability(), the one place that decides whether
+// the declared identifiers can match the findby response, and adds only the carriage question:
+//
+//	AND  every identifier must match, so it needs matchability CanMatch with NO identifier carried
+//	OR   one matching identifier suffices, so it needs one identifier that is present in the response
+//	     (not Missing) and not carried
+//
+// Anything short of a positive answer is false: no identifiers, an unreadable response and an ambiguous
+// envelope are all Indeterminate, and a recovery route is not credited on evidence we could not read. The
+// policy is the findby's own; the verdict is matchability()'s, which reads the first findby's response.
+func (g *OASSchemaGenerator) findByRecognisesOnStableIdentity(v Verb, carried map[string]bool) bool {
+	mr := g.matchability()
+	if mr.Verdict != MatchabilityCanMatch {
+		return false
+	}
+	missing := map[string]bool{}
+	for _, m := range mr.Missing {
+		missing[m] = true
+	}
+	stable, all := 0, true
+	for _, id := range g.resourceConfig.Identifiers {
+		top := id
+		if i := strings.IndexAny(id, ".["); i >= 0 {
+			top = id[:i]
+		}
+		if carried[top] {
+			all = false
+			continue
+		}
+		if !missing[id] {
+			stable++
+		}
+	}
+	if strings.EqualFold(v.IdentifiersMatchPolicy, "AND") {
+		return all && stable == len(g.resourceConfig.Identifiers)
+	}
+	return stable > 0
 }
