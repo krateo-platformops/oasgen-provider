@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	definitionv1alpha1 "github.com/krateo-platformops/oasgen-provider/apis/restdefinitions/v1alpha1"
+	"github.com/krateo-platformops/oasgen-provider/internal/tools/oas2jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,4 +92,18 @@ func TestSchemaWarningsDoNotTouchReadiness(t *testing.T) {
 	require.NotEmpty(t, cr.Status.SchemaWarnings)
 	require.Equal(t, before, cr.Status.ConditionedStatus.DeepCopy(),
 		"recording warnings must not alter any condition")
+}
+
+// Issue 1258: a coded warning's field path must reach status.schemaWarnings, not only the structured
+// channel. One renderer serves status, the Event and the log, so each channel gets its own assertion.
+func TestRenderWarningsCarriesTheFieldPath(t *testing.T) {
+	inner := errors.New(`spec fields "x" are not sendable`)
+	got := renderWarnings([]error{
+		oas2jsonschema.WithCodeAt(oas2jsonschema.CodeSpecFieldNotSendableByUpdate, "spec.resource.verbsDescription[2]", inner),
+		oas2jsonschema.WithCode(oas2jsonschema.CodeSpecFieldNotSendableByUpdate, inner),
+	})
+	require.Equal(t, []string{
+		`[SpecFieldNotSendableByUpdate] at spec.resource.verbsDescription[2]: spec fields "x" are not sendable`,
+		`[SpecFieldNotSendableByUpdate] spec fields "x" are not sendable`,
+	}, got)
 }

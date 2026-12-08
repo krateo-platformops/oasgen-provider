@@ -78,11 +78,12 @@ func TestSchemaWarningRendersItsCode(t *testing.T) {
 		{"validation real whole-schema warning", SchemaValidationError{Code: CodeMissingBaseAction,
 			Message: "no 'get' or 'findby' action found to serve as a base for schema validation"},
 			"validation error [MissingBaseAction]: no 'get' or 'findby' action found to serve as a base for schema validation"},
-		// codedError wraps a bare sentence: the code, then the sentence, no invented prefix.
+		// codedError wraps a bare sentence: the code, then the path when there is one (issue 1258), then the
+		// sentence, no invented prefix.
 		{"coded code, no path", WithCode(CodeCELRuleDropped, errors.New("m")), "[CELRuleDropped] m"},
-		{"coded code+path", WithCodeAt(CodeCELRuleDropped, "spec.x", errors.New("m")), "[CELRuleDropped] m"},
+		{"coded code+path", WithCodeAt(CodeCELRuleDropped, "spec.x", errors.New("m")), "[CELRuleDropped] at spec.x: m"},
 		{"coded empty code", WithCode("", errors.New("m")), "m"},
-		{"coded empty code+path", WithCodeAt("", "spec.x", errors.New("m")), "m"},
+		{"coded empty code+path", WithCodeAt("", "spec.x", errors.New("m")), "at spec.x: m"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -97,4 +98,60 @@ func TestSchemaWarningRendersItsCode(t *testing.T) {
 func TestParserErrorFormatIsUnchanged(t *testing.T) {
 	assert.Equal(t, "parser error [X]: msg", ParserError{Code: "X", Message: "msg"}.Error())
 	assert.Equal(t, "parser error [X]: msg: boom", ParserError{Code: "X", Message: "msg", Err: errors.New("boom")}.Error())
+}
+
+// TestRenderCodedEmptyPrefix pins renderCoded's handling of an empty prefix directly (issue 1258). The
+// prefix used to be joined to the code with an unconditional "%s [%s]", so an empty prefix rendered a
+// LEADING SPACE (" [Code] at p: m"). codedError is the first caller with no prefix.
+func TestRenderCodedEmptyPrefix(t *testing.T) {
+	cases := []struct {
+		name                    string
+		prefix, code, path, msg string
+		want                    string
+	}{
+		{"empty prefix, code and path", "", "SomeCode", "spec.a[2]", "m", "[SomeCode] at spec.a[2]: m"},
+		{"empty prefix, code, no path", "", "SomeCode", "", "m", "[SomeCode] m"},
+		{"empty prefix, path, no code", "", "", "spec.a", "m", "at spec.a: m"},
+		{"empty prefix, no code, no path is the message alone", "", "", "", "m", "m"},
+		{"prefix, code and path", "generation error", "SomeCode", "spec.a", "m", "generation error [SomeCode] at spec.a: m"},
+		{"prefix, no code, no path", "generation error", "", "", "m", "generation error: m"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderCoded(tc.prefix, tc.code, tc.path, tc.msg)
+			assert.Equal(t, tc.want, got)
+			assert.False(t, strings.HasPrefix(got, " "), "no leading space: %q", got)
+		})
+	}
+}
+
+// TestCodedErrorRendersItsPath pins issue 1258: the path reaches the rendered message, with no prefix word.
+func TestCodedErrorRendersItsPath(t *testing.T) {
+	inner := errors.New(`spec fields "x" are not sendable`)
+
+	t.Run("with a path", func(t *testing.T) {
+		err := WithCodeAt(CodeSpecFieldNotSendableByUpdate, "spec.resource.verbsDescription[2]", inner)
+		assert.Equal(t, `[SpecFieldNotSendableByUpdate] at spec.resource.verbsDescription[2]: spec fields "x" are not sendable`, err.Error())
+	})
+	t.Run("without a path renders as before (the WithCode call sites)", func(t *testing.T) {
+		assert.Equal(t, `[SpecFieldNotSendableByUpdate] spec fields "x" are not sendable`,
+			WithCode(CodeSpecFieldNotSendableByUpdate, inner).Error())
+		assert.Equal(t, `[SpecFieldNotSendableByUpdate] spec fields "x" are not sendable`,
+			WithCodeAt(CodeSpecFieldNotSendableByUpdate, "", inner).Error())
+	})
+	t.Run("empty code with a path", func(t *testing.T) {
+		assert.Equal(t, `at spec.a: spec fields "x" are not sendable`, WithCodeAt("", "spec.a", inner).Error())
+	})
+	t.Run("empty code and path is the wrapped message unchanged", func(t *testing.T) {
+		assert.Equal(t, inner.Error(), WithCode("", inner).Error())
+	})
+	t.Run("the structured channel is unchanged", func(t *testing.T) {
+		err := WithCodeAt(CodeSpecFieldNotSendableByUpdate, "spec.a", inner)
+		p, ok := PathOf(err)
+		assert.True(t, ok)
+		assert.Equal(t, "spec.a", p)
+		c, ok := CodeOf(err)
+		assert.True(t, ok)
+		assert.Equal(t, "SpecFieldNotSendableByUpdate", c)
+	})
 }

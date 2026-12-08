@@ -235,15 +235,14 @@ type codedError struct {
 
 func (e codedError) ErrorPath() string { return e.path }
 
-// Error renders "[<code>] <wrapped message>", the same bracketed code the two Schema*Error types render, so a
-// consumer keys on the code for every schema warning whichever type produced it (issue 1235). The wrapped
-// error is a bare sentence with no "generation error" prefix of its own, so no prefix is invented here.
-// An empty code renders the wrapped message unchanged, never "[]".
+// Error renders "[<code>] at <path>: <wrapped message>" through renderCoded, the same shape the two Schema*Error
+// types render, so a consumer keys on the code, and finds the field, for every schema warning whichever type
+// produced it (issues 1235, 1258). The wrapped error is a bare sentence with no "generation error" prefix of
+// its own, so no prefix is invented here: only the code and the " at <path>:" clause are added. An empty
+// code renders no "[]", and an empty path renders no "at" clause, so a warning with neither renders as the
+// wrapped message unchanged.
 func (e codedError) Error() string {
-	if e.code == "" {
-		return e.err.Error()
-	}
-	return fmt.Sprintf("[%s] %s", e.code, e.err.Error())
+	return renderCoded("", string(e.code), e.path, e.err.Error())
 }
 func (e codedError) Unwrap() error { return e.err }
 
@@ -254,6 +253,7 @@ func (e codedError) ErrorCode() string { return string(e.code) }
 // not the prose, is the stable key for a consumer (issue 1235), and a code that reaches the structured
 // channel but not the rendered message leaves status.schemaWarnings, the log and the Event keyed on prose.
 // The outermost code wins when errors are nested (CodeOf); the message is the wrapped one, unreworded.
+// WithCode carries no path, so it renders no "at" clause; WithCodeAt follows the same rule for the path.
 func WithCode(code GenerationCode, err error) error {
 	if err == nil {
 		return nil
@@ -261,8 +261,10 @@ func WithCode(code GenerationCode, err error) error {
 	return codedError{code: code, err: err}
 }
 
-// WithCodeAt is WithCode plus the field path the warning is about. The path travels only in the structured
-// channel; the rendered message carries the code and the wrapped sentence.
+// WithCodeAt is WithCode plus the field path the warning is about. The path follows the same rule as the code
+// (issue 1258): it reaches the structured channel (PathOf) AND the rendered message, which is
+// "[<code>] at <path>: <message>". A path that only the structured channel carried left status.schemaWarnings,
+// the log and the Event naming a problem without saying which field it was about.
 func WithCodeAt(code GenerationCode, path string, err error) error {
 	if err == nil {
 		return nil
@@ -305,16 +307,35 @@ func (e SchemaGenerationError) Error() string {
 	return renderCoded("generation error", string(e.Code), e.Path, e.Message)
 }
 
-// renderCoded renders "<prefix> [<code>] at <path>: <message>", omitting the bracket when code is empty and
-// the "at" clause when path is empty.
+// renderCoded renders "<prefix> [<code>] at <path>: <message>", omitting the prefix when it is empty, the
+// bracket when code is empty and the "at" clause when path is empty. The parts that remain are joined by a
+// single space, so an empty prefix never leaves a leading space ("[Code] at p: m", not " [Code] at p: m").
+//
+// The colon ends a label that says where or what kind of thing the message is about: a prefix or a path.
+// With neither, the bracketed code is a bare tag and is followed by the message with no colon, "[Code] m",
+// which is the shape the two WithCode call sites have always rendered; with no code either, the result is
+// the message alone rather than ": <message>".
 func renderCoded(prefix, code, path, message string) string {
+	head := prefix
 	if code != "" {
-		prefix = fmt.Sprintf("%s [%s]", prefix, code)
+		if head != "" {
+			head += " "
+		}
+		head += "[" + code + "]"
 	}
-	if path == "" {
-		return fmt.Sprintf("%s: %s", prefix, message)
+	if path != "" {
+		if head != "" {
+			head += " "
+		}
+		head += "at " + path
 	}
-	return fmt.Sprintf("%s at %s: %s", prefix, path, message)
+	switch {
+	case head == "":
+		return message
+	case prefix == "" && path == "":
+		return head + " " + message
+	}
+	return head + ": " + message
 }
 
 // --------------------------------------------------------------------------------------------
