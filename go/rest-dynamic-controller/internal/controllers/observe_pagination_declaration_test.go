@@ -32,7 +32,7 @@ import (
 //
 // These tests drive handler.Observe itself against an httptest vendor, so the call site that picks the
 // classifier is under test and not only the classifier (a deleted call site would leave a unit test of
-// observePaginationDeclarationInvalid green).
+// observePaginationNotWalkable green).
 //
 // SETUP, SUBJECT and CONTROL are named in the messages:
 //
@@ -147,10 +147,10 @@ func TestObserveClassifiesAPaginationBlockWithNoEndSignal(t *testing.T) {
 	assert.True(t, controller.IsReadyAssessed(err),
 		"SUBJECT: the error must carry the ReadyAssessed wrap, or unstructured-runtime overwrites the specific "+
 			"reason with Ready=Unknown/ObserveFailed (a CONVERGING verdict for a fault no pass clears)")
-	assert.Equal(t, customcondition.ReasonPaginationDeclarationInvalid, p.persistedReadyReasonOf(),
+	assert.Equal(t, customcondition.ReasonPaginationNotWalkable, p.persistedReadyReasonOf(),
 		"SUBJECT: the reason must be PERSISTED, not only set in memory: the runtime writes Synced onto a re-fetch")
 	assert.Equal(t, int32(0), atomic.LoadInt32(&p.hits), "SETUP: the refusal must precede any request to the vendor")
-	assert.Equal(t, 1, p.warnings("PaginationDeclarationInvalid"), "SUBJECT: one Warning event must name the refusal")
+	assert.Equal(t, 1, p.warnings("PaginationNotWalkable"), "SUBJECT: one Warning event must name the refusal")
 	assert.Equal(t, "False", string(p.e.ready().Status), "SUBJECT: it must be Ready=False, the status a rollup reads as failed")
 }
 
@@ -169,8 +169,8 @@ func TestObserveClassifiesATotalThatIsAPageCount(t *testing.T) {
 	require.Error(t, err, "SUBJECT: Observe must return an error")
 	assert.True(t, pagination.IsDeclarationError(err), "SUBJECT: the contradiction is a declaration error: %v", err)
 	assert.True(t, controller.IsReadyAssessed(err), "SUBJECT: the runtime must keep the specific reason")
-	assert.Equal(t, customcondition.ReasonPaginationDeclarationInvalid, p.persistedReadyReasonOf(),
-		"SUBJECT: the page-count contradiction must persist Ready=False/PaginationDeclarationInvalid")
+	assert.Equal(t, customcondition.ReasonPaginationNotWalkable, p.persistedReadyReasonOf(),
+		"SUBJECT: the page-count contradiction must persist Ready=False/PaginationNotWalkable")
 }
 
 // SYNCED. See the type comment: the runtime writes Synced=False/ReconcileError for any error Observe
@@ -182,7 +182,7 @@ func TestPaginationDeclarationClassificationLeavesSyncedToTheRuntime(t *testing.
 	_, err := p.e.h.Observe(context.Background(), p.e.cr())
 
 	require.Error(t, err, "SUBJECT: no error returned means the runtime writes Synced=ReconcileSuccess over a refused findby")
-	require.Equal(t, customcondition.ReasonPaginationDeclarationInvalid, p.persistedReadyReasonOf(),
+	require.Equal(t, customcondition.ReasonPaginationNotWalkable, p.persistedReadyReasonOf(),
 		"SETUP: the classified path was not taken, so the Synced assertions below prove nothing about it")
 	var de *pagination.DeclarationError
 	assert.True(t, errors.As(err, &de),
@@ -213,9 +213,9 @@ func TestObserveDoesNotClassifyADeclaredHeaderAbsentFromOneResponse(t *testing.T
 		"CONTROL: an absent header can differ on the next pass; it is not a declaration error: %v", err)
 	assert.False(t, controller.IsReadyAssessed(err),
 		"CONTROL: the error must go back UNWRAPPED so the runtime writes today's ObserveFailed")
-	assert.NotEqual(t, customcondition.ReasonPaginationDeclarationInvalid, p.persistedReadyReasonOf(),
+	assert.NotEqual(t, customcondition.ReasonPaginationNotWalkable, p.persistedReadyReasonOf(),
 		"CONTROL: telling an operator to edit a declaration that may be correct is worse than the status quo")
-	assert.Zero(t, p.warnings("PaginationDeclarationInvalid"), "CONTROL: no declaration-fault event for a transient outcome")
+	assert.Zero(t, p.warnings("PaginationNotWalkable"), "CONTROL: no declaration-fault event for a transient outcome")
 }
 
 // CONTROL 2: maxPages exhausted is a walk outcome: a larger collection or a later pass differs.
@@ -232,6 +232,6 @@ func TestObserveDoesNotClassifyMaxPagesExhausted(t *testing.T) {
 	require.Error(t, err, "SETUP: exhausting maxPages must surface as an error")
 	assert.False(t, pagination.IsDeclarationError(err), "CONTROL: maxPages exhausted is not a declaration error: %v", err)
 	assert.False(t, controller.IsReadyAssessed(err), "CONTROL: the error must go back UNWRAPPED")
-	assert.NotEqual(t, customcondition.ReasonPaginationDeclarationInvalid, p.persistedReadyReasonOf(),
+	assert.NotEqual(t, customcondition.ReasonPaginationNotWalkable, p.persistedReadyReasonOf(),
 		"CONTROL: maxPages exhausted must not claim the declaration is invalid")
 }

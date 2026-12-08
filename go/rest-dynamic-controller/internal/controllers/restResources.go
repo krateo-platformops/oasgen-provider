@@ -101,9 +101,9 @@ const (
 	// only on !ResourceExists -- can never issue it. Nothing is failing, so this surfaces nowhere else.
 	reasonCreateUnreachable event.Reason = "CreateUnreachableForActionOnlyKind"
 
-	// reasonPaginationDeclarationInvalid is the Warning event for a findby refused over its pagination
+	// reasonPaginationNotWalkable is the Warning event for a findby refused over its pagination
 	// declaration (issue 1251). Same string as the condition reason, so one search finds both.
-	reasonPaginationDeclarationInvalid event.Reason = "PaginationDeclarationInvalid"
+	reasonPaginationNotWalkable event.Reason = "PaginationNotWalkable"
 )
 
 func NewHandler(cfg *rest.Config, log logging.Logger, swg getter.Getter, pluralizer pluralizer.PluralizerInterface, prettyJSONDebug bool, hostPolicyCfg hostpolicy.Config) controller.ExternalClient {
@@ -638,7 +638,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			log.Error(err, "Performing REST call")
 			logVendorBody(log, "findby", mg, err)
 			if pagination.IsDeclarationError(err) {
-				return controller.ExternalObservation{}, h.observePaginationDeclarationInvalid(ctx, mg, err, log)
+				return controller.ExternalObservation{}, h.observePaginationNotWalkable(ctx, mg, err, log)
 			}
 			return controller.ExternalObservation{}, h.observeAuthorizationDenied(ctx, mg, "findby", err, log)
 		}
@@ -1461,7 +1461,7 @@ func (h *handler) observeAuthorizationDenied(ctx context.Context, mg *unstructur
 	return controller.ReadyAssessed(err)
 }
 
-// observePaginationDeclarationInvalid classifies a findby refused because its pagination DECLARATION is
+// observePaginationNotWalkable classifies a findby refused because its pagination DECLARATION is
 // unusable (issue 1251), the way observeAuthorizationDenied classifies a permanent authorisation refusal:
 // persist Ready=False with a specific reason, then wrap the error in ReadyAssessed so the runtime keeps it.
 //
@@ -1480,12 +1480,12 @@ func (h *handler) observeAuthorizationDenied(ctx context.Context, mg *unstructur
 // Persist-then-wrap, both halves: the object handleObserve writes Synced onto is a re-fetch, so a condition
 // held only in memory would be absent. A failed persist falls back to the bare error, which is the safe
 // reading (ObserveFailed claims nothing specific); a CONFLICT is returned as the conflict, so it requeues.
-func (h *handler) observePaginationDeclarationInvalid(ctx context.Context, mg *unstructured.Unstructured, err error, log logging.Logger) error {
-	if serr := unstructuredtools.SetConditions(mg, customcondition.PaginationDeclarationInvalid(err.Error())); serr != nil {
+func (h *handler) observePaginationNotWalkable(ctx context.Context, mg *unstructured.Unstructured, err error, log logging.Logger) error {
+	if serr := unstructuredtools.SetConditions(mg, customcondition.PaginationNotWalkable(err.Error())); serr != nil {
 		log.Error(serr, "Setting condition")
 		return err
 	}
-	h.eventRecorder.Event(mg, event.Warning(reasonPaginationDeclarationInvalid, "Observe", err))
+	h.eventRecorder.Event(mg, event.Warning(reasonPaginationNotWalkable, "Observe", err))
 	log.Info("Findby refused: its pagination declaration is invalid and only a RestDefinition edit clears it",
 		"kind", mg.GetKind(), "name", mg.GetName(), "error", err.Error())
 	// DELIBERATELY tools.UpdateStatus, NOT updateStatusRetrying: see stopOnAuthorizationDenied.

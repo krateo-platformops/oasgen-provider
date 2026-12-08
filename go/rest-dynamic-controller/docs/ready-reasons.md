@@ -103,7 +103,7 @@ one is `unevaluated`: a rollup reads `Ready` only).
 | `Ready/CreateFailed` | failed |
 | `Ready/UpdateFailed` | failed |
 | `Ready/AuthorizationDenied` | failed |
-| `Ready/PaginationDeclarationInvalid` | failed |
+| `Ready/PaginationNotWalkable` | failed |
 | `Ready/NoIdentifierRecorded` | failed |
 | `Ready/AssumedUpToDate` | healthy |
 | `Ready/NoCreateVerbDeclared` | failed |
@@ -242,11 +242,11 @@ verdict `unevaluated`. The same reason string can appear on two types with diffe
   was independently confirmed against it and matches. Both are pinned in the test. Neither is ours alone
   to change. `Synced/ReconcilePaused` is `unevaluated` and informational: the consumer reads `Ready` only.
 
-* `PaginationDeclarationInvalid` (issue 1251): a findby refused because its `pagination` block is misdeclared
+* `PaginationNotWalkable` (issue 1251): a findby refused because its `pagination` block is misdeclared
   (no end signal, or a `totalItemsPath` that holds a page count). `clearsBy: spec` and `failed`, written as
   `Ready=False` so a rollup does not read the refusal as the `ObserveFailed` it would otherwise get, which
   is converging. It is written only for declaration errors, never for a header missing from one response or
-  an exhausted `maxPages`. **The name is provisional and not yet settled with the repo owner.** It is not in
+  an exhausted `maxPages`. The name names a situation, not a verdict, as the other reasons do. It is not in
   the `terminal` table: plumbing's table, which that table must agree with, does not list it.
 
 ## `Pending` is ambiguous

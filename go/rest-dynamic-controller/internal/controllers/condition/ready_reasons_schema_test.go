@@ -342,7 +342,7 @@ func TestDecidedClearsByValues(t *testing.T) {
 		"Ready/CreateUnreachable":             "spec",
 		"Ready/CorrelationTokenMissing":       "spec",
 		"Ready/AuthorizationDenied":           "outside",
-		"Ready/PaginationDeclarationInvalid":  "spec",
+		"Ready/PaginationNotWalkable":         "spec",
 		"Synced/AuthorizationDenied":          "outside",
 		"Ready/CreateFailed":                  "undetermined",
 	}
