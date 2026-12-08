@@ -123,6 +123,11 @@ type Verb struct {
 	// does not paginate, but absenceIsAuthoritative must refuse a findby that reads a SINGLE page,
 	// because absent pagination means exactly that (issue 818, issue 987).
 	HasPagination bool
+	// PageNumberWithoutEndSignal is set when the verb declares pagination.type pageNumber and its
+	// response carries neither a header nor a body signal. rest-dynamic-controller refuses to walk such a
+	// block (a short page is not an end signal), so generation says so before anything is deployed.
+	// Carried separately from HasPagination because that field is presence only.
+	PageNumberWithoutEndSignal bool
 	// SuccessCodes are the status codes this verb's author declared as success, BEYOND the generator's
 	// default set. Without them a create that answers 202 has no response schema the generator can find:
 	// the default is {200, 201} and nothing could widen it, so an asynchronous create -- an ordinary

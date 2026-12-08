@@ -117,6 +117,12 @@ const (
 	// successful create cannot be recovered (issue 1184). Non-fatal: the kind works until that write fails.
 	CodeObserveAddressedByCreatePopulatedStatus GenerationCode = "ObserveAddressedByCreatePopulatedStatus"
 
+	// CodePageNumberWithoutEndSignal indicates that a verb declares pageNumber pagination with no response
+	// header or body signal. rest-dynamic-controller refuses to walk it, so the findby fails at runtime
+	// rather than reading one page and reporting the collection complete (issue 1242). Non-fatal: the
+	// kind generates, and only that verb is unusable.
+	CodePageNumberWithoutEndSignal GenerationCode = "PageNumberWithoutEndSignal"
+
 	// CodeObserveAddressedByUpdatedField indicates that every get/findby verb of a kind is addressed by a
 	// spec field the update verb's body also carries, so editing that field changes what the observe looks
 	// for and the update is unreachable for the edit it exists to serve (issue 1183). Non-fatal.

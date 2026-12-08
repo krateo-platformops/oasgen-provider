@@ -204,11 +204,17 @@ func TestPageNumberBodySignalCELAdmission(t *testing.T) {
 			"the default must be the safe reading: lastPage is a deliberate declaration, never an accident")
 	})
 
-	t.Run("response is required", func(t *testing.T) {
+	// response is deliberately NOT required and carries no transition rule: verbsDescription is an atomic
+	// list, so the block is not correlatable (the apiserver refuses a CRD whose transition rule sits on
+	// an uncorrelatable portion), and a required field would fail every update of a stored definition.
+	// Enforcement is the generation warning plus the controller's construction guard.
+	t.Run("response is optional and has no transition rule", func(t *testing.T) {
 		pn := pag["properties"].(map[string]any)["pageNumber"].(map[string]any)
 		required, _ := pn["required"].([]any)
-		require.Contains(t, required, "response",
-			"pageNumber.response must be required: omitting it used to select the short-page rule, which a clamping server defeats")
+		require.NotContains(t, required, "response")
+		for _, r := range rulesOf(t, pn) {
+			require.NotContains(t, r.Rule, "oldSelf", "a transition rule on pageNumber cannot be applied: not correlatable")
+		}
 	})
 
 	t.Run("body signal", func(t *testing.T) {

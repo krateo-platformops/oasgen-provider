@@ -46,11 +46,17 @@ type PageNumberConfig struct {
 	// Request: how the page number (and optionally the page size) are sent.
 	// +required
 	Request PageNumberRequest `json:"request"`
-	// Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
-	// body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
-	// apart from a server that clamps the page size, so it is never read as the last page.
-	// +required
-	Response *PageNumberResponse `json:"response"`
+	// Response: how "is there another page" is recognised. It must declare a header or a body signal.
+	// There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+	// server that clamps the page size, so it is never read as the last page.
+	//
+	// Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+	// update (a required field inside this list fails every update of an existing object, and a
+	// transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+	// correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+	// start the findby walk.
+	// +optional
+	Response *PageNumberResponse `json:"response,omitempty"`
 	// MaxPages bounds the walk. REQUIRED, with no default, deliberately: the author must state how far
 	// this search may go rather than inheriting a number they never considered.
 	//
@@ -91,8 +97,8 @@ type PageNumberRequest struct {
 	PageSize int `json:"pageSize,omitempty"`
 }
 
-// PageNumberResponse declares how the last page is recognised. Exactly one mechanism, and it is
-// mandatory: there is no item-count fallback, because a page shorter than the requested size is
+// PageNumberResponse declares how the last page is recognised. Exactly one mechanism, and one is
+// needed (see PageNumberConfig.Response for why the block itself is optional in the schema): there is no item-count fallback, because a page shorter than the requested size is
 // undecidable from one response (a short collection and a server that clamps the page size look the
 // same), so the walk refuses rather than guesses.
 // +kubebuilder:validation:XValidation:rule="has(self.header) != has(self.body)",message="declare exactly one of header or body: a pageNumber walk needs an end signal, and two ways to recognise the last page cannot both be authoritative"

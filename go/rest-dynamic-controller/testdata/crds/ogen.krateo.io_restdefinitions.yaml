@@ -1678,9 +1678,15 @@ spec:
                                           type: object
                                         response:
                                           description: |-
-                                            Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
-                                            body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
-                                            apart from a server that clamps the page size, so it is never read as the last page.
+                                            Response: how "is there another page" is recognised. It must declare a header or a body signal.
+                                            There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+                                            server that clamps the page size, so it is never read as the last page.
+
+                                            Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+                                            update (a required field inside this list fails every update of an existing object, and a
+                                            transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+                                            correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+                                            start the findby walk.
                                           properties:
                                             body:
                                               description: Body recognises the end
@@ -1750,7 +1756,6 @@ spec:
                                       required:
                                       - maxPages
                                       - request
-                                      - response
                                       type: object
                                     type:
                                       description: Type specifies the pagination strategy.
@@ -2480,9 +2485,15 @@ spec:
                                   type: object
                                 response:
                                   description: |-
-                                    Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
-                                    body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
-                                    apart from a server that clamps the page size, so it is never read as the last page.
+                                    Response: how "is there another page" is recognised. It must declare a header or a body signal.
+                                    There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+                                    server that clamps the page size, so it is never read as the last page.
+
+                                    Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+                                    update (a required field inside this list fails every update of an existing object, and a
+                                    transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+                                    correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+                                    start the findby walk.
                                   properties:
                                     body:
                                       description: Body recognises the end by comparing
@@ -2548,7 +2559,6 @@ spec:
                               required:
                               - maxPages
                               - request
-                              - response
                               type: object
                             type:
                               description: Type specifies the pagination strategy.

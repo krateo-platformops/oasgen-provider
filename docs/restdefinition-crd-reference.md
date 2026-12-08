@@ -1698,13 +1698,19 @@ strategy exists to fix -- with the added insult that the bound was deliberate.<b
         <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationpagenumberresponse">response</a></b></td>
         <td>object</td>
         <td>
-          Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
-body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
-apart from a server that clamps the page size, so it is never read as the last page.<br/>
+          Response: how "is there another page" is recognised. It must declare a header or a body signal.
+There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+server that clamps the page size, so it is never read as the last page.
+
+Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+update (a required field inside this list fails every update of an existing object, and a
+transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+start the findby walk.<br/>
           <br/>
             <i>Validations</i>:<li>has(self.header) != has(self.body): declare exactly one of header or body: a pageNumber walk needs an end signal, and two ways to recognise the last page cannot both be authoritative</li>
         </td>
-        <td>true</td>
+        <td>false</td>
       </tr></tbody>
 </table>
 
@@ -1788,9 +1794,15 @@ from items per page.<br/>
 
 
 
-Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
-body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
-apart from a server that clamps the page size, so it is never read as the last page.
+Response: how "is there another page" is recognised. It must declare a header or a body signal.
+There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+server that clamps the page size, so it is never read as the last page.
+
+Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+update (a required field inside this list fails every update of an existing object, and a
+transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+start the findby walk.
 
 <table>
     <thead>
@@ -2819,13 +2831,19 @@ strategy exists to fix -- with the added insult that the bound was deliberate.<b
         <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexpaginationpagenumberresponse">response</a></b></td>
         <td>object</td>
         <td>
-          Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
-body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
-apart from a server that clamps the page size, so it is never read as the last page.<br/>
+          Response: how "is there another page" is recognised. It must declare a header or a body signal.
+There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+server that clamps the page size, so it is never read as the last page.
+
+Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+update (a required field inside this list fails every update of an existing object, and a
+transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+start the findby walk.<br/>
           <br/>
             <i>Validations</i>:<li>has(self.header) != has(self.body): declare exactly one of header or body: a pageNumber walk needs an end signal, and two ways to recognise the last page cannot both be authoritative</li>
         </td>
-        <td>true</td>
+        <td>false</td>
       </tr></tbody>
 </table>
 
@@ -2909,9 +2927,15 @@ from items per page.<br/>
 
 
 
-Response: how "is there another page" is recognised. REQUIRED, and it must declare a header or a
-body signal. There is no item-count fallback: a page shorter than the requested size cannot be told
-apart from a server that clamps the page size, so it is never read as the last page.
+Response: how "is there another page" is recognised. It must declare a header or a body signal.
+There is no item-count fallback: a page shorter than the requested size cannot be told apart from a
+server that clamps the page size, so it is never read as the last page.
+
+Optional in the schema ONLY so that a RestDefinition stored before this rule keeps validating on
+update (a required field inside this list fails every update of an existing object, and a
+transition rule cannot be written here: verbsDescription is not a map list, so this block is not
+correlatable). Omitting it is nevertheless refused: generation warns, and the controller refuses to
+start the findby walk.
 
 <table>
     <thead>

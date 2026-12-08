@@ -137,6 +137,9 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	// and neither builder owns both.
 	generationWarnings = append(generationWarnings, g.warnDottedStatusFieldShadowsParameter(specSchema)...)
 
+	// A pageNumber block with no end signal, which the controller refuses to walk (issue 1242).
+	generationWarnings = append(generationWarnings, g.warnPageNumberWithoutEndSignal()...)
+
 	// An observe addressed only by a status field the create response populates: unrecoverable if the
 	// status write after a successful create fails (issue 1184).
 	generationWarnings = append(generationWarnings, g.warnObserveAddressedByCreatePopulatedStatus(specSchema)...)

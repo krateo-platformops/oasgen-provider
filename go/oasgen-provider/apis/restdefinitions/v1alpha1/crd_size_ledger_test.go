@@ -84,10 +84,11 @@ const (
 // -> 220,774 (issue 1235: the SchemaWarnings description states that each entry carries its code in brackets).
 // -> 221,346 (issue 1242: pageNumber.response is required and the short-page rule's descriptions are replaced).
 // -> 224,876 (issue 1242: header.absentMeans, an enum with a default and a doc comment stating its failure mode).
+// -> 225,974 (issue 1242: response stays optional, its doc now explains why).
 var wantCRDBytes = map[string]int{
-	crdHelm:    224876,
-	crdOasgen:  224876,
-	crdFixture: 224876,
+	crdHelm:    225974,
+	crdOasgen:  225974,
+	crdFixture: 225974,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.
