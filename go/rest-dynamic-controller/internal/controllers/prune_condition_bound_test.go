@@ -65,7 +65,7 @@ func TestPrunedConditionMessageStaysUnderTheApiserverBoundOnALargeArray(t *testi
 	// the uncapped list WOULD exceed the bound, so the assertion below is not vacuous
 	require.Greater(t, len(strings.Join(rep.RemovedAt, ", ")), bound, "SETUP: uncapped, this message overflows")
 
-	cond, ok := pruneConditionFor(rep)
+	cond, ok := pruneConditionFor(rep, restclient.UnsendableReport{})
 	require.True(t, ok)
 	assert.Less(t, len(cond.Message), bound)
 	assert.Contains(t, cond.Message, "2500 of ")

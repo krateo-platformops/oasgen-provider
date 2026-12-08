@@ -167,6 +167,14 @@
       "clearsBy": "spec"
     },
     {
+      "reason": "UpdateBodyFieldsUnsendable",
+      "type": "UpdateBodyComplete",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
+    },
+    {
       "reason": "SpecFieldNotSendable",
       "type": "RequestBodyAddressable",
       "status": "False",

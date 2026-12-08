@@ -52,14 +52,14 @@ reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready r
   `Synced/ManagementPolicyInvalid`, `Synced/DeletionPolicyInvalid`). The two sets are separate on purpose, so
   the completeness test can tell a missing Ready row from a missing Synced row. Ownership is one file per
   writer, not a property of which section the validator reads, so `_nonReadyRows` (still outside v1) holds
-  only this repo's 12 rows. The completeness
+  only this repo's 13 rows. The completeness
   test needs them to compare against the code, and a cross-repo registry ignores them, so they are not
   counted twice under two writers.
 * `reasons` is **Ready-only by definition**: a consumer may reject any row in it whose `type` is not `Ready`
-  (16 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`, `RequestBodyAddressable`; 12 rows)
+  (16 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`, `RequestBodyAddressable`; 13 rows)
   lives in `_nonReadyRows` with the same key shape and its real `type`, so that a later schema version that
   admits non-Ready types is a move and not a rewrite. The census test reads both sections.
-* `clearsBy` is present if and only if `status != "True"` (24 rows across both sections). Six values, anything
+* `clearsBy` is present if and only if `status != "True"` (25 rows across both sections). Six values, anything
   else is rejected; the first four and `deliberate` are shared with every other writer's file:
   * `controller`: a later pass can clear it with nothing else changing (retries, backoff, convergence).
   * `spec`: needs an edit to a Krateo object's spec, this object or one it is defined by (a RestDefinition
