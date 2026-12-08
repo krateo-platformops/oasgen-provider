@@ -28,10 +28,10 @@ annotation about the release.
 
 ## 2026-12-08 — 1.13.0
 
-**Every schema warning now carries its machine-readable code, one warning message gains a sentence, and a findby
-that returns one array inside an envelope is resolved by the declared identifiers.** Nothing in this release
-refuses a definition that generated before. A consumer matching on the prose of a warning keeps matching after
-it, with exactly one exception, in the second section below.
+**Every schema warning now carries its machine-readable code, two sibling warning messages gain a sentence,
+and a findby that returns one array inside an envelope is resolved by the declared identifiers.** Nothing in
+this release refuses a definition that generated before. A consumer matching on the prose of a warning keeps
+matching after it, with exactly two exceptions, in the second and third sections below.
 
 ### Every schema warning carries its code inline (issue 1235, PR #1237)
 
@@ -64,16 +64,49 @@ Two further changes in the same fix:
 
 The warning tells the author to supply a replacement identifier from spec. A findby matches only on
 `spec.resource.identifiers`, and identifiers are immutable, so on a kind that is already deployed that remedy
-is refused at admission. A consumer fleet hit this on 13 kinds.
+is refused at admission.
+
+> `Correction (2026-12-08)` an earlier draft of this section, and PR #1234's own body, said "a consumer fleet
+> hit this on 13 kinds". **Nobody has reported hitting the refusal.** The 13 was a consumer's count of
+> identifier fields renamed by their vendor's update PUT — 13 of 16 — repurposed into a claim about kinds
+> hitting oasgen, which no one made. The defect is real and derived from the immutability rule the shipped
+> CRD carries on `identifiers`; the attribution was not.
 
 The message now says so: adding a key to `identifiers` on a deployed kind is not an edit, and requires a
 delete-and-recreate migration of the kind. A per-verb match set that would make the remedy reachable without
 touching identifiers is tracked in issue 1201, which stays open. The detector, its code, its path and its
 severity are unchanged.
 
-**This is the one message whose body changes.** The text is inserted mid-message, so a consumer whose matcher
-spans the junction between `recovery path).` and `That recovery holds only if` must re-anchor it. That is the
-only matcher breakage in the release.
+**This message's body changes, and so does its sibling's — see the next section.** The text is inserted
+mid-message, so a consumer whose matcher spans the junction between `recovery path).` and `That recovery holds
+only if` must re-anchor it. Those two junctions are the only matcher breakages in the release.
+
+### The sibling warning states the cost of its remedy too (issue 1239, PR #1241)
+
+PR #1234, above, fixed **one of two sibling detectors**, and the one it fixed is not the one the reporting
+consumer draws.
+
+| detector | fires when the observe is addressed by | the remedy it recommends |
+|---|---|---|
+| `ObserveAddressedByCreatePopulatedStatus` | a **status** field only the create response populates | supply a replacement identifier from spec |
+| `ObserveAddressedWithoutRecoveryRoute` | a **spec** field an update body also carries | add a findby on a stable key |
+
+Both remedies need a key in `spec.resource.identifiers`. The shipped CRD carries `rule: self == oldSelf` on
+that field, so **both are refused at admission on a deployed kind** — and before this release only the first
+one said so. A consumer fleet draws the second on 4 of its kinds.
+
+The sibling now carries the same statement, plus the part that is *not* refused: the `excludedSpecFields` and
+`additionalStatusFields` half of its remedy is accepted, and it is specifically the `identifiers` key that
+cannot be added. The detector, its code, its path and its severity are unchanged.
+
+**This is the release's second matcher breakage.** The insertion sits between
+`(additionalStatusFields) so later calls bind it from there.` and `The findby recovers the object only`.
+
+> `Note (2026-12-08)` nothing caught this at the time because each detector is locally coherent: reading
+> either one alone gives no reason to look at the other. The generalisation a consumer offered for it is
+> worth more than the fix — for any computed signal, ask **how many consumers read it, and is the population
+> they serve the population the signal describes?** Issue 1240, filed the same day, is the one-reader case of
+> exactly that shape.
 
 ### A findby object holding one array is the item when it carries the identifiers (issue 1223, PR #1231)
 
