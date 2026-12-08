@@ -1426,7 +1426,8 @@ func (h *handler) waitOnUnresolvedPath(ctx context.Context, mg *unstructured.Uns
 // that cannot read, the child named only in the parent's Ready message and in
 // status.unevaluatedChildren.notObserved (core-provider's cdc, childhealth.go:184-188 and :444-461, read
 // 2026-12-08); that is deliberate there, so an apiserver blip on one child does not hold its parent back.
-// The installer's gate (strict on False/<anything>) has no False to act on either. With the guard, the CR
+// The installer's gate (described as strict on False/<anything>; that premise is not verified in this
+// repository) has no False to act on either. With the guard, the CR
 // keeps AuthorizationDenied, which the rollup reads as failed.
 //
 // Reuses stopOnAuthorizationDenied for the whole recording path -- condition, event, log and the status

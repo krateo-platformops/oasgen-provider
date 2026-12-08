@@ -44,8 +44,8 @@ const (
 	//
 	// THIS LITERAL IS A CROSS-REPO CONTRACT. core-provider's cdc rollup keys an arm on this exact string
 	// (core-provider#619) to map an affected composition to `childFailed` NAMED, rather than letting it
-	// fall to the converging default at childhealth.go:1362 -- which reported `Creating` forever for a
-	// state that is not converging.
+	// fall to the converging default at childhealth.go:1406 (core-provider's cdc, read 2026-12-08; it was :1362
+	// when this was written) -- which reported `Creating` forever for a state that is not converging.
 	//
 	// SO A RENAME IS A BREAKING CHANGE FOR A REPO THAT DOES NOT BUILD AGAINST US. Their arm matches the
 	// reason only, and they pass our message through verbatim beside the child, deliberately -- the
