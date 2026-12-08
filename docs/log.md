@@ -26,6 +26,210 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-08 — 1.14.0
+
+**A `pageNumber` findby now requires a declared end signal, and the short-page rule is gone.** This is the
+first release in a while that **refuses a configuration which ran before**: a findby whose
+`pagination.pageNumber` block declares no `response` signal now fails at runtime instead of reading one page.
+That is the point. The rule it replaces reported a truncated collection as a complete one, and the reconciler
+acts on a not-found by **creating a duplicate** — so the old behaviour was not a lesser version of the new
+one, it was a silent write against the vendor. One consumer fleet has **three kinds** in that state today.
+
+The same release fixes **two defects in how a declared `totalItemsPath` was read**, both found after the
+removal above had merged and both reaching the identical outcome — a truncated collection reported as
+complete — by arithmetic rather than by a rule. Neither needs a declaration change.
+
+### The short-page rule is removed, not repaired (issue 1242, PR #1244)
+
+`hasMore` used to end a walk with `Exhausted` when a page held fewer items than `request.pageSize`:
+
+```go
+if len(page.Items) < p.config.Request.PageSize { return Exhausted, nil }
+```
+
+That compares against **what the client asked for**. A server that caps page size below the request — a
+documented maximum of 100 against a requested 200 is ordinary — returns short pages all the way through, so
+the walk ended on page one and the findby reported the collection complete.
+
+**A short page is undecidable from one response.** 50 items against a request for 100 fits a 50-item
+collection and a server capped at 50 equally well. There is no better guess available, so the rule is gone
+rather than fixed: with no declared signal `hasMore` returns `Indeterminate` with an error, and
+`NewPaginator` refuses to build the paginator at all. No verdict is derived from an item count anywhere in
+the strategy. This follows the principle the package's own `doc.go` opens with — *never convert "I could not
+tell" into "no"* — which the removed rule contradicted.
+
+Two independent vendor measurements, both made on 2026-12-08, say a declared signal is sufficient rather
+than merely safer: one fleet exposes a total count on **43 of 43** paginable endpoints, and GitHub clamps
+`per_page=200` to 100 items while still sending `Link: ...rel="next"` (controls at 100 and 50; the next URL
+echoes the effective size). Probing one page beyond the apparent end was considered and not chosen.
+
+### `absentMeans` declares what a missing header means
+
+Some servers send the end-signal header only while another page exists, and omit it entirely on a
+single-page result. Measured on 2026-12-08 against this repository's own labels endpoint: 15 labels at
+`per_page=100` return **HTTP 200 with no `Link` header at all**, while the same endpoint at `per_page=1`
+returns `Link` carrying `rel="next"` — so the absence is the signal, and it is not an error. An author
+therefore has three states to tell apart, and `pageNumber.response.header.absentMeans` is how they say which:
+
+| value | an absent header means |
+|---|---|
+| `indeterminate` (**default**) | an error. The walk reports that it could not tell |
+| `lastPage` | this was the last page |
+
+`lastPage` has a failure mode that belongs to whoever declares it, and the field's own documentation says so:
+an intermediary that strips the header from page one of a multi-page collection makes the walk report the
+collection complete. That is narrower than the rule removed above — which needed no declaration and applied
+everywhere — but it is the same class of silent truncation, which is why the default is the other value.
+
+**`absentMeans` is pruned silently by an older CRD.** The field has no `additionalProperties` guard above it
+and the CRD does not preserve unknown fields, so applying a RestDefinition that carries it against a
+pre-1.14.0 CRD drops it without an error and `kubectl` reports success. A provider that needs
+`absentMeans: lastPage` must install this release's `oasgen-provider-crds` chart first; against the older
+CRD the walk will treat every single-page result as indeterminate. For a GitHub-backed provider that is not
+an edge case: by the measurement above, **every** collection that fits in one page arrives with no header.
+
+### `totalItemsPath` is read against items received, and a page count posing as a total is probed
+
+**A declared total was compared against the page size that was requested** (issue 1252, PR #1253). The
+verdict was `pagesFetched * request.pageSize >= total`, which measures what the client asked for, not what
+the server sent. Reproduced as a unit test with parameters from a consumer's measured clamp table
+(2026-11-06), one 1175-item collection, all seven rows: **a requested page size of 100 served as 50**,
+with the next link still set. After 12 pages the arithmetic reads
+`1200 >= 1175` and ends the walk, having read **600 of 1175 items**; it should read all 1175 and stop on
+page 24. Two controls in the same test complete correctly — a declared 50 served as 50, and no declared
+size at all — which is why the branch looked right for as long as it did. The fix accumulates the items
+actually received and compares the declared total against that. `request.pageSize` is now read in exactly
+two places, both of them building the request; **no verdict in the strategy consults it.**
+
+> This is issue 1242's own error, re-imported one branch over. The removed rule trusted a short page to be
+> the server's last word; this arithmetic trusted the requested size to describe what arrived. Deleting the
+> rule deleted the two lines that stated the belief *as a rule* and left the branch that stated it *as
+> arithmetic*, where it reads as plumbing rather than as an assumption.
+
+**A total that is really a page count is probed, not believed** (issue 1248, PR #1250). A vendor whose
+`totalItemsPath` field holds a number of *pages* is indistinguishable from an honest total at the moment
+the first page arrives: `total: 3` over a 3-item collection and `total: 3` meaning three pages are the
+same response. So the walk no longer decides from that response. When the declared total equals the number
+of items read on the first page, it fetches **one more page** and lets the server separate the two cases:
+
+| page two | verdict |
+|---|---|
+| empty | the total was honest — `Exhausted` |
+| non-empty | the total was a page count — `Indeterminate`, with an error naming both numbers |
+
+The cost is one extra request, at most once per walk, and only when that equality holds. It replaces a
+guess with a question, which is the same move as removing the short-page rule: the strategy asks the server
+rather than inferring from a count it already holds.
+
+> `Note (2026-12-08)` the guard as first merged also required the first page to be **full**, which quietly
+> re-imported the defect above — on a clamping vendor a page is never full, so the guard could not fire
+> there at all. That term is gone, in the same release. Both commits ship in 1.14.0, so no release ever
+> carried the narrower form.
+>
+> With it gone the probe fires on exactly one condition: **the declared total equals the first page's item
+> count**, which is to say the whole collection fits in its first page. That is the ordinary
+> small-collection case, so a short first page whose length equals its declared total now costs one request
+> where it previously cost none. It is **not** weighted toward clamping vendors — a smaller effective page
+> means fewer collections fit in one page, so the probe fires there for a narrower band of sizes, not a
+> wider one. An empty first page is never probed: a total of zero and no items agree.
+>
+> **If your collections are all small, every walk gains a request.** One fleet measured its own collection
+> sizes against this condition on 2026-12-08: every collection but one holds **six objects or fewer**
+> against a 50-item page, so the probe would fire on all **36** of its kinds and — its totals being honest
+> — come back negative every time, while never firing on the one large collection where the clamp above
+> actually bites. The cost is one request per walk, not per page, and it buys the conversion of a silent
+> truncation into a loud error. Whether that trade should be narrowed by a declaration is issue 1255.
+
+### Generation warns before anything is deployed
+
+A new non-fatal warning, code **`PageNumberWithoutEndSignal`**, at `spec.resource.verbsDescription[i]`, on
+the coded-warning channel added in 1.13.0. It fires on every verb declaring `pageNumber` with no
+`response.header` and no `response.body`, and it names both remedies, `absentMeans` included. The kind still
+generates; only that verb is unusable.
+
+This exists because admission cannot catch the case — see below — so generation is the earliest place an
+author can hear about it.
+
+### One admission tightening, and one that was deliberately not made
+
+`pageNumber.response`, **when present**, must now declare exactly one of `header`/`body`. Before this release
+it had to declare at most one, so a `response:` key with nothing under it was admitted and then had no signal
+to read:
+
+```
+before   rule: '!(has(self.header) && has(self.body))'     message: declare at most one of header or body
+after    rule: has(self.header) != has(self.body)          message: declare exactly one of header or body
+```
+
+> `Note (2026-12-08)` PR #1244's own description said "**No admission change.** `response` stays optional in
+> the schema. The existing `has(self.header) != has(self.body)` rule is kept" — wrong twice, and wrong in the
+> same direction each time: the rule was not that before, and it was not kept. I repeated "no admission
+> change" to three sessions that were writing upgrade notes from it. The tightening is the better design and
+> was always intended — the message was rewritten in the same edit and `pagination_cel_test.go` asserts the
+> empty block is refused — so only the description was wrong. Reverting the rule to its pre-release form in
+> the generated CRD and re-running that test fails on exactly that assertion, which is how the row below was
+> measured rather than reasoned.
+
+| stored shape | before | after |
+|---|---|---|
+| no `response` key at all | admitted | **admitted**, unchanged |
+| `response` with a header **or** a body signal | admitted | admitted |
+| `response:` present with neither | admitted | **refused**, on update as well as create |
+
+The third row is reachable only by hand-authoring the key with nothing beneath it, and a CEL rule on a
+present object evaluates on **every** write, so such an object fails its next update after the CRD chart
+upgrade. If you hold `pageNumber` RestDefinitions, that is the shape to grep for before upgrading.
+
+**`response` itself stays optional, and that is not an oversight.** Making it required would fail every
+update of an already-stored RestDefinition, so a chart carrying a bare `request.pageSize` could not be
+upgraded at all. A ratcheting transition rule (`optionalOldSelf`, stable since Kubernetes v1.33) was the
+other candidate and cannot be written here: `verbsDescription` is an atomic list, and the apiserver refuses
+a CRD whose transition rule sits on an uncorrelatable portion of the schema. A plain `oldSelf` rule would
+have been worse than both, because it is skipped on CREATE and would have admitted brand-new bad
+declarations while refusing old ones. So enforcement is the generation warning plus the controller's
+construction guard, and the stored-definition case is caught loudly at reconcile rather than quietly at
+admission.
+
+### What this asks of a consumer
+
+1. Declare `pagination.pageNumber.response.header` (for example `Link` matching `rel="next"`) or
+   `.response.body` (`totalPagesPath` or `totalItemsPath`) on every `pageNumber` findby.
+2. If the vendor omits the header on a single-page result, add `absentMeans: lastPage` and accept the proxy
+   failure mode stated above.
+3. Move the `oasgen-provider-crds` pin, the `oasgen-provider` pin and your own provider's release **in one
+   Installer edit**. Between the controller upgrade and your RestDefinition change, an affected findby's
+   Observe is refused — loudly, and it retries, so the window costs reconcile attempts rather than data, but
+   it is a window.
+4. A vendor offering **neither** a header nor a body signal cannot use `pageNumber`. That is a real gap and
+   not a configuration problem; the strategies that would cover it are issues 1240 and 1246.
+5. If you declare `totalItemsPath` against a vendor whose total is a page count, the findby now **fails
+   loudly** where it previously truncated silently. Nothing to change in advance — the error names the
+   declared total and the first page's length, which is enough to tell which it is.
+
+> `Known issue (2026-12-08, issue 1240)` the **offset + limit** gap recorded against 1.13.0 is still open and
+> unchanged by this release. The strategy is being built now, and its stop rule was settled today: `response`
+> will require exactly one of a body signal or an explicit `endsOnEmptyPage: true`. The second exists because
+> one measured fleet has an endpoint with no total, no `hasMore`, no next link and no token header, confirmed
+> with a positive control — requiring a body signal would strand it. Ending on an empty page is sound against
+> a **limit** clamp, which returns fewer items but never zero while items remain, and unsound against a
+> vendor that caps the **offset** window, where an empty page past the window with items still beyond it
+> reads as the end. Making it a declaration puts that assumption on the record, as `absentMeans: lastPage`
+> does. A declared `totalItemsPath` will also get the sanity check `pageNumber` now carries, described
+> above: a total equal to the first page's length is probed rather than believed, because a page count and
+> an honest total are the same response.
+
+> `Correction (2026-12-08)` the issue-1240 note above originally ended "**`pageNumber`'s existing
+> `totalItemsPath` has that same exposure in this release, with no guard.**" It was true when written and
+> false by the time the release was cut: PR #1250 added the guard and PR #1253 widened it, both in 1.14.0.
+> The sentence is corrected rather than deleted because three sessions were told the exposure was shipping
+> unguarded, and one of them was writing an upgrade note from it.
+
+> `Known issue (2026-12-08, issue 1245)` a pagination body path containing a `[?key=value]` predicate is
+> accepted by the shared path parser and then **silently loses the predicate**: `ParsePath` flattens it to a
+> literal segment and the resolver is apimachinery's `NestedFieldNoCopy`, not this repo's own
+> predicate-aware traversal — which the field's documentation nonetheless promises by saying paths use the
+> same dialect as `async.poll.statusPath` and `fieldMapping`'s `inCustomResource`.
+
 ## 2026-12-08 — 1.13.0
 
 **Every schema warning now carries its machine-readable code, two sibling warning messages gain a sentence,
