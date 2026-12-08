@@ -276,3 +276,95 @@ func TestWalkPaginatedPageNumberServerClampsPageSize(t *testing.T) {
 		t.Errorf("matched %v, want \"three\" -- the item on page 2", resp.ResponseBody)
 	}
 }
+
+// totalItemsServer serves fixed pages whose body carries a declared total, counting every request. It is
+// the walk-level view of issue 1248: the declared total is the only end signal, and the request count
+// shows whether the probe was spent.
+func totalItemsServer(t *testing.T, declaredTotal int, pages [][]string, requests *int) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*requests++
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		items := []string{}
+		if page >= 1 && page <= len(pages) {
+			items = pages[page-1]
+		}
+		body := `{"total_count": ` + strconv.Itoa(declaredTotal) + `, "items": [`
+		for i, name := range items {
+			if i > 0 {
+				body += ","
+			}
+			body += fmt.Sprintf(`{"id": "%s", "name": "%s"}`, name, name)
+		}
+		body += `]}`
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintln(w, body)
+	}))
+}
+
+func totalItemsVerb(pageSize, maxPages int) *getter.VerbsDescription {
+	v := pageNumberVerb(maxPages)
+	v.Pagination.PageNumber.Request.PageSize = pageSize
+	v.Pagination.PageNumber.Response = &getter.PageNumberResponse{
+		Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+	}
+	return v
+}
+
+// TestWalkPaginatedPageNumberPerPageTotalIsNotACompleteCollection: a per-page count equal to the first
+// page's length must not end the walk as not-found (issue 1248).
+func TestWalkPaginatedPageNumberPerPageTotalIsNotACompleteCollection(t *testing.T) {
+	requests := 0
+	server := totalItemsServer(t, 2, [][]string{{"one", "two"}, {"three"}}, &requests)
+	defer server.Close()
+	client := pagedClient(t, server.URL, "three")
+
+	_, err := client.FindBy(context.Background(), server.Client(), "/items",
+		&RequestConfiguration{Method: http.MethodGet}, totalItemsVerb(2, 10))
+	if err != nil {
+		t.Fatalf("the match is on page 2 and should have been found: %v", err)
+	}
+
+	requests = 0
+	client = pagedClient(t, server.URL, "absent")
+	_, err = client.FindBy(context.Background(), server.Client(), "/items",
+		&RequestConfiguration{Method: http.MethodGet}, totalItemsVerb(2, 10))
+	var se *StatusError
+	if err == nil || errors.As(err, &se) {
+		t.Fatalf("want a non-404 error naming the contradiction, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "page count") || requests != 2 {
+		t.Errorf("want the page-count error after exactly 2 requests, got %d requests: %v", requests, err)
+	}
+}
+
+// TestWalkPaginatedPageNumberHonestTotalCostsOneProbeOnlyWhenAmbiguous: a short first page with a
+// matching total is complete with NO second request; a full one with an honest total spends one probe.
+func TestWalkPaginatedPageNumberHonestTotalCostsOneProbeOnlyWhenAmbiguous(t *testing.T) {
+	cases := []struct {
+		name         string
+		pageSize     int
+		wantRequests int
+	}{
+		{"short first page, no probe", 10, 1},
+		{"full first page, one probe that comes back empty", 2, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			server := totalItemsServer(t, 2, [][]string{{"one", "two"}}, &requests)
+			defer server.Close()
+			client := pagedClient(t, server.URL, "absent")
+
+			_, err := client.FindBy(context.Background(), server.Client(), "/items",
+				&RequestConfiguration{Method: http.MethodGet}, totalItemsVerb(tc.pageSize, 10))
+			var se *StatusError
+			if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound || !se.Synthesised {
+				t.Fatalf("an honest total must end in a synthesised 404, got %v", err)
+			}
+			if requests != tc.wantRequests {
+				t.Errorf("requests = %d, want %d", requests, tc.wantRequests)
+			}
+		})
+	}
+}

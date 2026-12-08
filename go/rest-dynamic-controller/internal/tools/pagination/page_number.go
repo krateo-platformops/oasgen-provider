@@ -24,7 +24,11 @@ type pageNumberPaginator struct {
 	config *getter.PageNumberConfig
 	// page is the number to send on the NEXT request.
 	page int
+	// suspect is set when a full first page declared a total equal to its own length.
+	suspect *totalSuspicion
 }
+
+type totalSuspicion struct{ total, firstPage int }
 
 // NewPageNumberPaginator creates a paginator for the pageNumber strategy.
 func NewPageNumberPaginator(config *getter.PageNumberConfig) Paginator {
@@ -34,6 +38,7 @@ func NewPageNumberPaginator(config *getter.PageNumberConfig) Paginator {
 // Init resets the paginator to the first page of a new walk.
 func (p *pageNumberPaginator) Init() {
 	p.page = p.config.Request.StartPage
+	p.suspect = nil
 }
 
 // UpdateRequest sets the page number, and the page size when one is declared.
@@ -81,6 +86,17 @@ func (p *pageNumberPaginator) Next(page Page) (PageResult, error) {
 	// Another page exists. May we go and get it?
 	pagesFetched := page.Index + 1
 	if pagesFetched >= p.config.MaxPages {
+		if s := p.suspect; s != nil {
+			// The probe was what asked for another page, and the bound refuses it. Say both, so raising
+			// maxPages is not the first of two debugging rounds for one defect.
+			p.suspect = nil
+			return Indeterminate, fmt.Errorf(
+				"pageNumber: stopped after the configured maxPages=%d before the probe page could be read; the declared "+
+					"total of %d equals the first page's %d items, which is also what a per-page count looks like, so "+
+					"whether totalItemsPath is a collection size or a page count is unresolved -- raise maxPages, and "+
+					"check that totalItemsPath holds the size of the whole collection; this is NOT a conclusion that "+
+					"the resource is absent", p.config.MaxPages, s.total, s.firstPage)
+		}
 		return Indeterminate, fmt.Errorf(
 			"pageNumber: stopped after the configured maxPages=%d; more pages exist but were not scanned, "+
 				"so this is NOT a conclusion that the resource is absent -- raise maxPages or narrow the search",
@@ -98,6 +114,17 @@ func (p *pageNumberPaginator) Next(page Page) (PageResult, error) {
 // author said "this is how you will know when to stop"; if that signal is not there, the honest answer
 // is that we do not know -- not that the collection ended.
 func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
+	if s := p.suspect; s != nil {
+		p.suspect = nil
+		if len(page.Items) > 0 {
+			return Indeterminate, fmt.Errorf(
+				"pageNumber: totalItemsPath declared a total of %d and the first page held %d items, but the next page "+
+					"was non-empty, so the declared total is a page count, not a collection size; it cannot be used to "+
+					"end the walk -- declare a field that holds the size of the whole collection, or use a header signal",
+				s.total, s.firstPage)
+		}
+		return Exhausted, nil
+	}
 	resp := p.config.Response
 
 	// No response block: there is no end signal, and none is invented. A page holding fewer items than
@@ -154,11 +181,34 @@ func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
 	}
 
 	// totalItems: pages are derived, so a page size is required to derive them.
+	//
+	// One shape is ambiguous: a FULL first page whose length equals the declared total. Read as a
+	// collection size it means "complete"; read as a per-page count (a vendor whose `count` is the length
+	// of the page it arrives in) it means nothing, and concluding Exhausted would end the walk after one
+	// page and let the reconciler create a duplicate (issue 1248). The author's schema cannot tell the two
+	// apart, so this is resolved by measurement: return MorePages and remember the suspicion; the NEXT
+	// call sees page two. Non-empty page two contradicts the total (Indeterminate, naming the
+	// declaration); empty confirms it (Exhausted).
+	//
+	// The page must be FULL because a short first page whose total matches it (15 items, total 15, size
+	// 100) is a correct, complete reading: a per-page count on a short page is indistinguishable from the
+	// truth and also harmless, so no request is spent and nothing is refused. The page must be the FIRST
+	// because only there does "total equals this page" imply "total equals the walk so far".
+	//
+	// Probing is right here although #1244 rejected it: there a probe would have replaced a MISSING
+	// declaration on every walk; here a declaration exists and contradicts itself, and the probe resolves
+	// that one contradiction. It costs one request only on a walk that matched nothing on page one -- the
+	// walk that was about to return not-found, whose wrong answer is a duplicate. The probe page counts
+	// against maxPages like any other page.
 	size := p.config.Request.PageSize
 	if size <= 0 {
 		return Indeterminate, fmt.Errorf(
 			"pageNumber: totalItemsPath is declared but request.pageSize is not set, so the number of pages " +
 				"cannot be derived from the number of items")
+	}
+	if page.Index == 0 && len(page.Items) == size && total == len(page.Items) {
+		p.suspect = &totalSuspicion{total: total, firstPage: len(page.Items)}
+		return MorePages, nil
 	}
 	if pagesFetched*size >= total {
 		return Exhausted, nil
