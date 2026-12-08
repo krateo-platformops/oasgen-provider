@@ -115,6 +115,11 @@ func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
 			return Indeterminate, fmt.Errorf("pageNumber: header signal %q declared but there is no response to read it from", resp.Header.Name)
 		}
 		raw := page.Response.Header.Values(resp.Header.Name)
+		if len(raw) == 0 && resp.Header.AbsentMeans == getter.AbsentMeansLastPage {
+			// The author declared that this server omits the header on the final (or only) page. The
+			// verdict comes from the header NOT being sent, never from an item count.
+			return Exhausted, nil
+		}
 		if len(raw) == 0 {
 			// Header absent. Unlike a continuation token -- whose absence IS the end signal by design --
 			// this header was declared as the way to recognise "more pages exist", and a declared source

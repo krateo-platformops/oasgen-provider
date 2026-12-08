@@ -227,6 +227,34 @@ walk with no author maxPages is bounded HERE AND NOWHERE ELSE, and four live kin
 	}
 }
 
+// TestWalkPaginatedPageNumberAbsentHeaderLastPage is the single-page shape of a server that sends the
+// Link header only while another page exists. With absentMeans lastPage a complete scan is a
+// Synthesised 404; with the default, the same response is "could not determine", never absence.
+func TestWalkPaginatedPageNumberAbsentHeaderLastPage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintln(w, `{"items": [{"id": "a", "name": "a"}]}`)
+	}))
+	defer server.Close()
+
+	for _, tc := range []struct {
+		absentMeans string
+		wantSynth   bool
+	}{{"lastPage", true}, {"", false}, {"indeterminate", false}} {
+		client := pagedClient(t, server.URL, "absent")
+		verb := pageNumberVerb(10)
+		verb.Pagination.PageNumber.Response.Header.AbsentMeans = tc.absentMeans
+
+		_, err := client.FindBy(context.Background(), server.Client(), "/items",
+			&RequestConfiguration{Method: http.MethodGet}, verb)
+		var se *StatusError
+		got := errors.As(err, &se) && se.StatusCode == http.StatusNotFound && se.Synthesised
+		if got != tc.wantSynth {
+			t.Errorf("absentMeans=%q: synthesised not-found=%v want %v (err=%v)", tc.absentMeans, got, tc.wantSynth, err)
+		}
+	}
+}
+
 // TestWalkPaginatedPageNumberServerClampsPageSize is issue 1242. The author asks for 100 per page, the
 // server caps at 2, so EVERY page is "short" against the request. Under the removed short-page rule the
 // walk ended on page one and reported the collection complete; the declared Link header sees the next

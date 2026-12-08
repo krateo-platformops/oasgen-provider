@@ -71,6 +71,13 @@ func TestPageNumberNeverConcludesAbsenceFromAMissingSignal(t *testing.T) {
 			page: Page{Response: headerResp("Content-Type", "application/json"), Items: items(2)},
 		},
 		{
+			name: "absentMeans indeterminate (explicit) keeps an absent header an error",
+			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
+				Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`, AbsentMeans: "indeterminate"},
+			}),
+			page: Page{Response: headerResp("Content-Type", "application/json"), Items: items(2)},
+		},
+		{
 			name: "declared header signal but no response at all",
 			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
 				Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`},
@@ -265,6 +272,24 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 			}),
 			page: Page{Body: []byte(`{"total_count":0}`), Items: nil},
 			want: Exhausted,
+		},
+		{
+			// absentMeans: lastPage turns an absent header into the ending the author declared. The page is
+			// FULL (5 of 5) so the verdict cannot be coming from a count.
+			name: "absentMeans lastPage: absent header is the last page",
+			cfg: pageNumberCfg(10, 5, &getter.PageNumberResponse{
+				Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`, AbsentMeans: getter.AbsentMeansLastPage},
+			}),
+			page: Page{Response: headerResp("Content-Type", "application/json"), Items: items(5)},
+			want: Exhausted,
+		},
+		{
+			name: "absentMeans lastPage: a present header with rel=next still means more",
+			cfg: pageNumberCfg(10, 5, &getter.PageNumberResponse{
+				Header: &getter.PageNumberHeaderSignal{Name: "Link", Matches: `rel="next"`, AbsentMeans: getter.AbsentMeansLastPage},
+			}),
+			page: Page{Response: headerResp("Link", `<x?page=2>; rel="next"`), Items: items(1)},
+			want: MorePages,
 		},
 		{
 			// Negative control for the removal of the short-page rule: a short page is still Exhausted

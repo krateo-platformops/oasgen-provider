@@ -192,6 +192,18 @@ func TestPageNumberBodySignalCELAdmission(t *testing.T) {
 			"an empty response block was admitted; a pageNumber walk with no end signal cannot tell a clamped page from the last one")
 	})
 
+	t.Run("header with absentMeans lastPage is admissible, and the enum is closed", func(t *testing.T) {
+		rules := rulesOf(t, pnResp)
+		lastPage := map[string]any{"name": "Link", "matches": `rel="next"`, "absentMeans": "lastPage"}
+		require.Empty(t, evalRules(t, rules, map[string]any{"header": lastPage}))
+
+		absent := pnResp["properties"].(map[string]any)["header"].(map[string]any)["properties"].(map[string]any)["absentMeans"].(map[string]any)
+		require.ElementsMatch(t, []any{"lastPage", "indeterminate"}, absent["enum"],
+			"absentMeans must admit exactly the two readings; a typo must be refused at admission")
+		require.Equal(t, "indeterminate", absent["default"],
+			"the default must be the safe reading: lastPage is a deliberate declaration, never an accident")
+	})
+
 	t.Run("response is required", func(t *testing.T) {
 		pn := pag["properties"].(map[string]any)["pageNumber"].(map[string]any)
 		required, _ := pn["required"].([]any)

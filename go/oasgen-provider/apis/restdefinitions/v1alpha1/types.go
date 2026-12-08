@@ -114,6 +114,22 @@ type PageNumberHeaderSignal struct {
 	// Matches is a substring whose PRESENCE means another page exists, e.g. `rel="next"`.
 	// +required
 	Matches string `json:"matches"`
+	// AbsentMeans declares what a response WITHOUT this header means. Some servers send the header only
+	// while another page exists, or omit it entirely on a single-page result, so the author has three
+	// states to tell apart: no header means exactly one page, a header carrying Matches means more, a
+	// header without it means the end.
+	//
+	// "indeterminate" (the default): an absent header is an error, never an ending; the walk reports that
+	// it could not tell. "lastPage": an absent header is the last page.
+	//
+	// "lastPage" has a failure mode that is yours to weigh: if an intermediary (a proxy, a gateway)
+	// strips the header from page one of a multi-page collection, the walk reports the collection
+	// complete -- a silent truncation reachable by declaration. It is narrower than a rule that needs no
+	// declaration at all, but it is the same class, which is why the default is "indeterminate".
+	// +kubebuilder:validation:Enum=lastPage;indeterminate
+	// +kubebuilder:default=indeterminate
+	// +optional
+	AbsentMeans string `json:"absentMeans,omitempty"`
 }
 
 // PageNumberBodySignal reads a total from the body and compares it against progress so far.

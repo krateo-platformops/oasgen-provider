@@ -1888,6 +1888,27 @@ rel="next". Covers GitHub, GitLab and Jira without the engine knowing any of the
           Name of the header, e.g. "Link".<br/>
         </td>
         <td>true</td>
+      </tr><tr>
+        <td><b>absentMeans</b></td>
+        <td>enum</td>
+        <td>
+          AbsentMeans declares what a response WITHOUT this header means. Some servers send the header only
+while another page exists, or omit it entirely on a single-page result, so the author has three
+states to tell apart: no header means exactly one page, a header carrying Matches means more, a
+header without it means the end.
+
+"indeterminate" (the default): an absent header is an error, never an ending; the walk reports that
+it could not tell. "lastPage": an absent header is the last page.
+
+"lastPage" has a failure mode that is yours to weigh: if an intermediary (a proxy, a gateway)
+strips the header from page one of a multi-page collection, the walk reports the collection
+complete -- a silent truncation reachable by declaration. It is narrower than a rule that needs no
+declaration at all, but it is the same class, which is why the default is "indeterminate".<br/>
+          <br/>
+            <i>Enum</i>: lastPage, indeterminate<br/>
+            <i>Default</i>: indeterminate<br/>
+        </td>
+        <td>false</td>
       </tr></tbody>
 </table>
 
@@ -2988,6 +3009,27 @@ rel="next". Covers GitHub, GitLab and Jira without the engine knowing any of the
           Name of the header, e.g. "Link".<br/>
         </td>
         <td>true</td>
+      </tr><tr>
+        <td><b>absentMeans</b></td>
+        <td>enum</td>
+        <td>
+          AbsentMeans declares what a response WITHOUT this header means. Some servers send the header only
+while another page exists, or omit it entirely on a single-page result, so the author has three
+states to tell apart: no header means exactly one page, a header carrying Matches means more, a
+header without it means the end.
+
+"indeterminate" (the default): an absent header is an error, never an ending; the walk reports that
+it could not tell. "lastPage": an absent header is the last page.
+
+"lastPage" has a failure mode that is yours to weigh: if an intermediary (a proxy, a gateway)
+strips the header from page one of a multi-page collection, the walk reports the collection
+complete -- a silent truncation reachable by declaration. It is narrower than a rule that needs no
+declaration at all, but it is the same class, which is why the default is "indeterminate".<br/>
+          <br/>
+            <i>Enum</i>: lastPage, indeterminate<br/>
+            <i>Default</i>: indeterminate<br/>
+        </td>
+        <td>false</td>
       </tr></tbody>
 </table>
 

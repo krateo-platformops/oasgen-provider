@@ -130,7 +130,14 @@ type PageNumberHeaderSignal struct {
 	Name string `json:"name"`
 	// Matches is a substring whose presence means another page exists, e.g. `rel="next"`.
 	Matches string `json:"matches"`
+	// AbsentMeans says what an ABSENT header means: "lastPage" or "indeterminate" (the default,
+	// also what an empty value means).
+	AbsentMeans string `json:"absentMeans,omitempty"`
 }
+
+// AbsentMeansLastPage is the AbsentMeans value declaring that a response without the header is the
+// last page of the collection.
+const AbsentMeansLastPage = "lastPage"
 
 // PageNumberBodySignal reads a total from the body and compares it against progress so far.
 type PageNumberBodySignal struct {
