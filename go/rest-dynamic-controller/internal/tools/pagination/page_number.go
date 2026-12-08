@@ -124,11 +124,11 @@ func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
 	if s := p.suspect; s != nil {
 		p.suspect = nil
 		if len(page.Items) > 0 {
-			return Indeterminate, fmt.Errorf(
+			return Indeterminate, &DeclarationError{Err: fmt.Errorf(
 				"pageNumber: totalItemsPath declared a total of %d and the first page held %d items, but the next page "+
 					"was non-empty, so the declared total is a page count, not a collection size; it cannot be used to "+
 					"end the walk -- declare a field that holds the size of the whole collection, or use a header signal",
-				s.total, s.firstPage)
+				s.total, s.firstPage)}
 		}
 		return Exhausted, nil
 	}
@@ -139,9 +139,9 @@ func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
 	// request returns short pages all the way through. NewPaginator refuses this configuration; the
 	// case is still judged here so a paginator built directly can never turn a length into an ending.
 	if resp == nil || (resp.Header == nil && resp.Body == nil) {
-		return Indeterminate, fmt.Errorf(
+		return Indeterminate, &DeclarationError{Err: fmt.Errorf(
 			"pageNumber: no response signal declared, so whether more pages exist cannot be determined; " +
-				"declare response.header or response.body -- an item count is not an end signal")
+				"declare response.header or response.body -- an item count is not an end signal")}
 	}
 
 	if resp.Header != nil {
@@ -233,7 +233,7 @@ func (p *pageNumberPaginator) readTotal(page Page) (int, PageResult, error) {
 		path = body.TotalItemsPath
 	}
 	if path == "" {
-		return 0, Indeterminate, fmt.Errorf("pageNumber: response.body declares neither totalPagesPath nor totalItemsPath")
+		return 0, Indeterminate, &DeclarationError{Err: fmt.Errorf("pageNumber: response.body declares neither totalPagesPath nor totalItemsPath")}
 	}
 
 	v := ResponseValue{In: "body", Path: path}

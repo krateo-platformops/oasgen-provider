@@ -20,6 +20,7 @@ import (
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/fieldmapping"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/hostpolicy"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/pagination"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/pathparsing"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/snowplow"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
@@ -99,6 +100,10 @@ const (
 	// match on a resource whose create is its only write verb, so the runtime -- which queues a Create
 	// only on !ResourceExists -- can never issue it. Nothing is failing, so this surfaces nowhere else.
 	reasonCreateUnreachable event.Reason = "CreateUnreachableForActionOnlyKind"
+
+	// reasonPaginationNotWalkable is the Warning event for a findby refused over its pagination
+	// declaration (issue 1251). Same string as the condition reason, so one search finds both.
+	reasonPaginationNotWalkable event.Reason = "PaginationNotWalkable"
 )
 
 func NewHandler(cfg *rest.Config, log logging.Logger, swg getter.Getter, pluralizer pluralizer.PluralizerInterface, prettyJSONDebug bool, hostPolicyCfg hostpolicy.Config) controller.ExternalClient {
@@ -632,6 +637,9 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		if err != nil {
 			log.Error(err, "Performing REST call")
 			logVendorBody(log, "findby", mg, err)
+			if pagination.IsDeclarationError(err) {
+				return controller.ExternalObservation{}, h.observePaginationNotWalkable(ctx, mg, err, log)
+			}
 			return controller.ExternalObservation{}, h.observeAuthorizationDenied(ctx, mg, "findby", err, log)
 		}
 
@@ -1450,6 +1458,47 @@ func (h *handler) observeAuthorizationDenied(ctx context.Context, mg *unstructur
 	// object handleObserve writes Synced onto is a fresh re-fetch from the apiserver, so a condition set in
 	// memory and never written would simply be absent, with Ready showing whatever was in etcd and nothing
 	// erroring or logging. Persist-then-wrap; neither half works alone.
+	return controller.ReadyAssessed(err)
+}
+
+// observePaginationNotWalkable classifies a findby refused because its pagination DECLARATION is
+// unusable (issue 1251), the way observeAuthorizationDenied classifies a permanent authorisation refusal:
+// persist Ready=False with a specific reason, then wrap the error in ReadyAssessed so the runtime keeps it.
+//
+// Without this, unstructured-runtime's handleObserve writes Ready=Unknown/ObserveFailed, which
+// core-provider's rollup buckets as CONVERGING, so a declaration that refuses identically on every pass
+// presents as an install still in progress, indefinitely.
+//
+// THE CALLER DECIDES WHAT QUALIFIES, by pagination.IsDeclarationError and not by the Indeterminate verdict:
+// a header absent from one response and an exhausted maxPages are Indeterminate too, but they can differ on
+// the next pass, and telling an operator to edit a correct declaration is worse than ObserveFailed.
+//
+// STILL RETURNS AN ERROR, for the reason given at observeAuthorizationDenied: a nil from Observe means
+// "does not exist" and would dispatch a create. Synced=False/ReconcileError is the runtime's and is
+// unchanged: ReadyAssessed leaves Synced alone.
+//
+// Persist-then-wrap, both halves: the object handleObserve writes Synced onto is a re-fetch, so a condition
+// held only in memory would be absent. A failed persist falls back to the bare error, which is the safe
+// reading (ObserveFailed claims nothing specific); a CONFLICT is returned as the conflict, so it requeues.
+func (h *handler) observePaginationNotWalkable(ctx context.Context, mg *unstructured.Unstructured, err error, log logging.Logger) error {
+	if serr := unstructuredtools.SetConditions(mg, customcondition.PaginationNotWalkable(err.Error())); serr != nil {
+		log.Error(serr, "Setting condition")
+		return err
+	}
+	h.eventRecorder.Event(mg, event.Warning(reasonPaginationNotWalkable, "Observe", err))
+	log.Info("Findby refused: its pagination declaration is invalid and only a RestDefinition edit clears it",
+		"kind", mg.GetKind(), "name", mg.GetName(), "error", err.Error())
+	// DELIBERATELY tools.UpdateStatus, NOT updateStatusRetrying: see stopOnAuthorizationDenied.
+	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
+		Pluralizer:    h.pluralizer,
+		DynamicClient: h.dynamicClient,
+	}); uerr != nil {
+		if apierrors.IsConflict(uerr) {
+			return uerr
+		}
+		log.Error(uerr, "Updating status")
+		return err
+	}
 	return controller.ReadyAssessed(err)
 }
 

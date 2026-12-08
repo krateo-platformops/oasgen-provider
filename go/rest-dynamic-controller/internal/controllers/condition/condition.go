@@ -72,6 +72,17 @@ const (
 	// Distinct from a 401, which is deliberately NOT in this family: a 401 is what a credential being
 	// rotated under us looks like, and retrying it is how rotation is tolerated (#313).
 	ReasonAuthorizationDenied string = "AuthorizationDenied"
+
+	// ReasonPaginationNotWalkable is set when a findby is refused because its pagination block is
+	// misdeclared (issue 1251): no end signal, or a total that is a page count rather than a collection
+	// size. It is a fact about the RestDefinition, so only an edit to it clears it (clearsBy: spec).
+	//
+	// NOT written for a walk outcome -- a declared header absent from one response, maxPages exhausted --
+	// which a later pass may not repeat. See pagination.DeclarationError for the line.
+	//
+	// THE NAME describes a situation, not a verdict, like the other reasons here; it also fits the
+	// page-count contradiction, where each field is valid and only the pair disagrees.
+	ReasonPaginationNotWalkable string = "PaginationNotWalkable"
 	// ReasonCreateFailed and ReasonUpdateFailed say the verb was attempted and failed in a way that
 	// retrying cannot change -- today, an endpoint the host policy refuses, which no reconcile will
 	// permit until an operator edits the allowlist or the document.
@@ -300,6 +311,28 @@ func CreateUnreachable(detail string) metav1.Condition {
 		LastTransitionTime: metav1.Now(),
 		Reason:             ReasonCreateUnreachable,
 		Message:            detail,
+	}
+}
+
+// PaginationNotWalkable returns Ready=False for a findby whose pagination declaration cannot be
+// used. detail is the paginator's own refusal, which names the field to edit; it is built from the
+// declaration alone and carries no vendor response text (#334).
+//
+// It exists because the alternative, left to unstructured-runtime, is Ready=Unknown/ObserveFailed, which a
+// composition rollup reads as converging: a declaration fault that no pass will clear presents as an
+// install still in progress, indefinitely.
+func PaginationNotWalkable(detail string) metav1.Condition {
+	msg := "the findby's pagination declaration cannot be used, so the search is refused rather than guessed"
+	if detail != "" {
+		msg = msg + ": " + strings.TrimRight(detail, ".")
+	}
+	msg = msg + ". THIS WILL NOT CLEAR ON ITS OWN: edit the RestDefinition's pagination block."
+	return metav1.Condition{
+		Type:               condition.TypeReady,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonPaginationNotWalkable,
+		Message:            msg,
 	}
 }
 

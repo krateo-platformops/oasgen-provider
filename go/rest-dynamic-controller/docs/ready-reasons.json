@@ -20,6 +20,7 @@
     "clearsBy": "Present if and only if status is not True, in both sections. Six values, anything else is rejected. controller: a later pass can clear it with nothing else changing (retries, backoff, convergence). spec: needs an edit to a Krateo object spec, this object or one it is defined by (a RestDefinition edit counts for a reason written on a generated CR); bumps metadata.generation. metadata: needs an edit to the object annotations or labels; does NOT bump metadata.generation. outside: needs a change outside Krateo objects (the remote API state, a credentials Secret content, network, DNS, cert, an external system permission). deliberate: the intended resting state, nothing should clear it. undetermined: the code that writes the reason does not settle it; every such row is named in _undetermined with its possible routes, in both directions.",
     "clearsBy: Unavailable": "controller. This is the step-2 semantics (converging). Unavailable was removed from plumbing's terminal table in v1.132.0 (plumbing#281); a plumbing older than that, such as v1.128.0, still lists it as terminal.",
     "clearsBy: DriftNotConverging": "spec. The constructor comment states the remedy is a declaration change (usually a responseTransform), and the controller stops issuing the update, so no later pass clears it.",
+    "clearsBy: PaginationNotWalkable": "spec. Written only for a pagination DECLARATION error (a block with no end signal, or a declared total that is a page count): the same declaration refuses identically on every pass, so only a RestDefinition edit clears it. NOT written for a header absent from one response or an exhausted maxPages, which a later pass may not repeat.",
     "clearsBy: CorrelationTokenMissing": "spec. Cleared only by someone setting the correlation spec field; the controller does not resolve it itself.",
     "clearsBy: UpdateBody*": "spec for the three non-True rows. The removed set empties only if the CR stops expressing those keys or the update schema gains them (a RestDefinition edit), and Inspected == 0 with the prune having run means a shape existed and the assembled body was empty, which is a spec state.",
     "clearsBy: reasons that appear on two types": "AuthorizationDenied is outside on both Ready and Synced; ReconcilePaused is Ready=True (no clearsBy) and Synced=False (deliberate), so they differ in status; CreateFailed and NoCreateVerbDeclared are undetermined on both types.",
@@ -310,6 +311,13 @@
       "status": "False",
       "writer": "rest-dynamic-controller",
       "clearsBy": "outside"
+    },
+    {
+      "reason": "PaginationNotWalkable",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "spec"
     },
     {
       "reason": "NoIdentifierRecorded",

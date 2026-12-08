@@ -32,6 +32,7 @@ func TestEveryReasonAppearsInTheDoc(t *testing.T) {
 		ReasonCreateRefusedPersistently,
 		ReasonCreateUnreachable,
 		ReasonAuthorizationDenied,
+		ReasonPaginationNotWalkable,
 		ReasonCreateFailed,
 		ReasonUpdateFailed,
 		ReasonNoIdentifierRecorded,

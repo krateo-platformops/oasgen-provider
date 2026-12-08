@@ -56,10 +56,10 @@ reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready r
   test needs them to compare against the code, and a cross-repo registry ignores them, so they are not
   counted twice under two writers.
 * `reasons` is **Ready-only by definition**: a consumer may reject any row in it whose `type` is not `Ready`
-  (16 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`, `RequestBodyAddressable`; 13 rows)
+  (17 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`, `RequestBodyAddressable`; 13 rows)
   lives in `_nonReadyRows` with the same key shape and its real `type`, so that a later schema version that
   admits non-Ready types is a move and not a rewrite. The census test reads both sections.
-* `clearsBy` is present if and only if `status != "True"` (25 rows across both sections). Six values, anything
+* `clearsBy` is present if and only if `status != "True"` (26 rows across both sections). Six values, anything
   else is rejected; the first four and `deliberate` are shared with every other writer's file:
   * `controller`: a later pass can clear it with nothing else changing (retries, backoff, convergence).
   * `spec`: needs an edit to a Krateo object's spec, this object or one it is defined by (a RestDefinition
@@ -87,7 +87,7 @@ reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready r
 
 A verdict is a READER's classification (the composition rollup's), not the writer's fact, so it is not in a
 writer's file. `healthy`, `converging`, `failed`, or `unevaluated`; a `Ready` row with status `True` or `False`
-always has one of the first three. These are the verdicts of the 16 rows in `reasons`; a test parses this
+always has one of the first three. These are the verdicts of the 17 rows in `reasons`; a test parses this
 table and pins it. The rows in `_nonReadyRows` are outside the v1 contract and keep theirs in the JSON (every
 one is `unevaluated`: a rollup reads `Ready` only).
 
@@ -103,6 +103,7 @@ one is `unevaluated`: a rollup reads `Ready` only).
 | `Ready/CreateFailed` | failed |
 | `Ready/UpdateFailed` | failed |
 | `Ready/AuthorizationDenied` | failed |
+| `Ready/PaginationNotWalkable` | failed |
 | `Ready/NoIdentifierRecorded` | failed |
 | `Ready/AssumedUpToDate` | healthy |
 | `Ready/NoCreateVerbDeclared` | failed |
@@ -240,6 +241,13 @@ verdict `unevaluated`. The same reason string can appear on two types with diffe
   downstream consumer's own table. `ObserveFailed` was settled there by the repo owner; `ReconcilePaused`
   was independently confirmed against it and matches. Both are pinned in the test. Neither is ours alone
   to change. `Synced/ReconcilePaused` is `unevaluated` and informational: the consumer reads `Ready` only.
+
+* `PaginationNotWalkable` (issue 1251): a findby refused because its `pagination` block is misdeclared
+  (no end signal, or a `totalItemsPath` that holds a page count). `clearsBy: spec` and `failed`, written as
+  `Ready=False` so a rollup does not read the refusal as the `ObserveFailed` it would otherwise get, which
+  is converging. It is written only for declaration errors, never for a header missing from one response or
+  an exhausted `maxPages`. The name names a situation, not a verdict, as the other reasons do. It is not in
+  the `terminal` table: plumbing's table, which that table must agree with, does not list it.
 
 ## `Pending` is ambiguous
 
