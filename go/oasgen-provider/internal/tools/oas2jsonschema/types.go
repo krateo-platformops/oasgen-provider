@@ -443,6 +443,9 @@ type ParameterInfo struct {
 	Description string
 	Required    bool
 	Schema      *Schema
+	// InheritedFromPath is true when the operation did not declare this parameter itself and got it from
+	// its path item. Used only to tell an author where to look.
+	InheritedFromPath bool
 }
 
 // RequestBodyInfo is a library-agnostic representation of a request body.

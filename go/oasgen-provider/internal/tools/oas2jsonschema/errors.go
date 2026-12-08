@@ -46,7 +46,12 @@ func (e ParserError) Unwrap() error {
 type GenerationCode string
 
 const (
-	// CodeDuplicateParameter indicates that a parameter is defined in multiple verbs.
+	// CodeDuplicateParameter indicates that two verbs resolving to the SAME OAS document declare the
+	// same parameter with schemas that DISAGREE. NON-FATAL: generation continues. The declarations are
+	// merged into one spec field and first-wins decides it by the order of verbsDescription, so the
+	// message names the verb whose definition is in effect. A parameter repeated with an identical schema
+	// across verbs (an `id` path parameter on get, update and delete) is normal and is not reported, and
+	// the cross-document disagreement stays the fatal CodeCrossDocumentParameterConflict.
 	CodeDuplicateParameter GenerationCode = "DuplicateParameter"
 	// CodePathNotFound indicates that a path specified in the RestDefinition was not found in the OpenAPI spec.
 	CodePathNotFound GenerationCode = "PathNotFound"
