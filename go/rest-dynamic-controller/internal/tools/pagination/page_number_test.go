@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -106,13 +107,6 @@ func TestPageNumberNeverConcludesAbsenceFromAMissingSignal(t *testing.T) {
 			page: Page{Body: []byte(`[{"id":1}]`), Items: items(2)},
 		},
 		{
-			name: "totalItems declared without a page size to derive pages from",
-			cfg: pageNumberCfg(10, 0, &getter.PageNumberResponse{
-				Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
-			}),
-			page: Page{Body: []byte(`{"total_count":90}`), Items: items(2)},
-		},
-		{
 			name: "no response block and no page size",
 			cfg:  pageNumberCfg(10, 0, nil),
 			page: Page{Items: items(2)},
@@ -198,8 +192,10 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 	cases := []struct {
 		name string
 		cfg  *getter.PageNumberConfig
-		page Page
-		want PageResult
+		// prior pages are fed to the same paginator first, for rows that judge a later page.
+		prior []Page
+		page  Page
+		want  PageResult
 	}{
 		{
 			name: "header present without the marker is the last page",
@@ -242,15 +238,15 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 			want: MorePages,
 		},
 		{
-			// Moved off the first page: a full FIRST page whose length equals the declared total is the
-			// ambiguous case of issue 1248, and asserting Exhausted there asserted the defect. Full page,
-			// total 4 != 2 items, so the verdict comes from the arithmetic, not from a count.
-			name: "totalItems consumed by the pages fetched so far",
+			// The verdict now comes from the items READ, so page two is judged after page one has been fed
+			// to the same paginator (prior). A lone Index-1 page would carry only its own 2 of 4 items.
+			name: "totalItems consumed by the items read so far",
 			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
 				Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
 			}),
-			page: Page{Body: []byte(`{"total_count":4}`), Items: items(2), Index: 1},
-			want: Exhausted,
+			prior: []Page{{Body: []byte(`{"total_count":4}`), Items: items(2)}},
+			page:  Page{Body: []byte(`{"total_count":4}`), Items: items(2), Index: 1},
+			want:  Exhausted,
 		},
 		{
 			name: "full first page whose length equals the declared total is ambiguous, so the walk probes",
@@ -261,14 +257,24 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 			want: MorePages,
 		},
 		{
-			// Regression guard against over-refusing a correct declaration: the page is short, so the
-			// ambiguity condition must not fire and no probe is spent.
-			name: "short first page whose length equals the declared total is a complete reading",
+			// DELIBERATE behaviour change from the issue-1248 fix: fullness is no longer part of the
+			// condition (it compared against the requested size, issue 1252), so a short first page whose
+			// length equals the total is probed too. TestPageNumberShortFirstPageIsProbedThenExhausted
+			// follows it to its end.
+			name: "short first page whose length equals the declared total is probed",
 			cfg: pageNumberCfg(10, 10, &getter.PageNumberResponse{
 				Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
 			}),
 			page: Page{Body: []byte(`{"total_count":2}`), Items: items(2)},
-			want: Exhausted,
+			want: MorePages,
+		},
+		{
+			name: "totalItems needs no page size: 2 read of 90 means more",
+			cfg: pageNumberCfg(10, 0, &getter.PageNumberResponse{
+				Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+			}),
+			page: Page{Body: []byte(`{"total_count":90}`), Items: items(2)},
+			want: MorePages,
 		},
 		{
 			name: "totalItems with a remainder still to fetch",
@@ -279,13 +285,14 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 			want: MorePages,
 		},
 		{
-			// Moved to page two for the same reason as the row above (issue 1248).
+			// Page two after page one, for the same reason as the row above.
 			name: "nested totalItems path, same dialect as async.poll.statusPath",
 			cfg: pageNumberCfg(10, 2, &getter.PageNumberResponse{
 				Body: &getter.PageNumberBodySignal{TotalItemsPath: "meta.pagination.total"},
 			}),
-			page: Page{Body: []byte(`{"meta":{"pagination":{"total":4}}}`), Items: items(2), Index: 1},
-			want: Exhausted,
+			prior: []Page{{Body: []byte(`{"meta":{"pagination":{"total":4}}}`), Items: items(2)}},
+			page:  Page{Body: []byte(`{"meta":{"pagination":{"total":4}}}`), Items: items(2), Index: 1},
+			want:  Exhausted,
 		},
 		{
 			name: "zero total is a genuine empty collection",
@@ -333,6 +340,11 @@ func TestPageNumberExhaustedOnlyWhenTheMechanismSaysSo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewPageNumberPaginator(tc.cfg)
 			p.Init()
+			for _, pr := range tc.prior {
+				if got, err := p.Next(pr); err != nil || got != MorePages {
+					t.Fatalf("prior page: got %v, %v; want MorePages", got, err)
+				}
+			}
 			got, err := p.Next(tc.page)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -660,12 +672,13 @@ func TestPageNumberAmbiguousTotalIsResolvedByTheNextPage(t *testing.T) {
 		if got, _ := p.Next(first); got != MorePages {
 			t.Fatalf("first page: got %v, want MorePages", got)
 		}
-		// A new walk begins without page two ever being judged. Its first page is short and complete; stale
-		// suspicion would misjudge it as a probe page and refuse it.
+		// A new walk begins without page two ever being judged. Its first page is not ambiguous (1 item of
+		// 5, so more pages); stale suspicion would misjudge it as a non-empty probe page and refuse it.
+		// (This row used to use total 1 and expect Exhausted; since issue 1252 that shape is itself a probe.)
 		p.Init()
-		got, err := p.Next(Page{Body: []byte(`{"total_count":1}`), Items: items(1)})
-		if err != nil || got != Exhausted {
-			t.Fatalf("got %v, %v; want Exhausted with no error", got, err)
+		got, err := p.Next(Page{Body: []byte(`{"total_count":5}`), Items: items(1)})
+		if err != nil || got != MorePages {
+			t.Fatalf("got %v, %v; want MorePages with no error", got, err)
 		}
 	})
 
@@ -682,4 +695,121 @@ func TestPageNumberAmbiguousTotalIsResolvedByTheNextPage(t *testing.T) {
 			}
 		}
 	})
+}
+
+// walkServed drives one paginator over a collection of `total` items served `served` at a time, however
+// many were requested, and reports how many items were read and on which page the walk concluded. The
+// declared total is the honest collection size.
+func walkServed(t *testing.T, declared, served, total int) (read, lastPage int, verdict PageResult) {
+	t.Helper()
+	p := NewPageNumberPaginator(pageNumberCfg(1000, declared, &getter.PageNumberResponse{
+		Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+	}))
+	p.Init()
+	body := []byte(`{"total_count":` + strconv.Itoa(total) + `}`)
+	for idx := 0; idx < 1000; idx++ {
+		n := served
+		if total-read < n {
+			n = total - read
+		}
+		read += n
+		v, err := p.Next(Page{Body: body, Items: items(n), Index: idx})
+		if err != nil {
+			t.Fatalf("page %d: %v", idx+1, err)
+		}
+		if v != MorePages {
+			return read, idx + 1, v
+		}
+	}
+	t.Fatal("walk never concluded")
+	return
+}
+
+// TestPageNumberTotalItemsIsComparedAgainstItemsRead is issue 1252: the end of a totalItems walk is judged
+// from the items that arrived, never from the page size that was requested.
+func TestPageNumberTotalItemsIsComparedAgainstItemsRead(t *testing.T) {
+	t.Run("declared 100, served 50: reads the whole collection", func(t *testing.T) {
+		read, last, v := walkServed(t, 100, 50, 1175)
+		if v != Exhausted || read != 1175 {
+			t.Fatalf("concluded %v having read %d of 1175 items (page %d); want Exhausted after all 1175", v, read, last)
+		}
+		if last != 24 {
+			t.Fatalf("concluded on page %d, want 24 (1175 items at 50 per page)", last)
+		}
+	})
+	t.Run("control: declared 50, served 50 reads 1175 and stops on page 24", func(t *testing.T) {
+		read, last, v := walkServed(t, 50, 50, 1175)
+		if v != Exhausted || read != 1175 || last != 24 {
+			t.Fatalf("got %v, read %d, page %d; want Exhausted, 1175, 24", v, read, last)
+		}
+	})
+	t.Run("no page size declared walks the same", func(t *testing.T) {
+		read, last, v := walkServed(t, 0, 50, 1175)
+		if v != Exhausted || read != 1175 || last != 24 {
+			t.Fatalf("got %v, read %d, page %d; want Exhausted, 1175, 24", v, read, last)
+		}
+	})
+	t.Run("Init resets the count", func(t *testing.T) {
+		p := NewPageNumberPaginator(pageNumberCfg(10, 2, &getter.PageNumberResponse{
+			Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+		}))
+		p.Init()
+		if got, _ := p.Next(Page{Body: []byte(`{"total_count":9}`), Items: items(2)}); got != MorePages {
+			t.Fatalf("got %v, want MorePages", got)
+		}
+		p.Init()
+		// Stale count 2 would make this 2+7 >= 9 look exhausted.
+		if got, _ := p.Next(Page{Body: []byte(`{"total_count":9}`), Items: items(7)}); got != MorePages {
+			t.Fatalf("got %v, want MorePages", got)
+		}
+	})
+}
+
+// TestPageNumberClampedFirstPageWhoseTotalEqualsItsLengthIsProbed is the case the issue-1248 fullness term
+// could not see: declared 100, served 50, total 50.
+func TestPageNumberClampedFirstPageWhoseTotalEqualsItsLengthIsProbed(t *testing.T) {
+	cfg := func() *getter.PageNumberConfig {
+		return pageNumberCfg(10, 100, &getter.PageNumberResponse{
+			Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+		})
+	}
+	body := []byte(`{"total_count":50}`)
+	t.Run("empty page two confirms the total", func(t *testing.T) {
+		p := NewPageNumberPaginator(cfg())
+		p.Init()
+		if got, err := p.Next(Page{Body: body, Items: items(50)}); err != nil || got != MorePages {
+			t.Fatalf("first page: got %v, %v; want MorePages (probe)", got, err)
+		}
+		if got, err := p.Next(Page{Body: body, Index: 1}); err != nil || got != Exhausted {
+			t.Fatalf("got %v, %v; want Exhausted", got, err)
+		}
+	})
+	t.Run("non-empty page two means a page count", func(t *testing.T) {
+		p := NewPageNumberPaginator(cfg())
+		p.Init()
+		if got, _ := p.Next(Page{Body: body, Items: items(50)}); got != MorePages {
+			t.Fatalf("first page: got %v, want MorePages", got)
+		}
+		got, err := p.Next(Page{Body: body, Items: items(50), Index: 1})
+		if got != Indeterminate || err == nil || !strings.Contains(err.Error(), "next page was non-empty") {
+			t.Fatalf("got %v, %v; want Indeterminate naming the non-empty next page", got, err)
+		}
+	})
+}
+
+// TestPageNumberShortFirstPageIsProbedThenExhausted pins a DELIBERATE change from the issue-1248 fix: a
+// short first page (2 items, declared size 10) whose total equals its length used to conclude at once and
+// is now probed, ending Exhausted on an empty page two.
+func TestPageNumberShortFirstPageIsProbedThenExhausted(t *testing.T) {
+	p := NewPageNumberPaginator(pageNumberCfg(10, 10, &getter.PageNumberResponse{
+		Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+	}))
+	p.Init()
+	body := []byte(`{"total_count":2}`)
+	if got, err := p.Next(Page{Body: body, Items: items(2)}); err != nil || got != MorePages {
+		t.Fatalf("first page: got %v, %v; want MorePages (probe)", got, err)
+	}
+	if got, err := p.Next(Page{Body: body, Index: 1}); err != nil || got != Exhausted {
+		t.Fatalf("got %v, %v; want Exhausted", got, err)
+	}
 }

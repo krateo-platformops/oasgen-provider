@@ -24,8 +24,13 @@ type pageNumberPaginator struct {
 	config *getter.PageNumberConfig
 	// page is the number to send on the NEXT request.
 	page int
-	// suspect is set when a full first page declared a total equal to its own length.
+	// suspect is set when a first page declared a total equal to its own length.
 	suspect *totalSuspicion
+	// itemsRead is the number of items the pages of this walk have actually held, summed as they arrive.
+	// It is what a declared total is compared against: the count of items received, never a count
+	// derived from the page size that was REQUESTED, because a server may serve fewer than it was asked
+	// for (issue 1252).
+	itemsRead int
 }
 
 type totalSuspicion struct{ total, firstPage int }
@@ -39,6 +44,7 @@ func NewPageNumberPaginator(config *getter.PageNumberConfig) Paginator {
 func (p *pageNumberPaginator) Init() {
 	p.page = p.config.Request.StartPage
 	p.suspect = nil
+	p.itemsRead = 0
 }
 
 // UpdateRequest sets the page number, and the page size when one is declared.
@@ -114,6 +120,7 @@ func (p *pageNumberPaginator) Next(page Page) (PageResult, error) {
 // author said "this is how you will know when to stop"; if that signal is not there, the honest answer
 // is that we do not know -- not that the collection ended.
 func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
+	p.itemsRead += len(page.Items)
 	if s := p.suspect; s != nil {
 		p.suspect = nil
 		if len(page.Items) > 0 {
@@ -180,37 +187,37 @@ func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
 		return MorePages, nil
 	}
 
-	// totalItems: pages are derived, so a page size is required to derive them.
+	// totalItems: compare the declared total against the items actually read so far.
 	//
-	// One shape is ambiguous: a FULL first page whose length equals the declared total. Read as a
-	// collection size it means "complete"; read as a per-page count (a vendor whose `count` is the length
-	// of the page it arrives in) it means nothing, and concluding Exhausted would end the walk after one
-	// page and let the reconciler create a duplicate (issue 1248). The author's schema cannot tell the two
-	// apart, so this is resolved by measurement: return MorePages and remember the suspicion; the NEXT
-	// call sees page two. Non-empty page two contradicts the total (Indeterminate, naming the
-	// declaration); empty confirms it (Exhausted).
+	// The page size that was REQUESTED is deliberately not consulted anywhere in this branch. A server
+	// may serve fewer items per page than it was asked for, and deriving pages from the requested size
+	// then overestimates progress and ends the walk early with the collection unread (issue 1252: a
+	// requested 100 against a served 50 stopped at 600 of 1175). Counting what arrived has no such
+	// dependency, and a quantity that cannot be consulted cannot bring the inference back.
 	//
-	// The page must be FULL because a short first page whose total matches it (15 items, total 15, size
-	// 100) is a correct, complete reading: a per-page count on a short page is indistinguishable from the
-	// truth and also harmless, so no request is spent and nothing is refused. The page must be the FIRST
-	// because only there does "total equals this page" imply "total equals the walk so far".
+	// One shape is ambiguous: a first page whose length equals the declared total. Read as a collection
+	// size it means "complete"; read as a per-page count (a vendor whose `count` is the length of the
+	// page it arrives in) it means nothing, and concluding Exhausted would end the walk after one page and
+	// let the reconciler create a duplicate (issue 1248). The author's schema cannot tell the two apart,
+	// so this is resolved by measurement: return MorePages and remember the suspicion; the NEXT call sees
+	// page two. Non-empty page two contradicts the total (Indeterminate, naming the declaration); empty
+	// confirms it (Exhausted).
 	//
-	// Probing is right here although #1244 rejected it: there a probe would have replaced a MISSING
-	// declaration on every walk; here a declaration exists and contradicts itself, and the probe resolves
-	// that one contradiction. It costs one request only on a walk that matched nothing on page one -- the
-	// walk that was about to return not-found, whose wrong answer is a duplicate. The probe page counts
-	// against maxPages like any other page.
-	size := p.config.Request.PageSize
-	if size <= 0 {
-		return Indeterminate, fmt.Errorf(
-			"pageNumber: totalItemsPath is declared but request.pageSize is not set, so the number of pages " +
-				"cannot be derived from the number of items")
-	}
-	if page.Index == 0 && len(page.Items) == size && total == len(page.Items) {
+	// The page is NOT required to be full. Fullness is a comparison against the requested size, and a
+	// short page is not evidence the server was unwilling to return more (issue 1242): on a server that
+	// clamps the page size the page is never "full", so such a guard could not fire there at all. The cost
+	// is one extra request whenever a single-page collection's total equals its length, which is the
+	// common correct case. It is bounded: the walk only reaches the end-of-collection question when
+	// nothing matched on page one, so the extra request falls on a walk that was about to return
+	// not-found -- the walk whose wrong answer is a duplicate. An empty first page is not probed: total
+	// and items agree on an empty collection, and there is nothing a per-page count could be hiding.
+	// The page must be the FIRST because only there does "total equals this page" imply "total equals the
+	// walk so far". The probe page counts against maxPages like any other page.
+	if page.Index == 0 && p.itemsRead > 0 && total == p.itemsRead {
 		p.suspect = &totalSuspicion{total: total, firstPage: len(page.Items)}
 		return MorePages, nil
 	}
-	if pagesFetched*size >= total {
+	if p.itemsRead >= total {
 		return Exhausted, nil
 	}
 	return MorePages, nil

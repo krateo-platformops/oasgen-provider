@@ -85,10 +85,11 @@ const (
 // -> 221,346 (issue 1242: pageNumber.response is required and the short-page rule's descriptions are replaced).
 // -> 224,876 (issue 1242: header.absentMeans, an enum with a default and a doc comment stating its failure mode).
 // -> 225,974 (issue 1242: response stays optional, its doc now explains why).
+// -> 226,148 (issue 1252: pageSize and totalItemsPath docs now say the total is compared against items read).
 var wantCRDBytes = map[string]int{
-	crdHelm:    225974,
-	crdOasgen:  225974,
-	crdFixture: 225974,
+	crdHelm:    226148,
+	crdOasgen:  226148,
+	crdFixture: 226148,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.

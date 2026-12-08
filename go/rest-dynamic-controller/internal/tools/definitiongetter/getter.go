@@ -143,7 +143,7 @@ const AbsentMeansLastPage = "lastPage"
 type PageNumberBodySignal struct {
 	// TotalPagesPath is a path to the total number of pages.
 	TotalPagesPath string `json:"totalPagesPath,omitempty"`
-	// TotalItemsPath is a path to the total number of items. Requires request.pageSize.
+	// TotalItemsPath is a path to the total number of items. It is compared against the items actually read; request.pageSize is not needed and is never used to judge the end.
 	TotalItemsPath string `json:"totalItemsPath,omitempty"`
 }
 
