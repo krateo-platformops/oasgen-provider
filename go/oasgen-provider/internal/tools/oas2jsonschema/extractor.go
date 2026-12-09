@@ -492,6 +492,19 @@ func extractRawResponseSchemaForAction(docs *DocumentSet, verbs []Verb, targetAc
 // scalars by construction. Returning an error would add a path no input can take, and an unreachable
 // error branch is worse than none: it reads as a handled case.
 //
+// A RESERVED NAME IS DROPPED HERE, and the report is warnReservedStatusSchemaFieldDropped's, which reads
+// the same map so the two cannot disagree. This is the third channel by which an author can name a
+// generator-owned status property, and it was the only one that neither dropped nor refused: an
+// additionalStatusFields entry is dropped (PartitionReservedStatusFields) and an identifier is refused
+// (StatusFieldsOf). Without the drop, plumbing v1.138.0's crdgen REFUSES a non-integer
+// status.observedGeneration outright (*ConventionConflictError, plumbing#298) where v1.135.0 kept it and
+// warned -- so the dependency bump alone would stop generating a CRD that generated the day before.
+//
+// WHEN EVERY DECLARED NAME IS RESERVED the return is nil, not an empty object schema. nil falls through
+// to the get/findby sources, which is the behaviour before this field existed; an empty schema would
+// type status as an object with no properties and silently discard the fields those sources would have
+// supplied.
+//
 // The property ORDER is sorted rather than map order, because Schema.Properties is a slice to preserve
 // order and a generated CRD that reorders between identical inputs is an unattributable diff for a
 // consumer who fingerprints theirs.
@@ -508,10 +521,16 @@ func (g *OASSchemaGenerator) declaredObserveStatusSchema() *Schema {
 
 	schema := &Schema{Type: []string{"object"}, Properties: make([]Property, 0, len(names))}
 	for _, name := range names {
+		if slices.Contains(ReservedStatusFieldNames, name) {
+			continue
+		}
 		schema.Properties = append(schema.Properties, Property{
 			Name:   name,
 			Schema: &Schema{Type: []string{declared[name]}},
 		})
+	}
+	if len(schema.Properties) == 0 {
+		return nil
 	}
 	return schema
 }

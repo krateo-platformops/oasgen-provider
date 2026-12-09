@@ -293,10 +293,18 @@ func statusFieldsFor(rc *ResourceConfig) ([]string, error) {
 }
 
 // ReservedStatusFieldNames are the status properties crdgen injects itself (plumbing crdgen
-// mergeConditionedStatus), so an additionalStatusFields entry of the same name cannot be generated:
-// crdgen overwrites `conditions` unconditionally and only keeps an author's `observedGeneration` when
-// it is an integer. The match is EXACT and case-sensitive because crdgen's keys are -- `Conditions`
-// and `observedgeneration` are different properties and do not collide.
+// mergeConditionedStatus), so an entry of the same name cannot be generated: crdgen overwrites
+// `conditions` unconditionally, and for `observedGeneration` it REPLACES an untyped declaration and
+// REFUSES a non-integer one with *ConventionConflictError (plumbing v1.138.0, plumbing#298). It used to
+// KEEP a non-integer one and warn (KindConventionConflict, plumbing#82); that is what this comment said
+// until the v1.138.0 bump, and it is why the drop in declaredObserveStatusSchema is load-bearing rather
+// than tidiness. The match is EXACT and case-sensitive because crdgen's keys are -- `Conditions` and
+// `observedgeneration` are different properties and do not collide.
+//
+// THREE CHANNELS name a status property, and each gets the treatment its consequence earns: an
+// identifier is REFUSED (StatusFieldsOf, issue 1154), an additionalStatusFields entry is DROPPED and
+// reported (PartitionReservedStatusFields, issue 1146), and an observeApiRef.statusSchema entry is
+// DROPPED and reported (declaredObserveStatusSchema with warnReservedStatusSchemaFieldDropped).
 var ReservedStatusFieldNames = []string{"conditions", "observedGeneration"}
 
 // PartitionReservedStatusFields splits additionalStatusFields into the entries that are generated
