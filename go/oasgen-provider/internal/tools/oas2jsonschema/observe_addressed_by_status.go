@@ -91,20 +91,22 @@ func (g *OASSchemaGenerator) warnObserveAddressedByCreatePopulatedStatus(specSch
 		}
 	}
 
+	// NO verb index is kept on a route (issue 1256). The verdict below is about the SET of observe
+	// routes -- it is reached only when every one of them qualifies -- so there is no member of the set
+	// that carries the finding more than its siblings, and the one the loop happened to see first is not
+	// a fact about the kind. Keeping an index here is what let an arbitrary one reach the warning's path.
 	type route struct {
-		index  int
-		verb   Verb
 		by     string // the status-bound parameter, for the message
 		status bool
 	}
 	var routes []route
-	for i, v := range rc.Verbs {
+	for _, v := range rc.Verbs {
 		isGet := strings.EqualFold(v.Action, ActionGet)
 		isFind := strings.EqualFold(v.Action, ActionFindBy)
 		if !isGet && !isFind {
 			continue
 		}
-		r := route{index: i, verb: v}
+		r := route{}
 
 		// The binding walk is shared with issue 1183 (addressBindings); this detector keeps only the
 		// bindings whose value is a create-populated status field, and names the first.
@@ -140,8 +142,12 @@ func (g *OASSchemaGenerator) warnObserveAddressedByCreatePopulatedStatus(specSch
 	}
 
 	r := routes[0]
+	// The ARRAY, with no index (issue 1256): the subject of the sentence is every observe route of the
+	// kind, so the anchor names the set. An index named one member, chosen by iteration order, which moved
+	// when the author reordered verbsDescription -- or, worse, when they added the findby this very
+	// warning tells them to add -- while the finding was unchanged.
 	return []error{WithCodeAt(CodeObserveAddressedByCreatePopulatedStatus,
-		fmt.Sprintf("spec.resource.verbsDescription[%d]", r.index), fmt.Errorf(
+		"spec.resource.verbsDescription", fmt.Errorf(
 			"every observe route of this kind (%d get/findby verb(s)) is addressed by a status field that only "+
 				"the create's response populates (%s). If the create reaches the vendor and the status write "+
 				"then fails, the controller reports the create as requested and relies on the next observe to "+

@@ -182,8 +182,12 @@ func (g *OASSchemaGenerator) warnObserveAddressedByUpdatedField(specSchemaJSON [
 	sort.Strings(names)
 
 	r := routes[0]
+	// The ARRAY, with no index (issue 1256): the verdict is about every observe route of the kind. The
+	// message body still names ONE route as a worked example of the binding, and that example's index
+	// does move when verbsDescription is reordered -- removing it would reword the body, which is a
+	// separate decision from the anchor and is not made here.
 	return []error{WithCodeAt(CodeObserveAddressedByUpdatedField,
-		fmt.Sprintf("spec.resource.verbsDescription[%d]", r.index), fmt.Errorf(
+		"spec.resource.verbsDescription", fmt.Errorf(
 			"every observe route of this kind (%d get/findby verb(s)) addresses the object by a field the update "+
 				"verb also changes (%s, bound through the %s of verbsDescription[%d]). Editing that field changes "+
 				"what the observe looks for, so the observe finds nothing and the controller takes the create "+

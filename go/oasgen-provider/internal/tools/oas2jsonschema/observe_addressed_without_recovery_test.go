@@ -102,7 +102,7 @@ func TestGithubRepoExampleWarnsWithRemedy(t *testing.T) {
 	ws := recoveryWarnings(t, g)
 	require.Len(t, ws, 1)
 	p, _ := PathOf(ws[0])
-	assert.Equal(t, "spec.resource.verbsDescription[1]", p)
+	assert.Equal(t, "spec.resource.verbsDescription", p) // issue 1256: the array, no index
 	msg := ws[0].Error()
 	assert.Contains(t, msg, "spec.name")
 	assert.Contains(t, msg, "Add a findby on a stable key")

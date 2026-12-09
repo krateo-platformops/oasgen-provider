@@ -1,0 +1,249 @@
+package oas2jsonschema
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Issue 1256. Three warnings state something about EVERY observe route of a kind -- each is reached only
+// when every get/findby route qualifies, and each aggregates across all of them before emitting exactly one
+// error -- and each used to anchor its path at the FIRST qualifying route's index in verbsDescription. That
+// index is the position in the author's own list, so the path moved when the author reordered the list, or
+// inserted any verb ahead of the first get/findby, while the finding did not change.
+//
+// A path is a KEY, not only a label: a consumer diffing status.schemaWarnings across generations sees one
+// warning disappear and another appear at a different path for an unchanged condition, and an
+// acknowledgement keyed on code-plus-path stops matching silently. The failure direction is quiet expiry.
+//
+// These tests are the measurement the issue asked for and that nothing covered: render the SAME document
+// with verbsDescription in several orders and assert the warning's path does not move. They are written
+// against all three codes from one table on purpose -- the three detectors are separate functions that
+// merely share a shape, so a fix to one says nothing about the other two.
+//
+// EVERY case carries a POSITIVE CONTROL inside the same render. One verb of the same fixture declares
+// pageNumber pagination with no end signal, which emits CodePageNumberWithoutEndSignal -- a genuinely
+// per-verb warning whose path names that verb's own index, and which issue 1256 explicitly leaves alone.
+// That control path MUST move under the same permutation. Without it, a stable subject path would be
+// equally well explained by the permutation never reaching the renderer, or by PathOf returning nothing:
+// the instrument, not the fix.
+const kindLevelVerbsAnchor = "spec.resource.verbsDescription"
+
+// firstObserveIndex is the position of the first get/findby verb -- the index the three detectors used to
+// anchor at, and the quantity the permutations below move.
+func firstObserveIndex(in []Verb) int {
+	for i, v := range in {
+		if strings.EqualFold(v.Action, ActionGet) || strings.EqualFold(v.Action, ActionFindBy) {
+			return i
+		}
+	}
+	return -1
+}
+
+func indexOfAction(in []Verb, action string) int {
+	for i, v := range in {
+		if strings.EqualFold(v.Action, action) {
+			return i
+		}
+	}
+	return -1
+}
+
+// copyVerbs is used by every permutation: the fixtures hand out a slice over their own backing array, and
+// a permutation that reordered it in place would leak into the next render of the same test.
+func copyVerbs(in []Verb) []Verb { return append([]Verb(nil), in...) }
+
+func moveObserveToFront(in []Verb) []Verb {
+	out := copyVerbs(in)
+	i := firstObserveIndex(out)
+	if i <= 0 {
+		return out
+	}
+	v := out[i]
+	out = append(out[:i], out[i+1:]...)
+	return append([]Verb{v}, out...)
+}
+
+func moveObserveToBack(in []Verb) []Verb {
+	out := copyVerbs(in)
+	i := firstObserveIndex(out)
+	if i < 0 || i == len(out)-1 {
+		return out
+	}
+	v := out[i]
+	out = append(out[:i], out[i+1:]...)
+	return append(out, v)
+}
+
+// soleWarningOf renders g and returns the path and the rendered message of the single warning carrying
+// code. It REQUIRES a path: "drop the path entirely" is one of the alternatives issue 1256 rejected, so a
+// detector that stopped carrying one would fail here rather than pass a stability assertion vacuously.
+func soleWarningOf(t *testing.T, g *OASSchemaGenerator, code GenerationCode) (string, string) {
+	t.Helper()
+	res, err := g.Generate()
+	require.NoError(t, err)
+	var hits []error
+	for _, w := range res.GenerationWarnings {
+		if c, ok := CodeOf(w); ok && c == string(code) {
+			hits = append(hits, w)
+		}
+	}
+	require.Len(t, hits, 1, "want exactly one %s warning; all warnings: %v", code, res.GenerationWarnings)
+	p, ok := PathOf(hits[0])
+	require.True(t, ok, "%s carries no path at all", code)
+	return p, hits[0].Error()
+}
+
+func TestKindLevelWarningAnchorIsIndependentOfVerbOrder(t *testing.T) {
+	// The control's trigger. It is a per-verb flag on the CREATE verb, which is not a get/findby, so it
+	// cannot change any of the three subjects' verdicts: those read observe routes only.
+	paginationOnCreate := func(rc *ResourceConfig) {
+		i := indexOfAction(rc.Verbs, ActionCreate)
+		require.GreaterOrEqual(t, i, 0, "premise: every fixture here declares a create verb")
+		rc.Verbs[i].PageNumberWithoutEndSignal = true
+	}
+
+	cases := []struct {
+		name string
+		code GenerationCode
+		gen  func(t *testing.T, mutate func(*ResourceConfig)) *OASSchemaGenerator
+		// messageIsStableToo: the WHOLE rendered string, not only the path, is order-independent for this
+		// fixture, so it is asserted as well.
+		messageIsStableToo bool
+	}{
+		{
+			name: "ObserveAddressedByCreatePopulatedStatus",
+			code: CodeObserveAddressedByCreatePopulatedStatus,
+			gen: func(t *testing.T, mutate func(*ResourceConfig)) *OASSchemaGenerator {
+				return statusGen(func(rc *ResourceConfig) {
+					rc.ExcludedSpecFields = []string{"id"}
+					mutate(rc)
+				})
+			},
+			messageIsStableToo: true,
+		},
+		{
+			name: "ObserveAddressedWithoutRecoveryRoute",
+			code: CodeObserveAddressedWithoutRecoveryRoute,
+			gen: func(t *testing.T, mutate func(*ResourceConfig)) *OASSchemaGenerator {
+				return githubRepoGen(t, mutate)
+			},
+			messageIsStableToo: true,
+		},
+		{
+			name: "ObserveAddressedByUpdatedField",
+			code: CodeObserveAddressedByUpdatedField,
+			gen: func(t *testing.T, mutate func(*ResourceConfig)) *OASSchemaGenerator {
+				return updatedFieldGen(nil, mutate)
+			},
+			// NOT asserted, and the exception is the point rather than an oversight: this message's BODY
+			// names one route as a worked example of the binding ("bound through the path parameter "name"
+			// of verbsDescription[1]"), and that index is a position in the permuted list, so it moves.
+			// Taking it out would reword a shipped message body, which is a different kind of change from
+			// moving the anchor and was not the decision recorded on issue 1256. The anchor IS asserted
+			// stable below, for this code as for the other two.
+			messageIsStableToo: false,
+		},
+	}
+
+	perms := []struct {
+		name string
+		perm func([]Verb) []Verb
+	}{
+		{"asDeclared", copyVerbs},
+		{"observeFirst", moveObserveToFront},
+		{"observeLast", moveObserveToBack},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			paths, messages, controls := map[string]string{}, map[string]string{}, map[string]string{}
+			for _, p := range perms {
+				g := tc.gen(t, func(rc *ResourceConfig) {
+					rc.Verbs = p.perm(rc.Verbs)
+					paginationOnCreate(rc)
+				})
+
+				path, msg := soleWarningOf(t, g, tc.code)
+				paths[p.name], messages[p.name] = path, msg
+				assert.Equal(t, kindLevelVerbsAnchor, path,
+					"%s: a verdict about every observe route anchors at the array, not at one member", p.name)
+
+				ctl, _ := soleWarningOf(t, g, CodePageNumberWithoutEndSignal)
+				controls[p.name] = ctl
+				assert.Equal(t, fmt.Sprintf("spec.resource.verbsDescription[%d]", indexOfAction(g.resourceConfig.Verbs, ActionCreate)), ctl,
+					"CONTROL %s: a per-verb warning names that verb's own index, and keeps doing so", p.name)
+
+				t.Logf("%-12s subject=%s control=%s | %s", p.name, path, ctl, msg)
+			}
+
+			// The subject does not move under the permutation ...
+			assert.Equal(t, paths["asDeclared"], paths["observeFirst"], "the anchor moved when the observe verb did")
+			assert.Equal(t, paths["asDeclared"], paths["observeLast"], "the anchor moved when the observe verb did")
+
+			// ... and the control does, which is what makes the line above a fact about the detector rather
+			// than about a permutation that never took effect.
+			assert.NotEqual(t, controls["asDeclared"], controls["observeFirst"],
+				"CONTROL: a genuinely per-verb path MUST move under this permutation, or this test measures nothing")
+
+			if tc.messageIsStableToo {
+				assert.Equal(t, messages["asDeclared"], messages["observeFirst"])
+				assert.Equal(t, messages["asDeclared"], messages["observeLast"])
+			}
+		})
+	}
+}
+
+// TestKindLevelAnchorSurvivesTheWarningsOwnRemedy is the stronger instance recorded on issue 1256, and the
+// reason the reorder case above is not the only fixture: the remedy the warning GIVES moves the anchor.
+//
+// CodeObserveAddressedByCreatePopulatedStatus tells the author to supply a spec-addressed recovery route,
+// so the remedy is "add a findby". Where the findby goes is an authoring choice with no rule behind it, and
+// if the added findby is itself addressed from status -- easy to do mid-remedy -- the condition does NOT
+// clear and the same warning fires again. With an indexed anchor it fired at a different path depending on
+// where the author happened to put the new verb, so a consumer diffing status.schemaWarnings saw one
+// warning disappear and another appear while the author believed they were acting on one finding.
+func TestKindLevelAnchorSurvivesTheWarningsOwnRemedy(t *testing.T) {
+	create := Verb{Action: ActionCreate, Method: "POST", Path: "/widgets"}
+	get := Verb{Action: ActionGet, Method: "GET", Path: "/widgets/{id}"}
+	// The partial fix: a findby whose own key is read from status, so it is not a recovery route either.
+	findBy := Verb{Action: ActionFindBy, Method: "GET", Path: "/widgets",
+		FieldMapping: []FieldMappingEntry{{InQuery: "id", InCustomResource: "status.id"}}}
+
+	orders := []struct {
+		name  string
+		verbs []Verb
+	}{
+		{"before", []Verb{create, get}},
+		{"findbyAfterCreate", []Verb{create, findBy, get}},
+		{"findbyBeforeCreate", []Verb{findBy, create, get}},
+	}
+
+	paths, messages := map[string]string{}, map[string]string{}
+	for _, o := range orders {
+		g := statusGen(func(rc *ResourceConfig) {
+			rc.ExcludedSpecFields = []string{"id"}
+			rc.Verbs = copyVerbs(o.verbs)
+		})
+		p, msg := soleWarningOf(t, g, CodeObserveAddressedByCreatePopulatedStatus)
+		paths[o.name], messages[o.name] = p, msg
+		t.Logf("%-18s -> %s | %s", o.name, p, msg)
+		assert.Equal(t, kindLevelVerbsAnchor, p, "%s", o.name)
+	}
+
+	// PREMISE, so that the equality below is not satisfied by a warning that stopped firing or by two
+	// renders that produced the same thing for an unrelated reason: the two remedied orders really do
+	// declare one more observe route than "before" did.
+	require.Contains(t, messages["before"], "(1 get/findby verb(s))")
+	require.Contains(t, messages["findbyAfterCreate"], "(2 get/findby verb(s))")
+
+	// The whole finding, not only the anchor, is identical whichever side of the create the author put the
+	// new findby on.
+	assert.Equal(t, messages["findbyAfterCreate"], messages["findbyBeforeCreate"],
+		"the same finding, and nothing about it depends on where the new verb was declared")
+	assert.Equal(t, paths["before"], paths["findbyAfterCreate"])
+	assert.Equal(t, paths["before"], paths["findbyBeforeCreate"])
+}
