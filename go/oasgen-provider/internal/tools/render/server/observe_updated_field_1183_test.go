@@ -69,7 +69,8 @@ func TestObserveUpdatedFieldWarningReachesTheRenderResponse(t *testing.T) {
 	require.NotNil(t, found, "no %s in %+v", observeUpdatedFieldCode, resp.Errors)
 	assert.Equal(t, SeverityWarning, found.Severity)
 	assert.Contains(t, found.Message, "spec.name")
-	assert.Contains(t, found.Field, "verbsDescription[")
+	// Issue 1256: the kind-level anchor, asserted exactly rather than by Contains.
+	assert.Equal(t, "spec.resource.verbsDescription", found.Field)
 	assert.Empty(t, errorsOf(resp), "a warning, never a refusal")
 	assert.NotEmpty(t, resp.CRDs, "the kind is still generated")
 	t.Logf("restDefinition=%s field=%s severity=%s code=%s message=%s", found.RestDefinition, found.Field, found.Severity, found.Code, found.Message)

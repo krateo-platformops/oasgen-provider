@@ -64,12 +64,12 @@ func observeStatusWarnings(t *testing.T, g *OASSchemaGenerator) []error {
 }
 
 // CONTROL 1 + wiring: a get addressed by {id}, id a create-populated status identifier, no spec property
-// of that name, no findby. Fires through Generate, at the verb's path.
+// of that name, no findby. Fires through Generate, at the kind-level path (issue 1256: the array, no index).
 func TestObserveAddressedByCreatePopulatedStatusWarns(t *testing.T) {
 	ws := observeStatusWarnings(t, statusGen(func(rc *ResourceConfig) { rc.ExcludedSpecFields = []string{"id"} }))
 	require.Len(t, ws, 1)
 	p, _ := PathOf(ws[0])
-	assert.Equal(t, "spec.resource.verbsDescription[1]", p)
+	assert.Equal(t, "spec.resource.verbsDescription", p)
 	assert.Contains(t, ws[0].Error(), "status.id")
 }
 

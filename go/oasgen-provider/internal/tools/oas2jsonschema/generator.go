@@ -161,6 +161,8 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	// neither builder owns both -- the same reason the shadow check above sits here.
 	generationWarnings = append(generationWarnings, g.warnUnresolvableMappingSource(specSchema, statusSchema)...)
 
+	generationWarnings = append(generationWarnings, g.warnReservedStatusSchemaFieldDropped()...)
+
 	// Validate Status Schema
 	validationWarnings := ValidateSchemasFor(g.docs, g.resourceConfig.Verbs, g.generatorConfig, g.resourceConfig.Identifiers)
 

@@ -145,17 +145,23 @@ func (g *OASSchemaGenerator) warnObserveAddressedByUpdatedField(specSchemaJSON [
 		return nil
 	}
 
+	// A route carries its ACTION, never its position (issue 1256). The position is the index in the
+	// author's own list, so a message built from it changed when the author reordered verbsDescription --
+	// including when they reordered it by doing what one of these warnings told them to do. The action
+	// names the same verb without naming where it sits, and it is the spelling the four anchors that were
+	// already order-independent use (required_default_unreachable.go, lookup_validator.go,
+	// mapping_source_resolvable.go): verbsDescription[<action>].
 	type route struct {
-		index int
-		field string
-		via   string
+		action string
+		field  string
+		via    string
 	}
 	var routes []route
-	for i, v := range rc.Verbs {
+	for _, v := range rc.Verbs {
 		if !strings.EqualFold(v.Action, ActionGet) && !strings.EqualFold(v.Action, ActionFindBy) {
 			continue
 		}
-		r := route{index: i}
+		r := route{action: v.Action}
 		for _, b := range g.addressBindings(v) {
 			if f := specField(b); f != "" && changed[f] {
 				r.field, r.via = f, fmt.Sprintf("%s parameter %q", b.In, b.Param)
@@ -181,18 +187,33 @@ func (g *OASSchemaGenerator) warnObserveAddressedByUpdatedField(specSchemaJSON [
 	}
 	sort.Strings(names)
 
+	// A DETERMINISTIC pick of the route the message names as its worked example, not routes[0] (issue
+	// 1256). By the time we are here every route qualifies, so which one is named is arbitrary, and
+	// routes[0] means "whichever the loop saw first". Dropping the index was not enough on its own:
+	// MEASURED on a kind with a get and a findby both addressed by spec.name, swapping the two verbs
+	// moved the named binding between `path parameter "name"` and `query parameter "name"` while the
+	// finding was unchanged. Sorting by the values the message prints makes the example a fact about the
+	// kind, the way required_default_unreachable.go sorts its candidates before emitting.
+	sort.Slice(routes, func(i, j int) bool {
+		if routes[i].action != routes[j].action {
+			return routes[i].action < routes[j].action
+		}
+		return routes[i].via < routes[j].via
+	})
 	r := routes[0]
+	// The ARRAY, with no index (issue 1256): the verdict is about every observe route of the kind, so the
+	// anchor names the set rather than one member of it.
 	return []error{WithCodeAt(CodeObserveAddressedByUpdatedField,
-		fmt.Sprintf("spec.resource.verbsDescription[%d]", r.index), fmt.Errorf(
+		"spec.resource.verbsDescription", fmt.Errorf(
 			"every observe route of this kind (%d get/findby verb(s)) addresses the object by a field the update "+
-				"verb also changes (%s, bound through the %s of verbsDescription[%d]). Editing that field changes "+
+				"verb also changes (%s, bound through the %s of verbsDescription[%s]). Editing that field changes "+
 				"what the observe looks for, so the observe finds nothing and the controller takes the create "+
 				"path instead of the update: the update is unreachable for exactly the edit it exists to serve, "+
 				"and a duplicate may be created at the vendor. Address the object by a field the update does not "+
 				"change (a vendor-assigned identifier held in status, for example), or leave that field out of "+
 				"the update body; if the vendor cannot change the field after creation, this does not apply "+
 				"and the field may be left as it is",
-			len(routes), strings.Join(names, ", "), r.via, r.index))}
+			len(routes), strings.Join(names, ", "), r.via, r.action))}
 }
 
 // bodyPropertyNames returns the top-level property names of a request body schema, following allOf (the

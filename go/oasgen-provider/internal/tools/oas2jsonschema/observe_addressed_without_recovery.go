@@ -114,9 +114,11 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 		return nil
 	}
 
-	routeCount, firstRoute := 0, -1
+	// routeCount only: the first route's index is deliberately NOT kept (issue 1256). The verdict is
+	// about every observe route of the kind, so no single route anchors it.
+	routeCount := 0
 	hit := map[string]bool{} // address fields an update body carries
-	for i, v := range rc.Verbs {
+	for _, v := range rc.Verbs {
 		isFind := strings.EqualFold(v.Action, ActionFindBy)
 		if !isFind && !strings.EqualFold(v.Action, ActionGet) {
 			continue
@@ -155,9 +157,6 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 				return nil // a findby on a key no update changes, able to recognise the object, is the recovery route
 			}
 		}
-		if routeCount == 0 {
-			firstRoute = i
-		}
 		routeCount++
 	}
 	if routeCount == 0 || len(hit) == 0 {
@@ -175,8 +174,11 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 	}
 	sort.Strings(names)
 
+	// The ARRAY, with no index (issue 1256): see the note on the sibling detector in
+	// observe_addressed_by_status.go. The remedy this message gives is "add a findby", which renumbers
+	// verbsDescription, so an indexed anchor moved exactly when the author acted on the warning.
 	return []error{WithCodeAt(CodeObserveAddressedWithoutRecoveryRoute,
-		fmt.Sprintf("spec.resource.verbsDescription[%d]", firstRoute), fmt.Errorf(
+		"spec.resource.verbsDescription", fmt.Errorf(
 			"every observe route of this kind (%d get/findby verb(s)) addresses the object by a spec field that "+
 				"an update body also carries (%s), and no findby is addressed by a different key the update does "+
 				"not carry. If that field ever changes -- a rename, a typo, a drifted template -- the observe "+
