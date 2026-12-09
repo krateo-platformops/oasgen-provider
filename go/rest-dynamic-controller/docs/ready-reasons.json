@@ -20,7 +20,8 @@
     "clearsBy": "Present if and only if status is not True, in both sections. Six values, anything else is rejected. controller: a later pass can clear it with nothing else changing (retries, backoff, convergence). spec: needs an edit to a Krateo object spec, this object or one it is defined by (a RestDefinition edit counts for a reason written on a generated CR); bumps metadata.generation. metadata: needs an edit to the object annotations or labels; does NOT bump metadata.generation. outside: needs a change outside Krateo objects (the remote API state, a credentials Secret content, network, DNS, cert, an external system permission). deliberate: the intended resting state, nothing should clear it. undetermined: the code that writes the reason does not settle it; every such row is named in _undetermined with its possible routes, in both directions.",
     "clearsBy: Unavailable": "controller. This is the step-2 semantics (converging). Unavailable was removed from plumbing's terminal table in v1.132.0 (plumbing#281); a plumbing older than that, such as v1.128.0, still lists it as terminal.",
     "clearsBy: DriftNotConverging": "spec. The constructor comment states the remedy is a declaration change (usually a responseTransform), and the controller stops issuing the update, so no later pass clears it.",
-    "clearsBy: PaginationNotWalkable": "spec. Written only for a pagination DECLARATION error (a block with no end signal, or a declared total that is a page count): the same declaration refuses identically on every pass, so only a RestDefinition edit clears it. NOT written for a header absent from one response or an exhausted maxPages, which a later pass may not repeat.",
+    "clearsBy: PaginationNotWalkable": "spec. Written only for a pagination DECLARATION error -- NewPaginator refusing a block, a pageNumber block with no declared end signal, a response.body declaring neither total path: nothing but the declaration was read, so it refuses identically on every pass and only a RestDefinition edit clears it. NOT written for a header absent from one response or an exhausted maxPages, which a later pass may not repeat. NARROWED by issue 1266: the declared-total contradiction used to be here and is now PaginationTotalContradicted, because its evidence is a response.",
+    "clearsBy: PaginationTotalContradicted": "undetermined, routes controller/outside/spec. The declared total equalled the first page's item count and the next page came back non-empty. That is read off the RESPONSES, so a server clamping the page size produces it from a correct declaration and the next observe may clear it with nothing edited. Kept off plumbing's terminal table for that reason (issue 1266).",
     "clearsBy: CorrelationTokenMissing": "spec. Cleared only by someone setting the correlation spec field; the controller does not resolve it itself.",
     "clearsBy: UpdateBody*": "spec for the three non-True rows. The removed set empties only if the CR stops expressing those keys or the update schema gains them (a RestDefinition edit), and Inspected == 0 with the prune having run means a shape existed and the assembled body was empty, which is a spec state.",
     "clearsBy: reasons that appear on two types": "AuthorizationDenied is outside on both Ready and Synced; ReconcilePaused is Ready=True (no clearsBy) and Synced=False (deliberate), so they differ in status; CreateFailed and NoCreateVerbDeclared are undetermined on both types.",
@@ -110,6 +111,14 @@
         "spec"
       ],
       "why": "undetermined: the message offers two remedies, re-apply the RestDefinition so the CRD is regenerated or upgrade the provider that generated it; the first is not an edit to anything and the second is outside Krateo objects."
+    },
+    "Ready/PaginationTotalContradicted": {
+      "routes": [
+        "controller",
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the declared total equalled the first page's item count and the next page came back non-empty, which is read off the RESPONSES and not off the declaration. A server that clamps the page size below the requested one produces it with a correct RestDefinition, so the next observe can clear it with nothing edited (controller); a vendor that stops clamping clears it too (outside); and a genuinely misdeclared total needs the field changed (spec). The reason cannot tell the three apart, which is why it is kept off the terminal table -- see issue 1266."
     }
   },
   "_nonReadyRows": [
@@ -318,6 +327,13 @@
       "status": "False",
       "writer": "rest-dynamic-controller",
       "clearsBy": "spec"
+    },
+    {
+      "reason": "PaginationTotalContradicted",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
     },
     {
       "reason": "NoIdentifierRecorded",

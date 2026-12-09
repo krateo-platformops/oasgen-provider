@@ -104,6 +104,7 @@ one is `unevaluated`: a rollup reads `Ready` only).
 | `Ready/UpdateFailed` | failed |
 | `Ready/AuthorizationDenied` | failed |
 | `Ready/PaginationNotWalkable` | failed |
+| `Ready/PaginationTotalContradicted` | converging |
 | `Ready/NoIdentifierRecorded` | failed |
 | `Ready/AssumedUpToDate` | healthy |
 | `Ready/NoCreateVerbDeclared` | failed |
@@ -242,12 +243,26 @@ verdict `unevaluated`. The same reason string can appear on two types with diffe
   was independently confirmed against it and matches. Both are pinned in the test. Neither is ours alone
   to change. `Synced/ReconcilePaused` is `unevaluated` and informational: the consumer reads `Ready` only.
 
-* `PaginationNotWalkable` (issue 1251): a findby refused because its `pagination` block is misdeclared
-  (no end signal, or a `totalItemsPath` that holds a page count). `clearsBy: spec` and `failed`, written as
-  `Ready=False` so a rollup does not read the refusal as the `ObserveFailed` it would otherwise get, which
-  is converging. It is written only for declaration errors, never for a header missing from one response or
-  an exhausted `maxPages`. The name names a situation, not a verdict, as the other reasons do. It is not in
-  the `terminal` table: plumbing's table, which that table must agree with, does not list it.
+* `PaginationNotWalkable` (issue 1251): a findby refused because its `pagination` block is misdeclared --
+  `NewPaginator` refusing a block, a `pageNumber` block with no declared end signal, or a `response.body`
+  declaring neither total path. `clearsBy: spec` and `failed`, written as `Ready=False` so a rollup does not
+  read the refusal as the `ObserveFailed` it would otherwise get, which is converging. It is written only
+  for declaration errors, never for a header missing from one response or an exhausted `maxPages`. The name
+  names a situation, not a verdict, as the other reasons do. It is not in the `terminal` table: plumbing's
+  table, which that table must agree with, does not list it.
+
+  **NARROWED BY issue 1266.** It used to cover the declared-total contradiction as well; that case is now
+  `PaginationTotalContradicted`.
+
+* `PaginationTotalContradicted` (issue 1248, split out by issue 1266): the declared total equalled the
+  first page's item count and the **next page came back non-empty**, so the "total" is a per-page count and
+  cannot end the walk. `converging`, and `clearsBy: undetermined` with routes `[controller, outside, spec]`.
+  **Its evidence is a response, not a declaration**, which is the whole reason it is not its sibling: a
+  server that CLAMPS the page size below the requested one produces this contradiction from a correct
+  RestDefinition, so the next observe can clear it with nothing edited. A `failed`/terminal row that is
+  sometimes wrong fails an install that would have worked, so this one is deliberately kept off plumbing's
+  terminal table -- slower to fail a wait, never wrong, which is the right trade for a string a generic
+  consumer keys on. Its message does not say "this will not clear on its own", and its sibling's does.
 
 ## `Pending` is ambiguous
 

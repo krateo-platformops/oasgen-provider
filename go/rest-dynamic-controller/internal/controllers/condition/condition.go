@@ -80,9 +80,26 @@ const (
 	// NOT written for a walk outcome -- a declared header absent from one response, maxPages exhausted --
 	// which a later pass may not repeat. See pagination.DeclarationError for the line.
 	//
-	// THE NAME describes a situation, not a verdict, like the other reasons here; it also fits the
-	// page-count contradiction, where each field is valid and only the pair disagrees.
+	// THE NAME describes a situation, not a verdict, like the other reasons here.
+	//
+	// NARROWED IN issue 1266: it used to cover the page-count contradiction as well. That case moved to
+	// ReasonPaginationTotalContradicted, because it is read off vendor responses and this reason is
+	// reported as clearing only by a spec edit.
 	ReasonPaginationNotWalkable string = "PaginationNotWalkable"
+
+	// ReasonPaginationTotalContradicted is set when a declared total equalled the first page's item count
+	// and the NEXT page came back non-empty, so the declared "total" is a per-page count and cannot end
+	// the walk (issue 1248, split out of PaginationNotWalkable by issue 1266).
+	//
+	// IT IS A SEPARATE REASON BECAUSE ITS EVIDENCE IS A RESPONSE, NOT A DECLARATION. A server that clamps
+	// the page size below the requested one produces this contradiction with a correct RestDefinition, so
+	// the routes are controller, outside AND spec: a wrong total served once clears on the next observe
+	// with nothing edited. That is why it is kept OFF plumbing's terminal table and reads converging --
+	// slower to fail a wait, but never wrong, which is the right trade for a string a generic consumer
+	// keys on.
+	//
+	// It shares PaginationNotWalkable's shape and differs in exactly that: what clears it.
+	ReasonPaginationTotalContradicted string = "PaginationTotalContradicted"
 	// ReasonCreateFailed and ReasonUpdateFailed say the verb was attempted and failed in a way that
 	// retrying cannot change -- today, an endpoint the host policy refuses, which no reconcile will
 	// permit until an operator edits the allowlist or the document.
@@ -332,6 +349,28 @@ func PaginationNotWalkable(detail string) metav1.Condition {
 		Status:             metav1.ConditionFalse,
 		LastTransitionTime: metav1.Now(),
 		Reason:             ReasonPaginationNotWalkable,
+		Message:            msg,
+	}
+}
+
+// PaginationTotalContradicted returns Ready=False for a findby whose declared total was contradicted by
+// the pages themselves: the total equalled the first page's item count and the next page was non-empty.
+//
+// DELIBERATELY WORDED WITHOUT "THIS WILL NOT CLEAR ON ITS OWN", which PaginationNotWalkable's message
+// carries. This one MAY clear on its own -- a clamped page size produces it from a correct declaration --
+// so a message promising otherwise would send an operator to edit a field that is right (issue 1266).
+func PaginationTotalContradicted(detail string) metav1.Condition {
+	msg := "the findby's declared total was contradicted by the pages read, so the search is refused rather than guessed"
+	if detail != "" {
+		msg = msg + ": " + strings.TrimRight(detail, ".")
+	}
+	msg = msg + ". If the server clamps the page size, the declaration may be correct and a later pass may " +
+		"succeed; if it does not, declare a field holding the size of the whole collection."
+	return metav1.Condition{
+		Type:               condition.TypeReady,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonPaginationTotalContradicted,
 		Message:            msg,
 	}
 }
