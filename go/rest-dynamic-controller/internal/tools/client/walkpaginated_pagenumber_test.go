@@ -443,3 +443,63 @@ func TestWalkPaginatedMatchOnCurrentPageShortCircuitsBeforeTheEndSignal(t *testi
 		t.Errorf("CONTROL: want the indeterminate outcome (\"cannot be determined\"), got %v", err)
 	}
 }
+
+// TestWalkPaginatedPageNumberSingleItemCollectionCostsNoProbe measures issue 1255 where the cost is
+// actually paid: in requests against a server. Every row runs the same declaration against the same
+// handler, counting requests; the rows differ only in how large the collection is and how high the bound
+// sits.
+//
+//	one item, total 1   -> 1 request  (the probe is skipped: both readings of "1" end the walk)
+//	two items, total 2  -> 2 requests (the probe is spent: the two readings disagree)
+//
+// The first row cost 2 requests before this change and 1 after, and the second row costs 2 either way --
+// so what the pair pins is a SKIP at the one value where the verdict is already determined, not a probe
+// that was removed. Both rows end in the same synthesised 404, which is the other half of the claim: the
+// saved request does not buy a different answer.
+//
+// The two bound rows are the case the skip makes newly reachable. The probe page counts against maxPages,
+// so at maxPages=1 it could not be fetched at all and a ONE-ITEM collection ended the walk with an error
+// about a probe nobody could run. An ambiguous total at that bound still refuses, and must.
+func TestWalkPaginatedPageNumberSingleItemCollectionCostsNoProbe(t *testing.T) {
+	cases := []struct {
+		name         string
+		total        int
+		page         []string
+		maxPages     int
+		wantRequests int
+		wantErr      string // "" means the synthesised 404 of an honest, complete walk
+	}{
+		{"SUBJECT: one item, declared total 1, no probe", 1, []string{"one"}, 10, 1, ""},
+		{"CONTROL: two items, declared total 2, one probe", 2, []string{"one", "two"}, 10, 2, ""},
+		{"SUBJECT at maxPages=1: one item now concludes", 1, []string{"one"}, 1, 1, ""},
+		{"CONTROL at maxPages=1: an ambiguous total still refuses", 2, []string{"one", "two"}, 1, 1, "maxPages=1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			server := totalItemsServer(t, tc.total, [][]string{tc.page}, &requests)
+			defer server.Close()
+			client := pagedClient(t, server.URL, "absent")
+
+			_, err := client.FindBy(context.Background(), server.Client(), "/items",
+				&RequestConfiguration{Method: http.MethodGet}, totalItemsVerb(10, tc.maxPages))
+
+			var se *StatusError
+			if tc.wantErr == "" {
+				if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound || !se.Synthesised {
+					t.Fatalf("a complete walk with no match must end in a synthesised 404, got %v", err)
+				}
+			} else {
+				if err == nil || errors.As(err, &se) {
+					t.Fatalf("want a refusal naming %q (not nil, not a StatusError 404), got %v", tc.wantErr, err)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("error %q must contain %q", err.Error(), tc.wantErr)
+				}
+			}
+			if requests != tc.wantRequests {
+				t.Errorf("requests = %d, want %d", requests, tc.wantRequests)
+			}
+		})
+	}
+}

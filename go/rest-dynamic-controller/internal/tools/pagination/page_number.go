@@ -24,7 +24,9 @@ type pageNumberPaginator struct {
 	config *getter.PageNumberConfig
 	// page is the number to send on the NEXT request.
 	page int
-	// suspect is set when a first page declared a total equal to its own length.
+	// suspect is set when a first page declared a total ABOVE ONE equal to its own length. A total of one
+	// is not suspected: both readings of it end the walk, so the probe could not change the outcome
+	// (issue 1255).
 	suspect *totalSuspicion
 	// itemsRead is the number of items the pages of this walk have actually held, summed as they arrive.
 	// It is what a declared total is compared against: the count of items received, never a count
@@ -210,14 +212,29 @@ func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
 	// The page is NOT required to be full. Fullness is a comparison against the requested size, and a
 	// short page is not evidence the server was unwilling to return more (issue 1242): on a server that
 	// clamps the page size the page is never "full", so such a guard could not fire there at all. The cost
-	// is one extra request whenever a single-page collection's total equals its length, which is the
-	// common correct case. It is bounded: the walk only reaches the end-of-collection question when
-	// nothing matched on page one, so the extra request falls on a walk that was about to return
-	// not-found -- the walk whose wrong answer is a duplicate. An empty first page is not probed: total
-	// and items agree on an empty collection, and there is nothing a per-page count could be hiding.
-	// The page must be the FIRST because only there does "total equals this page" imply "total equals the
-	// walk so far". The probe page counts against maxPages like any other page.
-	if page.Index == 0 && p.itemsRead > 0 && total == p.itemsRead {
+	// is one extra request whenever a single-page collection of two or more items declares a total equal
+	// to its length, which is the common correct case. It is bounded: the walk only reaches the
+	// end-of-collection question when nothing matched on page one, so the extra request falls on a walk
+	// that was about to return not-found -- the walk whose wrong answer is a duplicate. An empty first
+	// page is not probed: total and items agree on an empty collection, and there is nothing a per-page
+	// count could be hiding. The page must be the FIRST because only there does "total equals this page"
+	// imply "total equals the walk so far". The probe page counts against maxPages like any other page.
+	//
+	// A total of ONE is the one value where the probe cannot change its own outcome, so it is not spent
+	// (issue 1255). Both readings of an ambiguous "1" end the walk right here: as a collection size, one
+	// item has been read of one; as a page count, one page has been fetched of one. Page two is empty
+	// under either reading, so the probe asks a question whose answer is already determined -- and since
+	// the probe counts against maxPages, at maxPages=1 it could not even be asked, which turned a
+	// single-item collection into a failed walk. Above one the two readings genuinely disagree (a total
+	// of 6 is either six items, all read, or six pages, of which one has been fetched), so one is the
+	// only skippable value and this is not a general licence to believe a total.
+	//
+	// What stays unverified at a total of one is a total wrong under BOTH readings -- a server that says
+	// "1" and holds a second page. The 1248 guard does not detect that; it detects the AMBIGUITY, and no
+	// total on this path is probed for simple untruth: ten items read against a declared ten is Exhausted
+	// on the declaration alone, three lines below. Skipping at one makes the smallest collection cost
+	// what every larger unambiguous one already costs.
+	if page.Index == 0 && total > 1 && p.itemsRead > 0 && total == p.itemsRead {
 		p.suspect = &totalSuspicion{total: total, firstPage: len(page.Items)}
 		return MorePages, nil
 	}

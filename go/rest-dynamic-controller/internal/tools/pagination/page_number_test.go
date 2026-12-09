@@ -813,3 +813,70 @@ func TestPageNumberShortFirstPageIsProbedThenExhausted(t *testing.T) {
 		t.Fatalf("got %v, %v; want Exhausted", got, err)
 	}
 }
+
+// TestPageNumberASingleItemTotalIsNotProbed is issue 1255: the issue-1248 probe is NOT spent at a
+// declared total of one, because one is the single value at which it cannot change its own verdict.
+//
+// Read as a collection size, "1" over one item read means the walk is complete. Read as a per-page count,
+// "1" means one page exists and one has been fetched -- also complete. Page two is empty under either
+// reading, so the request asks a question whose answer is already determined, and every findby over a
+// one-item collection paid for it on every Observe.
+//
+// The control is the next value up. At a total of two the readings genuinely disagree (two items, all
+// read, versus two pages of which one has been fetched), so the probe must still be spent there. Without
+// that control this test would pass just as well against a deleted probe, which is the opposite change.
+func TestPageNumberASingleItemTotalIsNotProbed(t *testing.T) {
+	cfg := func(maxPages int) *getter.PageNumberConfig {
+		return pageNumberCfg(maxPages, 2, &getter.PageNumberResponse{
+			Body: &getter.PageNumberBodySignal{TotalItemsPath: "total_count"},
+		})
+	}
+
+	t.Run("SUBJECT: a total of 1 over one item concludes on the first page", func(t *testing.T) {
+		p := NewPageNumberPaginator(cfg(10))
+		p.Init()
+		got, err := p.Next(Page{Body: []byte(`{"total_count":1}`), Items: items(1)})
+		if err != nil || got != Exhausted {
+			t.Fatalf("got %v, %v; want Exhausted with no error -- no probe page is worth fetching at a total of 1", got, err)
+		}
+	})
+
+	t.Run("CONTROL: a total of 2 over two items is still probed", func(t *testing.T) {
+		p := NewPageNumberPaginator(cfg(10))
+		p.Init()
+		got, err := p.Next(Page{Body: []byte(`{"total_count":2}`), Items: items(2)})
+		if err != nil || got != MorePages {
+			t.Fatalf("got %v, %v; want MorePages: at a total of 2 a page count and a collection size disagree", got, err)
+		}
+	})
+
+	t.Run("newly reachable: maxPages=1 no longer refuses a one-item collection", func(t *testing.T) {
+		// The probe page counts against maxPages, so at the smallest legal bound it could never be
+		// fetched: a single-item collection ended the walk Indeterminate, naming a probe nobody could run.
+		p := NewPageNumberPaginator(cfg(1))
+		p.Init()
+		got, err := p.Next(Page{Body: []byte(`{"total_count":1}`), Items: items(1)})
+		if err != nil || got != Exhausted {
+			t.Fatalf("got %v, %v; want Exhausted at maxPages=1", got, err)
+		}
+
+		// CONTROL: the same bound with an ambiguous total still refuses and still names the unread probe.
+		q := NewPageNumberPaginator(cfg(1))
+		q.Init()
+		got, err = q.Next(Page{Body: []byte(`{"total_count":2}`), Items: items(2)})
+		if got != Indeterminate || err == nil || !strings.Contains(err.Error(), "maxPages=1") {
+			t.Fatalf("CONTROL: got %v, %v; want Indeterminate naming maxPages=1", got, err)
+		}
+	})
+
+	t.Run("CONTROL: a total of 1 against two items read is a different comparison", func(t *testing.T) {
+		// total != itemsRead, so this was never the ambiguous shape and the new term must not be what
+		// decides it: 2 items read against a declared 1 is Exhausted on the ordinary comparison.
+		p := NewPageNumberPaginator(cfg(10))
+		p.Init()
+		got, err := p.Next(Page{Body: []byte(`{"total_count":1}`), Items: items(2)})
+		if err != nil || got != Exhausted {
+			t.Fatalf("got %v, %v; want Exhausted", got, err)
+		}
+	})
+}
