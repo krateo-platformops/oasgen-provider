@@ -26,7 +26,10 @@ func TestShippedExamplesRecoveryRouteWarning(t *testing.T) {
 					if p.Code == observeRecoveryCode {
 						assert.Equal(t, SeverityWarning, p.Severity)
 						assert.Contains(t, p.Message, "Add a findby on a stable key")
-						assert.Contains(t, p.Field, "verbsDescription[")
+						// Issue 1256: the kind-level anchor, the array with no index. Asserted
+						// EXACTLY, not by Contains: a Contains on "verbsDescription" would pass on
+						// any index too, which is the shape this is here to exclude.
+						assert.Equal(t, "spec.resource.verbsDescription", p.Field)
 					}
 				}
 			}

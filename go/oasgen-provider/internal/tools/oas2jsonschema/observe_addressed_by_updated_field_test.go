@@ -81,12 +81,13 @@ func updatedFieldWarnings(t *testing.T, g *OASSchemaGenerator) []error {
 }
 
 // CONTROL 1: the observe addresses by spec.name (path parameter, same-name fill) and the update body
-// carries name. Fires, at the observe verb, naming the field and the verb.
+// carries name. Fires at the kind-level path (issue 1256: the array, no index), naming the field and the
+// verb the binding was read from.
 func TestObserveAddressedByUpdatedFieldWarns(t *testing.T) {
 	ws := updatedFieldWarnings(t, updatedFieldGen(nil, nil))
 	require.Len(t, ws, 1)
 	p, _ := PathOf(ws[0])
-	assert.Equal(t, "spec.resource.verbsDescription[1]", p)
+	assert.Equal(t, "spec.resource.verbsDescription", p)
 	assert.Contains(t, ws[0].Error(), "spec.name")
 	assert.Contains(t, ws[0].Error(), `path parameter "name"`)
 }
