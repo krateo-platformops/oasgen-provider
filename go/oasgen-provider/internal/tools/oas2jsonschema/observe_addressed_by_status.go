@@ -3,6 +3,7 @@ package oas2jsonschema
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -141,6 +142,14 @@ func (g *OASSchemaGenerator) warnObserveAddressedByCreatePopulatedStatus(specSch
 		}
 	}
 
+	// A DETERMINISTIC pick of the status field the message names, not routes[0] (issue 1256). This
+	// message prints no index at all, so it looked unaffected by the anchor defect; it is not. Every
+	// route is status-addressed by the time we are here, and routes[0] is "whichever the loop saw
+	// first", so on a kind whose two observe routes are addressed by DIFFERENT status fields the named
+	// field followed the declaration order. MEASURED: swapping two gets moved the message between
+	// (status.id) and (status.ref) with the finding unchanged. Sorting by the value the message prints
+	// makes it a fact about the kind.
+	sort.Slice(routes, func(i, j int) bool { return routes[i].by < routes[j].by })
 	r := routes[0]
 	// The ARRAY, with no index (issue 1256): the subject of the sentence is every observe route of the
 	// kind, so the anchor names the set. An index named one member, chosen by iteration order, which moved
