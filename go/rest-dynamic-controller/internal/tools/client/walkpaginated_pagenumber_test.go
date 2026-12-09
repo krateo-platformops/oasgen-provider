@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/pagination"
 )
 
 // THE pageNumber STRATEGY, THROUGH THE SHARED WALK.
@@ -367,5 +368,78 @@ func TestWalkPaginatedPageNumberHonestTotalCostsOneProbeOnlyWhenAmbiguous(t *tes
 				t.Errorf("requests = %d, want %d", requests, tc.wantRequests)
 			}
 		})
+	}
+}
+
+// nextCountingPaginator wraps a real paginator and counts calls to Next. "No warning / no error" can pass
+// for the wrong reason, so the short-circuit is asserted on the mechanism: was the end signal read at all.
+type nextCountingPaginator struct {
+	pagination.Paginator
+	nextCalls int
+}
+
+func (c *nextCountingPaginator) Next(p pagination.Page) (pagination.PageResult, error) {
+	c.nextCalls++
+	return c.Paginator.Next(p)
+}
+
+// TestWalkPaginatedMatchOnCurrentPageShortCircuitsBeforeTheEndSignal pins an ORDERING: WalkPaginated runs
+// the match on the page it just fetched BEFORE it calls paginator.Next, so a target found on the current
+// page never consults the declared end signal -- and therefore never consults absentMeans.
+//
+// Why it needs its own test: a control for `absentMeans: indeterminate` written as a single page WITH the
+// target present passes and measures nothing, because the match returns first. If the match ever moved
+// after Next, an indeterminate kind whose target is on page one would start refusing.
+//
+// The server sends one page and NO Link header, which under absentMeans indeterminate is the
+// Indeterminate verdict -- the signal that must stay unread for the subject and be read for the control.
+func TestWalkPaginatedMatchOnCurrentPageShortCircuitsBeforeTheEndSignal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintln(w, `{"items": [{"id": "a", "name": "a"}]}`)
+	}))
+	defer server.Close()
+
+	walk := func(t *testing.T, target string) (*nextCountingPaginator, Response, error) {
+		t.Helper()
+		client := pagedClient(t, server.URL, target)
+		verb := pageNumberVerb(10)
+		verb.Pagination.PageNumber.Response.Header.AbsentMeans = "indeterminate"
+		real, err := pagination.NewPaginator(verb.Pagination)
+		if err != nil {
+			t.Fatalf("SETUP: building the paginator: %v", err)
+		}
+		real.Init()
+		cp := &nextCountingPaginator{Paginator: real}
+		resp, err := client.WalkPaginated(context.Background(), server.Client(), "/items",
+			&RequestConfiguration{Method: http.MethodGet, CollectionRead: true}, cp, verb.ItemsPath, verb,
+			"findby", client.findItemInList)
+		return cp, resp, err
+	}
+
+	// SUBJECT: the target is on the only page.
+	cp, resp, err := walk(t, "a")
+	if err != nil {
+		t.Fatalf("SUBJECT: the target is on the current page and must be adopted despite absentMeans indeterminate: %v", err)
+	}
+	if body, ok := resp.ResponseBody.(map[string]interface{}); !ok || body["name"] != "a" {
+		t.Errorf("SUBJECT: matched %v, want the item named \"a\"", resp.ResponseBody)
+	}
+	if cp.nextCalls != 0 {
+		t.Errorf("SUBJECT: paginator.Next was called %d time(s); a match on the current page must return before the end signal is read", cp.nextCalls)
+	}
+
+	// CONTROL: same declaration, target absent. If this behaved like the subject the instrument would not
+	// be measuring the ordering.
+	cp, _, err = walk(t, "absent")
+	if cp.nextCalls != 1 {
+		t.Errorf("CONTROL: paginator.Next was called %d time(s), want 1 -- with no match the end signal must be consulted", cp.nextCalls)
+	}
+	var se *StatusError
+	if err == nil || errors.As(err, &se) {
+		t.Fatalf("CONTROL: want the indeterminate refusal (not nil, not a StatusError 404), got %v", err)
+	}
+	if !strings.Contains(err.Error(), "cannot be determined") {
+		t.Errorf("CONTROL: want the indeterminate outcome (\"cannot be determined\"), got %v", err)
 	}
 }
