@@ -97,15 +97,16 @@ func soleWarningOf(t *testing.T, g *OASSchemaGenerator, code GenerationCode) (st
 	return p, hits[0].Error()
 }
 
-func TestKindLevelWarningAnchorIsIndependentOfVerbOrder(t *testing.T) {
-	// The control's trigger. It is a per-verb flag on the CREATE verb, which is not a get/findby, so it
-	// cannot change any of the three subjects' verdicts: those read observe routes only.
-	paginationOnCreate := func(rc *ResourceConfig) {
-		i := indexOfAction(rc.Verbs, ActionCreate)
-		require.GreaterOrEqual(t, i, 0, "premise: every fixture here declares a create verb")
-		rc.Verbs[i].PageNumberWithoutEndSignal = true
-	}
+// paginationOnCreate arms the positive control: a per-verb flag on the CREATE verb, which is not a
+// get/findby and so cannot change any of the three subjects' verdicts -- those read observe routes only.
+func paginationOnCreate(t *testing.T, rc *ResourceConfig) {
+	t.Helper()
+	i := indexOfAction(rc.Verbs, ActionCreate)
+	require.GreaterOrEqual(t, i, 0, "premise: every fixture here declares a create verb")
+	rc.Verbs[i].PageNumberWithoutEndSignal = true
+}
 
+func TestKindLevelWarningAnchorIsIndependentOfVerbOrder(t *testing.T) {
 	cases := []struct {
 		name string
 		code GenerationCode
@@ -164,7 +165,7 @@ func TestKindLevelWarningAnchorIsIndependentOfVerbOrder(t *testing.T) {
 			for _, p := range perms {
 				g := tc.gen(t, func(rc *ResourceConfig) {
 					rc.Verbs = p.perm(rc.Verbs)
-					paginationOnCreate(rc)
+					paginationOnCreate(t, rc)
 				})
 
 				path, msg := soleWarningOf(t, g, tc.code)
