@@ -188,6 +188,22 @@ precise wrong line number reads as more verified than no line number at all.
 5. **A kind that previously looked like it was converging may now be red.** That is the point of the
    change, not a regression: the kinds affected were already not working, and were reporting
    `Ready=Unknown` while doing nothing.
+
+   > `Correction (2026-12-09)` **this item needed a channel and names none, and on the channel these
+   > documents point a consumer to it is false at this tag.** `PaginationNotWalkable` is NOT in
+   > plumbing's terminal table at v1.135.0, the version rest-dynamic-controller vendors in this
+   > release: checked against `conditions/terminal.go`, with `CorrelationTokenMissing` and
+   > `CreateRefusedPersistently` as the control -- both written by this repo, both present -- so the
+   > table does carry this repo's reasons and the absence is the reason's, not the table's.
+   > `IsTerminalReadyReason` returns false for it, so a wait keyed on that table runs to its timeout
+   > instead of failing. That is what item 4 above says, and item 4 is the accurate one of the two.
+   > What this release delivers is `Ready=Unknown/ObserveFailed` becoming a persisted, named
+   > `Ready=False/PaginationNotWalkable` -- diagnosable at last, and red only for a consumer that
+   > separates Unknown from False by status alone. Red keyed on the reason arrives when plumbing's
+   > `{PaginationNotWalkable, needsFalse: true}` row ships; issue 1266 carries that sequence,
+   > and the row is deliberately not scheduled against v1.138.0. Annotated rather than edited:
+   > the release is tagged, and a consumer session has already read this list.
+
 6. **`DuplicateParameter` fired on nothing in either fleet that was measured.** If it fires for you, the
    message names the winning declaration, so the remedy is to make the declarations agree or to accept
    the stated winner.
