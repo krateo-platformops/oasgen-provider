@@ -13,7 +13,13 @@ Every condition `rest-dynamic-controller` sets on a generated kind's CR, with wh
 a parent composition and whether it is expected to clear on its own.
 
 The table's shape matches core-provider's `docs/ready-reasons.md` so the same vendoring parser reads
-both. **The `reason` column is the WIRE VALUE** — the string that appears in
+both. **The `parent verdict` column is not decided here.**
+`go/rest-dynamic-controller/docs/ready-reasons.md` is the data file, it is parsed by
+`TestReadyReasonsTableIsComplete` (via `readyVerdictsFromMarkdown`), and it wins on any
+disagreement with this page. The two documents disagreed about `CreateRefusedPersistently` and
+`DriftNotConverging` from 1.8.3 until 2026-12-09, and nothing failed.
+
+**The `reason` column is the WIRE VALUE** — the string that appears in
 `.status.conditions[].reason` — not the Go identifier, and two of them differ:
 `ReasonResolverDigestRecorded` is `DigestRecorded` and `ReasonResolverDigestFieldAbsent` is
 `DigestFieldAbsent`.
@@ -34,8 +40,8 @@ vendor's explanation.
 |---|---|---|---|---|---|---|
 | Ready | `Pending` | False | rest-dynamic-controller | converging | `next pass`: a referent the spec names has not resolved yet | `Pending`, `PendingReferent` |
 | Ready | `Updating` | False | rest-dynamic-controller | converging | `next pass`: an update was issued; the next observe decides whether it took | `Updating` |
-| Ready | `CreateRefusedPersistently` | False | rest-dynamic-controller | converging | `indefinite`: re-sent on every resync until the vendor accepts the create; `Synced=False/ReconcileError` carries the vendor's error | `CreateRefusedPersistently` |
-| Ready | `DriftNotConverging` | False | rest-dynamic-controller | converging | `indefinite`: the same difference has been reported and the same update issued repeatedly; it will not clear without a spec or vendor change | `DriftNotConverging` |
+| Ready | `CreateRefusedPersistently` | False | rest-dynamic-controller | failed | `indefinite`: re-sent on every resync until the vendor accepts the create; `Synced=False/ReconcileError` carries the vendor's error | `CreateRefusedPersistently` |
+| Ready | `DriftNotConverging` | False | rest-dynamic-controller | failed | `indefinite`: the same difference has been reported and the same update issued repeatedly; it will not clear without a spec or vendor change | `DriftNotConverging` |
 | Ready | `SpecChangeNoUpdateVerb` | False | rest-dynamic-controller | failed | `until the spec is reverted or an update verb is declared`: a spec field was edited after the spec was last applied and this kind declares NO update verb, so it can never be sent; the message names the `spec.` field(s) and the generation. Remedy: declare an update verb in the RestDefinition, or revert. Edits dropped before the digest existed (first observe after upgrade) are not detected | `SpecChangeNoUpdateVerb` |
 | Ready | `SpecChangeOutsideCompareScope` | False | rest-dynamic-controller | failed | `until the spec is reverted or compareScope is widened`: a spec field was edited after the spec was last applied and the field sits outside this kind's compareScope, so the change is never compared and never sent; the message names the `spec.` field(s) and the generation. Remedy: widen compareScope, or revert. Edits dropped before the digest existed (first observe after upgrade) are not detected | `SpecChangeOutsideCompareScope` |
 | Ready | `CreateUnreachable` | False | rest-dynamic-controller | failed | `never`: create is the resource's only write verb and its findby cannot resolve, so no pass can reach the create | `CreateUnreachable` |
@@ -291,9 +297,12 @@ See `krateo-platformops/unstructured-runtime` issue 119 for the measurements and
 documented in those repositories. **Two are worth stating here because a consumer will see them
 beside the rows above:**
 
-- **`Synced=False/ReconcileError` is what marks a CR as failing.** A `Ready` verdict of `converging`
-  on a long-running retry does not become `failed` with time — `CreateRefusedPersistently` is still
-  retrying — so a consumer deciding whether to alert should read `Synced`, not the age of `Ready`.
+- **`Synced=False/ReconcileError` is what carries the vendor's error.** It is not what decides the
+  parent verdict, and the age of a `Ready` condition is not an input to one either:
+  `CreateRefusedPersistently` reads `failed` from the first pass that writes it, because plumbing's
+  terminal table lists it. An earlier version of this bullet argued the opposite from this file's
+  own stale `converging` value; the verdict column is not derived here, and
+  `go/rest-dynamic-controller/docs/ready-reasons.md` is where it is pinned.
 - **`Ready=False/Creating` does not mean a create is in flight.** `handleCreate` returns without
   enqueueing an observe, so a healthy resource can read `Creating` until the next resync.
 
