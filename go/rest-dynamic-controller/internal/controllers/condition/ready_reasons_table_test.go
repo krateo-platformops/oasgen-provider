@@ -476,10 +476,13 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	}
 
 	// ---- Non-empty floor on the discovered set. A check that finds its own targets reports CLEAN when it
-	// finds none, and a half-dead arm shrinks `want` silently. Floor basis: the table documents 45 reasons
-	// today (17 Ready + 11 non-Ready here, 12 + 6 inherited); 30 is two thirds of that, so the arms must
-	// still be broadly alive, yet adding or retiring a few reasons never touches it. The floor is a minimum
-	// on the INSTRUMENT, not an expected count: the exact set is checked by identity below.
+	// finds none, and a half-dead arm shrinks `want` silently.
+	//
+	// FLOOR BASIS, and note what `want` counts: TRIPLES, not rows. Measured at 53 (18 Ready + 13 non-Ready
+	// here, 15 runtime Ready triples under 14 names + 7 runtime non-Ready). 30 is well under two thirds of
+	// that, so the arms must still be broadly alive, yet adding or retiring a few reasons never touches it.
+	// The floor is a minimum on the INSTRUMENT, not an expected count: the exact set is checked by identity
+	// below, and the counts the FILE is held to are derived in wantByPair just above.
 	const discoveredFloor = 30
 	if len(want) < discoveredFloor {
 		t.Fatalf("FLOOR: discovery found only %d emitted reasons, floor %d: the census arms are broken, so the identity below would be vacuous", len(want), discoveredFloor)
