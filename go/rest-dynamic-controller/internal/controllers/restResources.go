@@ -104,6 +104,10 @@ const (
 	// reasonPaginationNotWalkable is the Warning event for a findby refused over its pagination
 	// declaration (issue 1251). Same string as the condition reason, so one search finds both.
 	reasonPaginationNotWalkable event.Reason = "PaginationNotWalkable"
+
+	// reasonPaginationTotalContradicted is the Warning event for a declared total the pages themselves
+	// contradicted (issue 1248, split out by issue 1266). Same string as its condition reason.
+	reasonPaginationTotalContradicted event.Reason = "PaginationTotalContradicted"
 )
 
 func NewHandler(cfg *rest.Config, log logging.Logger, swg getter.Getter, pluralizer pluralizer.PluralizerInterface, prettyJSONDebug bool, hostPolicyCfg hostpolicy.Config) controller.ExternalClient {
@@ -637,6 +641,13 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		if err != nil {
 			log.Error(err, "Performing REST call")
 			logVendorBody(log, "findby", mg, err)
+			// Two sibling markers, two reasons, and the contradiction is tested first (issue 1266). The
+			// order cannot matter today because neither type wraps the other, and it is written this way
+			// so that if they ever do overlap the narrower case still wins rather than silently
+			// reporting spec-clears-it for something a later pass may clear by itself.
+			if pagination.IsContradictedTotal(err) {
+				return controller.ExternalObservation{}, h.observePaginationTotalContradicted(ctx, mg, err, log)
+			}
 			if pagination.IsDeclarationError(err) {
 				return controller.ExternalObservation{}, h.observePaginationNotWalkable(ctx, mg, err, log)
 			}
@@ -1487,6 +1498,42 @@ func (h *handler) observePaginationNotWalkable(ctx context.Context, mg *unstruct
 	}
 	h.eventRecorder.Event(mg, event.Warning(reasonPaginationNotWalkable, "Observe", err))
 	log.Info("Findby refused: its pagination declaration is invalid and only a RestDefinition edit clears it",
+		"kind", mg.GetKind(), "name", mg.GetName(), "error", err.Error())
+	// DELIBERATELY tools.UpdateStatus, NOT updateStatusRetrying: see stopOnAuthorizationDenied.
+	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
+		Pluralizer:    h.pluralizer,
+		DynamicClient: h.dynamicClient,
+	}); uerr != nil {
+		if apierrors.IsConflict(uerr) {
+			return uerr
+		}
+		log.Error(uerr, "Updating status")
+		return err
+	}
+	return controller.ReadyAssessed(err)
+}
+
+// observePaginationTotalContradicted classifies a findby refused because the pages contradicted the
+// declared total (issue 1248), the same shape as observePaginationNotWalkable above and differing in
+// exactly one thing: WHAT CLEARS IT.
+//
+// WHY IT IS NOT THE SAME REASON (issue 1266). The contradiction is proven by a response -- the next page
+// came back non-empty -- so a server that CLAMPS the page size below the requested one produces it from a
+// correct declaration. PaginationNotWalkable is reported as clearsBy spec and is a candidate for
+// plumbing's terminal table; a terminal row that is sometimes wrong fails an install that would have
+// worked. This reason is kept off that table and reads converging: slower to fail a wait, never wrong.
+//
+// Everything else is deliberately identical to its sibling, including the error being returned rather than
+// nil (a nil from Observe means "does not exist" and would dispatch a create), Synced being left to the
+// runtime, and the persist-then-wrap ordering -- the object handleObserve writes Synced onto is a
+// re-fetch, so a condition held only in memory would simply be absent.
+func (h *handler) observePaginationTotalContradicted(ctx context.Context, mg *unstructured.Unstructured, err error, log logging.Logger) error {
+	if serr := unstructuredtools.SetConditions(mg, customcondition.PaginationTotalContradicted(err.Error())); serr != nil {
+		log.Error(serr, "Setting condition")
+		return err
+	}
+	h.eventRecorder.Event(mg, event.Warning(reasonPaginationTotalContradicted, "Observe", err))
+	log.Info("Findby refused: the declared total was contradicted by the pages read; a clamped page size can cause this with a correct declaration",
 		"kind", mg.GetKind(), "name", mg.GetName(), "error", err.Error())
 	// DELIBERATELY tools.UpdateStatus, NOT updateStatusRetrying: see stopOnAuthorizationDenied.
 	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{

@@ -38,12 +38,19 @@ type Paginator interface {
 // to what one response happened to contain. It is the line between two classes of Indeterminate:
 //
 //   - declaration errors (this type): the same declaration refuses identically on every pass, whatever
-//     the server returns. Only an edit to the RestDefinition clears it (clearsBy: spec). These are
-//     NewPaginator refusing a block, and the page-count-posing-as-a-total contradiction (issue 1248),
-//     which is proven by the declared field itself disagreeing with the pages it was declared to count.
+//     the server returns, because nothing but the declaration was read. Only an edit to the
+//     RestDefinition clears it (clearsBy: spec). These are NewPaginator refusing a block, a pageNumber
+//     block with no declared end signal, and a response.body declaring neither total path.
 //   - walk outcomes (NOT this type): a declared header absent from one response, a body path that does
 //     not parse on one page, maxPages exhausted. The next pass may see a different response or a larger
 //     collection, so calling the declaration wrong would be a guess.
+//
+// THE PAGE-COUNT CONTRADICTION USED TO BE IN THIS TYPE AND IS NOT ANY MORE (issue 1266). It is a
+// ContradictedTotalError now. The reason is not taxonomy: a reason carried by this type is reported as
+// clearsBy spec and, downstream, as terminal -- and that contradiction is READ OFF VENDOR RESPONSES (a
+// next page that came back non-empty), so a server that clamps a page size can produce it while the
+// declaration is correct. A terminal row that is sometimes wrong fails an install that would have
+// worked; see ContradictedTotalError.
 //
 // Both classes yield the Indeterminate verdict, so a consumer must key on this type and never on the
 // verdict. It is carried in the error chain, so errors.As finds it through any %w wrapping.
@@ -58,6 +65,40 @@ func (e *DeclarationError) Unwrap() error { return e.Err }
 func IsDeclarationError(err error) bool {
 	var de *DeclarationError
 	return errors.As(err, &de)
+}
+
+// ContradictedTotalError marks the one paginator failure that is proven by what the VENDOR RETURNED
+// rather than by what the RestDefinition declares: a declared total that equals the first page's item
+// count, where the next page then came back non-empty, so the "total" is a per-page count and cannot
+// end the walk (issue 1248).
+//
+// IT IS NOT A DeclarationError, and that is the whole point of the split (issue 1266). The declaration
+// may be perfectly correct and still produce this: a server that CLAMPS the page size below the
+// requested one returns a total and a first page that agree by arithmetic, not by misdeclaration. So
+// the honest routes are controller, outside and spec -- a wrong total served once clears on the next
+// observe with no change at all -- which is exactly what a terminal row may not say.
+//
+// WHY A SEPARATE REASON RATHER THAN A COUNTER. Writing it only after two consecutive observations was
+// the alternative considered in issue 1266. It keeps one string meaning two causes, which a consumer
+// keying on the string cannot see through, and it needs the count to live in status across passes. A
+// distinct reason says what happened and gets its own clearsBy.
+//
+// Carried in the error chain, so errors.As finds it through any %w wrapping.
+type ContradictedTotalError struct {
+	Err error
+}
+
+func (e *ContradictedTotalError) Error() string { return e.Err.Error() }
+func (e *ContradictedTotalError) Unwrap() error { return e.Err }
+
+// IsContradictedTotal reports whether err is, or wraps, a ContradictedTotalError.
+//
+// A caller classifying a refusal must test this BEFORE IsDeclarationError if the two ever come to
+// overlap. Today they cannot: the types are siblings and neither wraps the other, which is deliberate --
+// a consumer that tested only IsDeclarationError would otherwise silently keep reporting the old reason.
+func IsContradictedTotal(err error) bool {
+	var ce *ContradictedTotalError
+	return errors.As(err, &ce)
 }
 
 // NewPaginator is a factory that returns the correct paginator based on config.

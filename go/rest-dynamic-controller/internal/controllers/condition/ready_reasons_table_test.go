@@ -129,6 +129,7 @@ func rdcConstructors() map[string][]metav1.Condition {
 		"UpdateFailed":                   {UpdateFailed("x")},
 		"AuthorizationDenied":            {AuthorizationDenied("create")},
 		"PaginationNotWalkable":          {PaginationNotWalkable("x")},
+		"PaginationTotalContradicted":    {PaginationTotalContradicted("x")},
 		"Observed":                       {Observed()},
 		"NotObserved":                    {NotObserved("x")},
 		"ResolverDigestRecorded":         {ResolverDigestRecorded()},
@@ -582,6 +583,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		"Ready/DispatchedButNotObserved":      "failed",
 		"Ready/CorrelationTokenMissing":       "failed",
 		"Ready/PaginationNotWalkable":         "failed",
+		"Ready/PaginationTotalContradicted":   "converging",
 		"Ready/Pending":                       "converging",
 	}
 	for k, v := range pinned {

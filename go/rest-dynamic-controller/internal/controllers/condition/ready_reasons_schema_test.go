@@ -66,9 +66,9 @@ func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
 // the runtime constructs are named in _inheritedFrom, not rows); the completeness test derives the same
 // number from the code, so this literal is a second, independent pin.
 const (
-	wantReadyRows    = 17
+	wantReadyRows    = 18
 	wantNonReadyRows = 13
-	wantUndetermined = 11
+	wantUndetermined = 12
 	wantInherited    = 12
 	// wantInheritedNonReady: the runtime's non-Ready rows (all Synced), named as Type/Reason in
 	// _inheritedFrom.nonReadyReasons. A separate set from the 12 Ready names so the two cannot be confused.
@@ -302,10 +302,11 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 			t.Errorf("_undetermined[%s] must start with \"undetermined: \" and give one sentence of why", k)
 		}
 	}
-	// DENOMINATOR: 4 True rows, 26 non-True rows, of which 15 carry a derived value and 11 are undetermined.
-	// (Before the runtime's rows left the file: 8, 37, 20 and 17.)
-	if trueRows != 4 || nonTrue != 26 || withClearsBy != 26-wantUndetermined || undet != wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 26, %d, %d", trueRows, nonTrue, withClearsBy, undet, 26-wantUndetermined, wantUndetermined)
+	// DENOMINATOR: 4 True rows, 27 non-True rows, of which 15 carry a derived value and 12 are undetermined.
+	// (Before the runtime's rows left the file: 8, 37, 20 and 17. Before issue 1266 split
+	// PaginationTotalContradicted out of PaginationNotWalkable: 4, 26, 15 and 11.)
+	if trueRows != 4 || nonTrue != 27 || withClearsBy != 27-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 27, %d, %d", trueRows, nonTrue, withClearsBy, undet, 27-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}

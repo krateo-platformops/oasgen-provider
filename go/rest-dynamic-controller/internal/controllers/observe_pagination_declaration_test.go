@@ -122,6 +122,16 @@ func (p *paginationObserve) persistedReadyReasonOf() string {
 	return ""
 }
 
+// persistedReadyMessageOf is its sibling for the message, read from the same persisted condition. A
+// message is a consumer-facing promise about what clears the state, so it is asserted from the client
+// too and not from the constructor's return value.
+func (p *paginationObserve) persistedReadyMessageOf() string {
+	if c := p.e.ready(); c != nil {
+		return c.Message
+	}
+	return ""
+}
+
 func noMatchPage(names ...string) string {
 	s := "["
 	for i, n := range names {
@@ -155,6 +165,12 @@ func TestObserveClassifiesAPaginationBlockWithNoEndSignal(t *testing.T) {
 }
 
 // The issue-1248 contradiction: totalItemsPath holds a PAGE COUNT. Proven by page two being non-empty.
+//
+// ISSUE 1266 MOVED THIS OFF PaginationNotWalkable. The contradiction is proven by a RESPONSE, so a server
+// that clamps the page size produces it from a correct declaration; it therefore gets its own reason, which
+// is kept off plumbing's terminal table and reads converging. This test is the pin for the split: the
+// reason must be PaginationTotalContradicted, and the error must NOT satisfy IsDeclarationError, because a
+// consumer that tested only that predicate would otherwise keep reporting spec-clears-it.
 func TestObserveClassifiesATotalThatIsAPageCount(t *testing.T) {
 	resp := &getter.PageNumberResponse{Body: &getter.PageNumberBodySignal{TotalItemsPath: "total"}}
 	p := newPaginationObserve(t, pageNumberDecl(5, resp), "items", func(n int, w http.ResponseWriter) {
@@ -167,10 +183,16 @@ func TestObserveClassifiesATotalThatIsAPageCount(t *testing.T) {
 	require.Equal(t, int32(2), atomic.LoadInt32(&p.pages),
 		"SETUP: the vendor must have served exactly page one and the probe page, or the contradiction was not reached")
 	require.Error(t, err, "SUBJECT: Observe must return an error")
-	assert.True(t, pagination.IsDeclarationError(err), "SUBJECT: the contradiction is a declaration error: %v", err)
+	assert.True(t, pagination.IsContradictedTotal(err),
+		"SUBJECT: the contradiction is a ContradictedTotalError, not a declaration error: %v", err)
+	assert.False(t, pagination.IsDeclarationError(err),
+		"SUBJECT: it must NOT also be a declaration error -- the two markers are siblings, and a consumer "+
+			"testing only IsDeclarationError must stop matching this case rather than keep the old reason: %v", err)
 	assert.True(t, controller.IsReadyAssessed(err), "SUBJECT: the runtime must keep the specific reason")
-	assert.Equal(t, customcondition.ReasonPaginationNotWalkable, p.persistedReadyReasonOf(),
-		"SUBJECT: the page-count contradiction must persist Ready=False/PaginationNotWalkable")
+	assert.Equal(t, customcondition.ReasonPaginationTotalContradicted, p.persistedReadyReasonOf(),
+		"SUBJECT: the page-count contradiction must persist Ready=False/PaginationTotalContradicted")
+	assert.NotContains(t, p.persistedReadyMessageOf(), "WILL NOT CLEAR ON ITS OWN",
+		"SUBJECT: this reason MAY clear on its own (a clamped page size), so its message must not promise otherwise")
 }
 
 // SYNCED. See the type comment: the runtime writes Synced=False/ReconcileError for any error Observe

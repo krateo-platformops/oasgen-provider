@@ -124,7 +124,11 @@ func (p *pageNumberPaginator) hasMore(page Page) (PageResult, error) {
 	if s := p.suspect; s != nil {
 		p.suspect = nil
 		if len(page.Items) > 0 {
-			return Indeterminate, &DeclarationError{Err: fmt.Errorf(
+			// A ContradictedTotalError and NOT a DeclarationError (issue 1266): the contradiction is proven
+			// by the next page coming back non-empty, which is a fact about what the server returned. A
+			// server that clamps the page size produces it with a correct declaration, so this may not be
+			// reported as clearing only by a spec edit.
+			return Indeterminate, &ContradictedTotalError{Err: fmt.Errorf(
 				"pageNumber: totalItemsPath declared a total of %d and the first page held %d items, but the next page "+
 					"was non-empty, so the declared total is a page count, not a collection size; it cannot be used to "+
 					"end the walk -- declare a field that holds the size of the whole collection, or use a header signal",
