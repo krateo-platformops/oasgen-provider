@@ -166,6 +166,19 @@ const (
 	// ReservedStatusFieldIgnored on StatusFieldsResolved (issue 1146).
 	CodeReservedIdentifierRefused GenerationCode = "ReservedIdentifierRefused"
 
+	// CodeReservedStatusSchemaFieldDropped indicates that an observeApiRef.statusSchema entry names a
+	// status property the CRD generator injects itself (conditions, observedGeneration). The entry is
+	// DROPPED and the kind still serves, which is the additionalStatusFields treatment rather than the
+	// identifier one: typing a generator-owned property is cosmetic, where an identifier is how the
+	// controller locates the resource.
+	//
+	// IT BECAME LOAD-BEARING AT plumbing v1.138.0. Before it, crdgen kept a non-integer
+	// status.observedGeneration and warned (KindConventionConflict, plumbing#82). From v1.138.0 it
+	// REFUSES with *ConventionConflictError (plumbing#298), so without this drop the bump alone would
+	// turn a RestDefinition that generated yesterday into one that generates nothing -- and the refusal
+	// names "the input schema", not the stanza the author would have to edit.
+	CodeReservedStatusSchemaFieldDropped GenerationCode = "ReservedStatusSchemaFieldDropped"
+
 	// The codes below name warnings that were emitted as bare fmt.Errorf values and so reached the render
 	// output with no class (issue 984). Their messages are unchanged; only the identifier is new.
 

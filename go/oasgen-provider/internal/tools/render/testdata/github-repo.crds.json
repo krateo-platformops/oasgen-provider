@@ -329,6 +329,12 @@
                             "description": "A Message containing details about this condition's last transition from one status to another, if any.",
                             "type": "string"
                           },
+                          "observedGeneration": {
+                            "description": "ObservedGeneration is the .metadata.generation that the condition was set based upon.",
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                          },
                           "reason": {
                             "description": "A Reason for this condition's last transition from one status to another.",
                             "type": "string"
