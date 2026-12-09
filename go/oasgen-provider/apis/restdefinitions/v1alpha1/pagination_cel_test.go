@@ -170,9 +170,15 @@ func TestPaginationCELAdmission(t *testing.T) {
 	}
 }
 
-// TestPageNumberBodySignalCELAdmission covers the nested rules: exactly one total path, and at most one
+// TestPageNumberBodySignalCELAdmission covers the nested rules: exactly one total path, and EXACTLY one
 // end-of-collection mechanism. Two mechanisms cannot both be authoritative, and picking one silently is
 // how an author's actual intent gets discarded.
+//
+// It said "at most one" until this edit, which permits ZERO -- and zero is refused, by an assertion in
+// this very function: issue 1242 removed the short-page fallback, so an empty response block has no end
+// signal to fall back on and is rejected at admission. The comment was describing the rule as it stood
+// before that tightening, in the PERMISSIVE direction, which is the direction that makes a reader think
+// a declaration will be admitted when the CRD will refuse it.
 func TestPageNumberBodySignalCELAdmission(t *testing.T) {
 	pag := paginationSchema(t)
 	pnResp := pag["properties"].(map[string]any)["pageNumber"].(map[string]any)["properties"].(map[string]any)["response"].(map[string]any)
