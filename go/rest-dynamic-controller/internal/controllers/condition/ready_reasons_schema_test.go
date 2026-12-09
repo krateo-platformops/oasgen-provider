@@ -62,17 +62,22 @@ func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
 	return out
 }
 
-// Denominators. wantReadyRows is the number of Ready rows this controller constructs (the 12 Ready rows
-// the runtime constructs are named in _inheritedFrom, not rows); the completeness test derives the same
+// Denominators. wantReadyRows is the number of Ready rows this controller constructs (the Ready reasons
+// the runtime constructs are NAMED in _inheritedFrom, not rows); the completeness test derives the same
 // number from the code, so this literal is a second, independent pin.
 const (
 	wantReadyRows    = 18
 	wantNonReadyRows = 13
 	wantUndetermined = 12
-	wantInherited    = 12
+	// wantInherited counts NAMES, not rows. unstructured-runtime emits Ready/ReconcilePaused at two
+	// statuses (True and Unknown), so these 14 names stand for 15 (type, status, reason) triples. The
+	// triple is the real identity -- the runtime says so and its own file carries both as rows -- but
+	// this file stays keyed by name because it is parsed downstream, and the split is asserted in
+	// ready_reasons_table_test.go (statusSplitReasons) instead.
+	wantInherited = 14
 	// wantInheritedNonReady: the runtime's non-Ready rows (all Synced), named as Type/Reason in
-	// _inheritedFrom.nonReadyReasons. A separate set from the 12 Ready names so the two cannot be confused.
-	wantInheritedNonReady = 6
+	// _inheritedFrom.nonReadyReasons. A separate set from the Ready names so the two cannot be confused.
+	wantInheritedNonReady = 7
 )
 
 func loadSchemaFile(t *testing.T) schemaFile {
@@ -148,16 +153,23 @@ func TestSchemaVersionAndWriter(t *testing.T) {
 	}
 }
 
-// TestInheritedFromNamesTheRuntimeRows pins the 12 names, the repo and the tag the runtime's own file
-// was checked at, so a name cannot be dropped or added unnoticed.
+// TestInheritedFromNamesTheRuntimeRows pins the names and the repo, and ties the tag to the RESOLVED
+// module version, so a name cannot be dropped or added unnoticed and the tag cannot drift from the pin.
 func TestInheritedFromNamesTheRuntimeRows(t *testing.T) {
 	f := loadSchemaFile(t)
-	if f.Inherited.Repo != "krateo-platformops/unstructured-runtime" || f.Inherited.Tag != "v1.45.2" {
-		t.Errorf("_inheritedFrom repo/tag = %q/%q", f.Inherited.Repo, f.Inherited.Tag)
+	if f.Inherited.Repo != "krateo-platformops/unstructured-runtime" {
+		t.Errorf("_inheritedFrom repo = %q", f.Inherited.Repo)
+	}
+	// THE TAG IS READ FROM THE BUILD, NOT TYPED HERE (see moduleVersion). The names below are a census
+	// of the runtime AS RESOLVED, so a tag naming a different version makes this file claim a census it
+	// did not do -- which is exactly how it went stale before.
+	if got, want := f.Inherited.Tag, moduleVersion(t, runtimeModule); got != want {
+		t.Errorf("_inheritedFrom.tag = %q, but %s resolves to %q for this build: the names below were "+
+			"censused against the resolved version, so the tag must name it", got, runtimeModule, want)
 	}
 	want := []string{"Unavailable", "Creating", "Deleting", "Available", "ReconcilePaused", "ObserveFailed",
 		"CreateOutcomeUnknown", "CreateOutcomeUnanswerable", "CreateOutcomeUnresolved", "DeletionWaitsOnCreateOutcome",
-		"CreateNotDeclared", "UpdateNotDeclared"}
+		"CreateNotDeclared", "UpdateNotDeclared", "CreateWithheldByPolicy", "NotObserved"}
 	got := append([]string{}, f.Inherited.Reasons...)
 	sort.Strings(got)
 	sort.Strings(want)
@@ -180,7 +192,8 @@ func TestInheritedFromNamesTheRuntimeRows(t *testing.T) {
 
 	// The non-Ready set: exactly these six, kept apart from the Ready names above.
 	wantNR := []string{"Synced/ReconcileSuccess", "Synced/ReconcileError", "Synced/ReconcilePaused",
-		"Synced/ReconcileDeferred", "Synced/ManagementPolicyInvalid", "Synced/DeletionPolicyInvalid"}
+		"Synced/ReconcileDeferred", "Synced/ManagementPolicyInvalid", "Synced/DeletionPolicyInvalid",
+		"Synced/NotObserved"}
 	gotNR := append([]string{}, f.Inherited.NonReadyReasons...)
 	sort.Strings(gotNR)
 	sort.Strings(wantNR)

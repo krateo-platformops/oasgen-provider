@@ -46,15 +46,27 @@ reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready r
   constructing code), `reasons`, plus `_`-prefixed keys (`_census`, `_fields`, `_undetermined`,
   `_nonReadyRows`, `_inheritedFrom`). A reader ignores every `_`-prefixed key.
 * `_inheritedFrom` names the rows the runtime owns and this controller emits
-  (`krateo-platformops/unstructured-runtime` at v1.45.2, whose own file carries their rows): `reasons` is the
-  12 Ready reason names and `nonReadyReasons` the 6 non-Ready rows as `Type/Reason` (`Synced/ReconcileSuccess`,
+  (`krateo-platformops/unstructured-runtime` at the version `go.mod` resolves, whose own file carries their
+  rows; `tag` is asserted against that resolved version, not typed, so it cannot drift from the pin):
+  `reasons` is the
+  14 Ready reason names and `nonReadyReasons` the 7 non-Ready rows as `Type/Reason` (`Synced/ReconcileSuccess`,
   `Synced/ReconcileError`, `Synced/ReconcilePaused`, `Synced/ReconcileDeferred`,
-  `Synced/ManagementPolicyInvalid`, `Synced/DeletionPolicyInvalid`). The two sets are separate on purpose, so
+  `Synced/ManagementPolicyInvalid`, `Synced/DeletionPolicyInvalid`, `Synced/NotObserved`). The two sets are separate on purpose, so
   the completeness test can tell a missing Ready row from a missing Synced row. Ownership is one file per
   writer, not a property of which section the validator reads, so `_nonReadyRows` (still outside v1) holds
   only this repo's 13 rows. The completeness
   test needs them to compare against the code, and a cross-repo registry ignores them, so they are not
   counted twice under two writers.
+* **A NAME IN `_inheritedFrom` CAN STAND FOR MORE THAN ONE ROW.** The identity of a row is the
+  `(type, status, reason)` **triple**, not `Type/Reason`: `unstructured-runtime` emits
+  `Ready/ReconcilePaused` at **both** `True` (paused, nothing pending) and `Unknown` (paused while a spec
+  change waits behind the pause, so nothing has judged the current spec), and its own file carries those as
+  two rows. So the 14 names here stand for 15 triples. The lists stay keyed by **name** because this file is
+  parsed by other repos and re-keying it would be a breaking read for every one of them; the triple set is
+  asserted in `ready_reasons_table_test.go` (`statusSplitReasons`), where the precision costs a consumer
+  nothing. A reader that needs to tell the two apart reads the runtime's own file, which is what `repo` and
+  `tag` point at. **If you add a reason emitted at two statuses, the census fails and names it** — the
+  pair-keyed count here will not change, so the test is the only thing that can tell you.
 * `reasons` is **Ready-only by definition**: a consumer may reject any row in it whose `type` is not `Ready`
   (17 rows, all constructed here). Every other row (`Synced`, `Observed`, `ResolverDigestRecorded`, `UpdateBodyComplete`, `RequestBodyAddressable`; 13 rows)
   lives in `_nonReadyRows` with the same key shape and its real `type`, so that a later schema version that
