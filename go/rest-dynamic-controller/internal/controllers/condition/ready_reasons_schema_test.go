@@ -62,17 +62,22 @@ func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
 	return out
 }
 
-// Denominators. wantReadyRows is the number of Ready rows this controller constructs (the 12 Ready rows
-// the runtime constructs are named in _inheritedFrom, not rows); the completeness test derives the same
+// Denominators. wantReadyRows is the number of Ready rows this controller constructs (the Ready reasons
+// the runtime constructs are NAMED in _inheritedFrom, not rows); the completeness test derives the same
 // number from the code, so this literal is a second, independent pin.
 const (
 	wantReadyRows    = 18
 	wantNonReadyRows = 13
 	wantUndetermined = 12
-	wantInherited    = 12
+	// wantInherited counts NAMES, not rows. unstructured-runtime emits Ready/ReconcilePaused at two
+	// statuses (True and Unknown), so these 14 names stand for 15 (type, status, reason) triples. The
+	// triple is the real identity -- the runtime says so and its own file carries both as rows -- but
+	// this file stays keyed by name because it is parsed downstream, and the split is asserted in
+	// ready_reasons_table_test.go (statusSplitReasons) instead.
+	wantInherited = 14
 	// wantInheritedNonReady: the runtime's non-Ready rows (all Synced), named as Type/Reason in
-	// _inheritedFrom.nonReadyReasons. A separate set from the 12 Ready names so the two cannot be confused.
-	wantInheritedNonReady = 6
+	// _inheritedFrom.nonReadyReasons. A separate set from the Ready names so the two cannot be confused.
+	wantInheritedNonReady = 7
 )
 
 func loadSchemaFile(t *testing.T) schemaFile {
@@ -148,7 +153,7 @@ func TestSchemaVersionAndWriter(t *testing.T) {
 	}
 }
 
-// TestInheritedFromNamesTheRuntimeRows pins the 12 names, the repo and the tag the runtime's own file
+// TestInheritedFromNamesTheRuntimeRows pins the names, the repo and the tag the runtime's own file
 // was checked at, so a name cannot be dropped or added unnoticed.
 func TestInheritedFromNamesTheRuntimeRows(t *testing.T) {
 	f := loadSchemaFile(t)
@@ -157,7 +162,7 @@ func TestInheritedFromNamesTheRuntimeRows(t *testing.T) {
 	}
 	want := []string{"Unavailable", "Creating", "Deleting", "Available", "ReconcilePaused", "ObserveFailed",
 		"CreateOutcomeUnknown", "CreateOutcomeUnanswerable", "CreateOutcomeUnresolved", "DeletionWaitsOnCreateOutcome",
-		"CreateNotDeclared", "UpdateNotDeclared"}
+		"CreateNotDeclared", "UpdateNotDeclared", "CreateWithheldByPolicy", "NotObserved"}
 	got := append([]string{}, f.Inherited.Reasons...)
 	sort.Strings(got)
 	sort.Strings(want)
@@ -180,7 +185,8 @@ func TestInheritedFromNamesTheRuntimeRows(t *testing.T) {
 
 	// The non-Ready set: exactly these six, kept apart from the Ready names above.
 	wantNR := []string{"Synced/ReconcileSuccess", "Synced/ReconcileError", "Synced/ReconcilePaused",
-		"Synced/ReconcileDeferred", "Synced/ManagementPolicyInvalid", "Synced/DeletionPolicyInvalid"}
+		"Synced/ReconcileDeferred", "Synced/ManagementPolicyInvalid", "Synced/DeletionPolicyInvalid",
+		"Synced/NotObserved"}
 	gotNR := append([]string{}, f.Inherited.NonReadyReasons...)
 	sort.Strings(gotNR)
 	sort.Strings(wantNR)

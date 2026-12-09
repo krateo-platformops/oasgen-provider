@@ -108,7 +108,25 @@ type produced struct {
 	reason, typ, status, writer string
 }
 
+// key is the PAIR, Type/Reason. It is how a row is addressed in docs/ready-reasons.json, including
+// `_inheritedFrom`, because that file is parsed downstream (plumbing vendors it) and its row
+// addressing is not ours to change.
 func (p produced) key() string { return p.typ + "/" + p.reason }
+
+// triple is the REAL identity of an emitted condition: Type/Status/Reason. One reason can be emitted
+// at two statuses, and then one pair addresses two distinct things.
+//
+// unstructured-runtime says so itself, on ReadyPausedPending (pkg/tools/unstructured/condition/condition.go):
+// "The same reason string as ReadyPaused, distinguished by Status: the (type, status, reason) triple
+// is the identity of a row in docs/ready-reasons.json" -- and its own shipped table carries both
+// Ready/True/ReconcilePaused and Ready/Unknown/ReconcilePaused as separate rows.
+//
+// THE CENSUS KEYS ON THE TRIPLE, THE FILE ON THE PAIR, DELIBERATELY. Keying `want` on the pair made
+// two statuses of one reason collide and abort the census; keying the FILE on the triple would change
+// the row identity of an artifact other repos read. So the precision lives here, in Go, where no
+// consumer pays for it, and the file keeps naming reasons. statusSplitReasons below records which
+// pairs that distinction is load-bearing for.
+func (p produced) triple() string { return p.typ + "/" + p.status + "/" + p.reason }
 
 func mk(c metav1.Condition, writer string) produced {
 	return produced{reason: c.Reason, typ: c.Type, status: string(c.Status), writer: writer}
@@ -168,7 +186,27 @@ func rtConstructors() map[string]metav1.Condition {
 		"UpdateNotDeclared":            rt.UpdateNotDeclared("x"),
 		"ReconcileDeferred":            rt.ReconcileDeferred("k", time.Time{}),
 		"ReconcilePaused":              rt.ReconcilePaused(),
+		// Added in the v1.43.1 -> v1.50.1 bump (all four appeared after v1.44.0 and by v1.47.1).
+		// ReadyPausedPending is the Unknown half of Ready/ReconcilePaused: a paused object whose spec
+		// changed behind the pause has nothing that judged the new spec, so Ready is Unknown rather
+		// than a True about a spec the object no longer has. ReadyNotObserved/SyncedNotObserved are
+		// the retraction of a Ready the runtime wrote itself once its cause is gone.
+		"ReadyPausedPending": rt.ReadyPausedPending(3),
+		"CreateWithheld":     rt.CreateWithheld("x"),
+		"ReadyNotObserved":   rt.ReadyNotObserved("x"),
+		"SyncedNotObserved":  rt.SyncedNotObserved("x"),
 	}
+}
+
+// statusSplitReasons are the Type/Reason pairs the code emits at MORE THAN ONE status, so the pair
+// addresses several triples. The census asserts this set exactly, in both directions: a new split
+// fails here rather than silently making `_inheritedFrom`'s name count disagree with the triple count,
+// and a split that goes away fails too.
+//
+// Ready/ReconcilePaused is the only one today: True (paused, nothing pending) and Unknown (paused with
+// a spec change pending). Both are the runtime's.
+var statusSplitReasons = map[string][]string{
+	"Ready/ReconcilePaused": {"True", "Unknown"},
 }
 
 // rtUnreferenced are runtime constructors that neither the runtime nor this controller references, so
@@ -186,15 +224,18 @@ var directAssigned = map[string]string{
 }
 
 func TestReadyReasonsTableIsComplete(t *testing.T) {
+	// want is keyed by the TRIPLE (see produced.triple): one reason emitted at two statuses is two
+	// entries. Two constructors yielding the SAME triple are still one entry, and a triple produced
+	// with two different writers is a real contradiction and still fatal.
 	want := map[string]produced{}
 	add := func(p produced) {
-		if old, ok := want[p.key()]; ok {
+		if old, ok := want[p.triple()]; ok {
 			if old != p {
-				t.Fatalf("%s is produced with two different shapes: %+v and %+v", p.key(), old, p)
+				t.Fatalf("%s is produced with two different shapes: %+v and %+v", p.triple(), old, p)
 			}
 			return
 		}
-		want[p.key()] = p
+		want[p.triple()] = p
 	}
 
 	// ---- RDC constructors: coverage, then values.
@@ -444,12 +485,53 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		t.Fatalf("FLOOR: discovery found only %d emitted reasons, floor %d: the census arms are broken, so the identity below would be vacuous", len(want), discoveredFloor)
 	}
 
+	// ---- THE PAIR-KEYED VIEW of `want`. The file addresses rows by Type/Reason, so the identity below
+	// and every count compare against this projection, never against the triple-keyed `want` directly:
+	// `_inheritedFrom.reasons` holds 14 NAMES for 15 runtime Ready triples, and comparing a name list
+	// with a triple count is how this fails for the wrong reason.
+	wantByPair := map[string]produced{}
+	pairStatuses := map[string][]string{}
+	for _, p := range want {
+		pairStatuses[p.key()] = append(pairStatuses[p.key()], p.status)
+		if old, ok := wantByPair[p.key()]; ok {
+			// Two statuses of one reason are expected (statusSplitReasons). Two WRITERS for one pair are
+			// not: the row would be owed by two files at once, which the one-file-per-writer rule has no
+			// way to express.
+			if old.writer != p.writer {
+				t.Fatalf("%s is produced by two writers (%s and %s): one pair cannot be owed by two files", p.key(), old.writer, p.writer)
+			}
+			continue
+		}
+		wantByPair[p.key()] = p
+	}
+	// The status split is asserted EXACTLY, in both directions, so a new one fails here (where the
+	// cause is stated) instead of surfacing as a count mismatch against a list of names.
+	for k, got := range pairStatuses {
+		sort.Strings(got)
+		pinned, isSplit := statusSplitReasons[k]
+		if len(got) > 1 && !isSplit {
+			t.Errorf("%s is emitted at %v: a NEW status split. Add it to statusSplitReasons; `_inheritedFrom` stays keyed by name, so the name count does not change", k, got)
+		}
+		if isSplit {
+			sort.Strings(pinned)
+			if strings.Join(got, ",") != strings.Join(pinned, ",") {
+				t.Errorf("%s: statusSplitReasons says %v, the code emits %v", k, pinned, got)
+			}
+		}
+	}
+	for k := range statusSplitReasons {
+		if len(pairStatuses[k]) < 2 {
+			t.Errorf("statusSplitReasons lists %s, but the code emits it at %v: retire the entry", k, pairStatuses[k])
+		}
+	}
+
 	// ---- Denominators derived from the CODE, never from the file. `reasons` must hold exactly the Ready
 	// reasons this controller constructs (rdcWriter) and `_inheritedFrom` exactly the Ready reasons the
-	// runtime constructs and this process emits. Both counts come from `want`, so removing a row from the
-	// file cannot shrink the denominator it is checked against.
+	// runtime constructs and this process emits. Both counts come from `want` (through wantByPair, which
+	// is a projection of it), so removing a row from the file cannot shrink the denominator it is checked
+	// against. They count PAIRS, because that is what the file lists.
 	var wantRDCReady, wantRuntimeReady, wantRDCNonReady, wantRuntimeNonReady int
-	for _, p := range want {
+	for _, p := range wantByPair {
 		switch {
 		case p.typ == "Ready" && p.writer == rdcWriter:
 			wantRDCReady++
@@ -498,7 +580,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		}
 		have[r.key()] = r
 	}
-	for k, p := range want {
+	for k, p := range wantByPair {
 		r, ok := have[k]
 		if !ok {
 			if p.writer == "runtime" && ((p.typ == "Ready" && inherited[k]) || (p.typ != "Ready" && inheritedNR[k])) {
@@ -507,25 +589,33 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 			t.Errorf("the code writes %s (status %s, writer %s) and the table has no row for it (and _inheritedFrom does not name it)", k, p.status, p.writer)
 			continue
 		}
-		if r.Status != p.status {
-			t.Errorf("%s: table status %q, code writes %q", k, r.Status, p.status)
-		}
 		if r.Writer != p.writer {
 			t.Errorf("%s: table writer %q, code says %q", k, r.Writer, p.writer)
 		}
+		// A row carries ONE status, so a pair emitted at several cannot be one: it belongs to the writer
+		// whose own file can hold both triples. Checking this before the status comparison also keeps that
+		// comparison deterministic -- wantByPair's representative for a split pair is whichever the map
+		// yielded first.
+		if len(pairStatuses[k]) > 1 {
+			t.Errorf("%s is emitted at %v but the table holds it as a single row: a row cannot carry two statuses", k, pairStatuses[k])
+			continue
+		}
+		if r.Status != p.status {
+			t.Errorf("%s: table status %q, code writes %q", k, r.Status, p.status)
+		}
 	}
 	for k := range have {
-		if _, ok := want[k]; !ok {
+		if _, ok := wantByPair[k]; !ok {
 			t.Errorf("the table has a row %s that no code writes", k)
 		}
 	}
 	for k := range inherited {
-		if p, ok := want[k]; !ok || p.writer != "runtime" || p.typ != "Ready" {
+		if p, ok := wantByPair[k]; !ok || p.writer != "runtime" || p.typ != "Ready" {
 			t.Errorf("_inheritedFrom names %s, which is not a Ready reason the runtime constructs (%+v)", k, p)
 		}
 	}
 	for k := range inheritedNR {
-		if p, ok := want[k]; !ok || p.writer != "runtime" || p.typ == "Ready" {
+		if p, ok := wantByPair[k]; !ok || p.writer != "runtime" || p.typ == "Ready" {
 			t.Errorf("_inheritedFrom.nonReadyReasons names %s, which is not a non-Ready row the runtime constructs (%+v)", k, p)
 		}
 	}
