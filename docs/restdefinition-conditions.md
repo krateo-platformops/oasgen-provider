@@ -168,11 +168,88 @@ when a document is fixed). If it persists after a successful pass, or appears on
 ## Which conditions on a RestDefinition are not ours
 
 `Ready` and `Synced`, and their reasons (`Available`, `Creating`, `ReconcileSuccess`, `ReconcileError`,
-`ReconcilePaused`, `ReconcileDeferred`, `ManagementPolicyInvalid`, `DeletionPolicyInvalid`), are written
-by `provider-runtime`. Nothing in this repository declares them, so grep `provider-runtime` for those,
-not this repo. The measured fact that only `ExistenceAnswerable` is declared locally is what keeps this
-list short and definite. `oasgen-provider` also does **not** put this signal on `Synced`: a provider's
-own `Synced=False` does not survive a pass, because every path sets `Synced` itself first.
+`ReconcilePaused`, `ReconcileDeferred`, `ManagementPolicyInvalid`, `DeletionPolicyInvalid`), are
+**declared** by `provider-runtime`. Nothing in this repository declares them, so grep
+`provider-runtime` for those constants, not this repo. The measured fact that only
+`ExistenceAnswerable` is declared locally is what keeps this list short and definite.
+`oasgen-provider` also does **not** put this signal on `Synced`: a provider's own `Synced=False` does
+not survive a pass, because every path sets `Synced` itself first.
+
+**DECLARED THERE IS NOT WRITTEN THERE, and for `Ready=False/Creating` the difference is the whole of
+the next section.** This controller writes that condition at five sites and supplies its MESSAGE on eleven call
+paths -- the ten drift checks below, which all funnel through one site, plus one in `Observe` for a
+CRD the apiserver is not serving yet. The message is the part a consumer reads. An earlier version of this section said only "nothing
+in this repository declares them", which sent a reader looking for *why is my RestDefinition
+`Creating`* to the wrong repository (issue 1267).
+
+## `Ready=False/Creating` on a RestDefinition: the ten drift windows (issue 1267)
+
+A RestDefinition that was `Ready=True` can go `Ready=False` with reason `Creating` and come back on its
+own, with nothing wrong. **This happens on ordinary operations, including deleting the last CRs of its
+generated kind**, and a post-cleanup gate that reads the RestDefinition's `Ready` will fail if it does
+not expect it.
+
+`Observe` detects ten kinds of drift. Each one returns `ResourceUpToDate: false` with a message, the
+runtime then calls `Update`, and `Update` performs the repair. **All ten are self-resolving**: the
+controller itself does the work, including both RBAC ones, whose Role and RoleBinding sync runs from
+`Update` as well as from `Create`. Nothing here waits for a person.
+
+The messages, by the prefix up to the first format verb (pinned by
+`TestDriftMessagePrefixesArePinned`, so a reword fails the build):
+
+| message prefix | what drifted |
+|---|---|
+| `the OpenAPI document changed; regenerating the CRD` | the document's hash moved |
+| `spec.resource changed; regenerating the CRD` | the generated schema's other input moved |
+| `the provider that generated this CRD has been upgraded; regenerating the CRD` | the generator is the fifth input and nothing hashed it |
+| `the Configuration's authentication secret references changed; redeploying the controller` | a usernameRef/passwordRef/tokenRef moved |
+| `the auth-secret RBAC ` | the Role that lets the controller read its credential is missing in some namespace |
+| `the secretRef resolvers of this kind's instances reference a different set of Secrets; reprovisioning their RBAC` | the instances' secretRef targets changed |
+| `the secretRef RBAC ` | the Role for those targets is missing in some namespace |
+| `retiring served CRD versions that are no longer declared: ` | superseded served versions with no instances are being pruned |
+| `the rendered resources changed; redeploying` | the rendered manifest set differs from the last deploy |
+| `the deployed resources drifted from the render; redeploying` | what is deployed differs from the render |
+
+### Two things about this that are not obvious, and both change how you should read it
+
+**1. The message is usually EMPTY while the window is open.** `provider-runtime` v1.27.0 performs
+exactly **one status write per reconcile pass**, and on the drift path there is **no** write between
+`Observe` and `Update`. `Update` then replaces `Ready` with a **bare** `Creating()` — no message —
+before the pass's only write. So `observeDrift`'s message lives on the in-memory object and reaches the
+API server on just two kinds of path, both of which are passes that do **not** complete the `Update`:
+`Update` returning an error, or the credential-use gate deferring the pass.
+
+A consumer polling a window that resolves normally therefore sees `Ready=False`, reason `Creating`,
+**message `""`** — at any poll rate. That is the ordinary healthy reading and needs its own row in any
+classifier. **A non-empty prefix means something is holding the window open**, which is exactly when
+the label is worth having.
+
+**2. The window is not as long as the work.** Because the pass's only status write happens after
+`Update` returns, the object still reads with its **previous** `Ready` while the repair runs. The
+observable not-`Ready` window starts when `Update`'s write lands and ends at the next `Observe` that
+finds no drift. **Its length is how many passes convergence takes** — one requeue if it settles in a
+single pass, N if the drift re-detects — not the duration of the repair.
+
+### How long, and what to do about it
+
+**No test or document in this repository states a duration**, and the two figures that exist are
+relayed field observations rather than this repository's own measurements:
+
+| window | observed | source |
+|---|---|---|
+| the served-version prune, across five kinds | **1–2 minutes** | relayed, a consumer fleet |
+| a secretRef-RBAC reprovision | **≤6 seconds** (`Ready=False` at T, `Ready=True` at T+6s, 5s polling) | relayed, a consumer fleet on 1.11.0 |
+
+**Do not average them, and do not derive a timeout from either.** They are different amounts of work —
+retiring a CRD version, writing a Role and RoleBinding per namespace, re-rendering the whole manifest
+set — and whether the Deployment rolls differs between them. An earlier ~3 minute figure was measured
+on 0.98.0 and says nothing about current behaviour.
+
+**The guidance a gate should follow: wait for `Ready`, do not time out on a wall clock.** If a bound is
+unavoidable, make it generous and treat it as a liveness check rather than a correctness one — a
+consumer settled on ten minutes, chosen for headroom and not from measurement, which is about 100x the
+one measured window. Classify by the message when it is there, treat an empty message as "still
+converging", and treat an unrecognised non-empty message as worth a look rather than as a failure.
 
 ## Why a condition rather than `status.schemaWarnings`
 
