@@ -926,6 +926,27 @@ func moduleDir(t *testing.T, mod string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// runtimeModule is the module whose condition package this controller inherits reasons from.
+const runtimeModule = "github.com/krateo-platformops/unstructured-runtime"
+
+// moduleVersion is the version of mod AS RESOLVED FOR THIS BUILD, from the same instrument that
+// locates its source (go list -m), so the two cannot disagree.
+//
+// WHY IT IS READ AND NOT TYPED. _inheritedFrom.tag used to be a literal in this file. It read v1.45.2
+// against a go.mod pinned to v1.43.1, and nothing could object: the census reads the RESOLVED module,
+// so the tag was free text that no check tied to the pin. It had already drifted far enough to be
+// wrong -- CreateWithheld exists AND is referenced at v1.45.2, so a CreateWithheldByPolicy row was
+// already owed at the tag the file claimed, and the table was stale before anyone bumped anything.
+// Deriving it closes that gap: the tag now moves with the pin or the test fails.
+func moduleVersion(t *testing.T, mod string) string {
+	t.Helper()
+	b, err := exec.Command("go", "list", "-m", "-f", "{{.Version}}", mod).Output()
+	if err != nil || strings.TrimSpace(string(b)) == "" {
+		t.Fatalf("resolving the version of %s: %v", mod, err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
 func sortedKeys(m map[string]bool) []string {
 	var out []string
 	for k := range m {

@@ -46,7 +46,9 @@ reasons, are named under `_inheritedFrom.reasons`, and the runtime's non-Ready r
   constructing code), `reasons`, plus `_`-prefixed keys (`_census`, `_fields`, `_undetermined`,
   `_nonReadyRows`, `_inheritedFrom`). A reader ignores every `_`-prefixed key.
 * `_inheritedFrom` names the rows the runtime owns and this controller emits
-  (`krateo-platformops/unstructured-runtime` at v1.45.2, whose own file carries their rows): `reasons` is the
+  (`krateo-platformops/unstructured-runtime` at the version `go.mod` resolves, whose own file carries their
+  rows; `tag` is asserted against that resolved version, not typed, so it cannot drift from the pin):
+  `reasons` is the
   14 Ready reason names and `nonReadyReasons` the 7 non-Ready rows as `Type/Reason` (`Synced/ReconcileSuccess`,
   `Synced/ReconcileError`, `Synced/ReconcilePaused`, `Synced/ReconcileDeferred`,
   `Synced/ManagementPolicyInvalid`, `Synced/DeletionPolicyInvalid`, `Synced/NotObserved`). The two sets are separate on purpose, so

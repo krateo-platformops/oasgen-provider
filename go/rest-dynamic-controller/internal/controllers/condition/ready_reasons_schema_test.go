@@ -153,12 +153,19 @@ func TestSchemaVersionAndWriter(t *testing.T) {
 	}
 }
 
-// TestInheritedFromNamesTheRuntimeRows pins the names, the repo and the tag the runtime's own file
-// was checked at, so a name cannot be dropped or added unnoticed.
+// TestInheritedFromNamesTheRuntimeRows pins the names and the repo, and ties the tag to the RESOLVED
+// module version, so a name cannot be dropped or added unnoticed and the tag cannot drift from the pin.
 func TestInheritedFromNamesTheRuntimeRows(t *testing.T) {
 	f := loadSchemaFile(t)
-	if f.Inherited.Repo != "krateo-platformops/unstructured-runtime" || f.Inherited.Tag != "v1.45.2" {
-		t.Errorf("_inheritedFrom repo/tag = %q/%q", f.Inherited.Repo, f.Inherited.Tag)
+	if f.Inherited.Repo != "krateo-platformops/unstructured-runtime" {
+		t.Errorf("_inheritedFrom repo = %q", f.Inherited.Repo)
+	}
+	// THE TAG IS READ FROM THE BUILD, NOT TYPED HERE (see moduleVersion). The names below are a census
+	// of the runtime AS RESOLVED, so a tag naming a different version makes this file claim a census it
+	// did not do -- which is exactly how it went stale before.
+	if got, want := f.Inherited.Tag, moduleVersion(t, runtimeModule); got != want {
+		t.Errorf("_inheritedFrom.tag = %q, but %s resolves to %q for this build: the names below were "+
+			"censused against the resolved version, so the tag must name it", got, runtimeModule, want)
 	}
 	want := []string{"Unavailable", "Creating", "Deleting", "Available", "ReconcilePaused", "ObserveFailed",
 		"CreateOutcomeUnknown", "CreateOutcomeUnanswerable", "CreateOutcomeUnresolved", "DeletionWaitsOnCreateOutcome",
