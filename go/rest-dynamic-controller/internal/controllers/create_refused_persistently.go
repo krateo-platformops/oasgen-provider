@@ -47,35 +47,47 @@ const DefaultCreateRefusalReportAfter = time.Hour
 // same way.
 const annotationCreateRefusedSince = "krateo.io/create-refused-since"
 
-// createRefusedLongerThan reports whether this resource has been not-Ready for at least d, using the
-// Ready condition's lastTransitionTime as the anchor.
+// createRefusedLongerThan reports whether this resource has been refused a create for at least d, and
+// how long. THE CLOCK IS THE ANNOTATION krateo.io/create-refused-since (annotationCreateRefusedSince),
+// and has been since release 0.96.0 (issue 929, #940). Before 0.96.0 the clock was the Ready condition's
+// lastTransitionTime; that design is gone, and the const above says why. Anything that still describes
+// Ready's stamp as the anchor is describing a release before 0.96.0.
 //
-// WHY THAT IS A VALID ANCHOR, and it is the only part of this worth checking carefully. The runtime's
-// condition.Upsert holds the timestamp while the STATUS is unchanged:
+// THE STAMP IS WRITTEN ONCE, by recordAndReportCreateRefusal, on the first refusal (only when absent),
+// and is never rewritten or cleared. A success later than the stamp makes it historical instead -- see
+// the external-create-succeeded comparison in the body.
+//
+// ABSENT MEANS "NOT YET", and deliberately does NOT fall back to Ready's lastTransitionTime: that
+// fallback would reintroduce issue 929 for exactly the resources carrying the annotation, because
+// Ready=False -> Unknown -> False on one transient observe error resets Ready's stamp.
+//
+// Ready=True IS A VETO, NOT THE CLOCK. A Ready=True resource never reports, whatever its stamp says; the
+// interval always comes from the annotation.
+//
+// A krateo.io/external-create-succeeded LATER THAN THE STAMP makes the stamp historical, which is why nothing
+// clears the annotation (a missed clear would report too early; this comparison cannot be missed).
+//
+// AN UNPARSABLE STAMP READS AS "NOT YET": the report is a brake, and a corrupt brake fails open.
+//
+// WHY READY'S STAMP COULD NOT SERVE (kept because the reasoning still explains the const's design). The
+// runtime's condition.Upsert holds the timestamp while the STATUS is unchanged:
 //
 //	if el.Status == co.Status && !el.LastTransitionTime.IsZero() {
 //		// Same status: this is not a transition. Keep the moment it became true.
 //		co.LastTransitionTime = el.LastTransitionTime
 //	}
 //
-// A create that keeps being refused stays at Ready=False, so the stamp holds at the moment it first
-// became False. No new field, no annotation, nothing to migrate.
+// Upsert compares Status, not Reason, so a resource already Ready=False for an unrelated reason carries
+// a stamp earlier than its first create attempt, and any status round trip through a value the
+// component does not write resets it. The annotation avoids both: it is stamped at the first refusal
+// and no runtime write touches it. The message still says "not Ready" rather than "retrying" -- see
+// customcondition.CreateRefusedPersistently, whose message names the measured quantity and not an
+// inferred one.
 //
-// AND THE CONDITION THIS GATES IS ITSELF Ready=False, which is what makes the arrangement stable rather
-// than lucky: setting it does not change the status, so it does not reset the anchor it just read. A
-// condition that moved its own anchor would re-arm the timer every cycle and never fire twice.
-//
-// THE TWO STAMPS THAT LOOK RIGHT AND ARE NOT. krateo.io/external-create-pending is written as
+// THE TWO RUNTIME STAMPS THAT LOOK RIGHT AND ARE NOT. krateo.io/external-create-pending is written as
 // `SetExternalCreatePending(el, time.Now())` before every create attempt, and external-create-failed is
 // re-set on every failure, so both move each cycle. Measured in unstructured-runtime v1.28.1. Anchoring
 // on either would mean the deadline never arrives.
-//
-// THE EDGE, STATED BECAUSE THE MESSAGE MUST NOT CLAIM OTHERWISE: Upsert compares Status, not Reason. A
-// resource that was already Ready=False for an unrelated reason before its create began failing carries
-// an anchor earlier than its first create attempt, so this can fire after less than d of actual create
-// refusals. That is why the condition says "not Ready" rather than "retrying" -- see
-// customcondition.CreateRefusedPersistently, whose message names the measured quantity and not an
-// inferred one.
 func createRefusedLongerThan(mg *unstructured.Unstructured, d time.Duration, now time.Time) (time.Duration, bool) {
 	if mg == nil || d <= 0 {
 		return 0, false

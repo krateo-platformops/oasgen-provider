@@ -207,12 +207,20 @@ func Updating() metav1.Condition {
 // CreateOutcomeUnknown and cannot even be deleted (issue 818). A signal is additive; a behaviour change
 // there is a regression.
 //
-// THE MESSAGE NAMES THE MEASURED QUANTITY, "not Ready for <d>", rather than "retried for <d>". The
-// anchor is the Ready condition's lastTransitionTime, and the runtime's Upsert compares STATUS not
-// Reason -- so a resource already Ready=False for an unrelated reason carries an earlier anchor than its
-// first create attempt. Saying "retried for an hour" would be a claim the anchor cannot support. See
-// createRefusedLongerThan for the anchor's derivation and why the two external-create-* stamps cannot
-// serve.
+// THE MESSAGE SAYS "not Ready for <d>" RATHER THAN "retried for <d>", and <d> is not a retry count:
+// the clock is the krateo.io/create-refused-since annotation, and has been since release 0.96.0 (issue
+// 929, #940). Before 0.96.0 it was the Ready condition's lastTransitionTime, whose Upsert compares
+// STATUS and not Reason; anything that still calls Ready's stamp the anchor is describing a release
+// before 0.96.0.
+//
+// WHAT THE WORDING IS EXACT ABOUT, AND WHAT IT APPROXIMATES. A resource that reports is not Ready at
+// that moment -- createRefusedLongerThan vetoes a Ready=True resource outright -- so the state the
+// message names is observable rather than inferred. The INTERVAL, though, is measured from the first
+// refusal, so a Ready interlude between that stamp and now would not be subtracted, and the wording
+// would overstate by its length. The wording is kept because the alternative, "retried for <d>", is
+// not observable at all: the limiter's count is spent once per object lifetime and nothing publishes
+// it. See createRefusedLongerThan for the clock's derivation and why the two external-create-* stamps
+// cannot serve.
 func CreateRefusedPersistently(d time.Duration, code int, detail string) metav1.Condition {
 	msg := fmt.Sprintf("the vendor has refused this create and the resource has not been Ready for %s", d.Round(time.Second))
 	if code != 0 {
