@@ -243,14 +243,14 @@ rdc:
   #
   # THE ENDPOINT SAYS WHERE AND NOTHING ABOUT WHETHER, and there are THREE separate switches, all
   # defaulting to false. This chart documented one of them, which is issue 729: 34 generated
-  # controllers on krateo-057 had the endpoint set, every channel off, and exported nothing.
+  # controllers on a live cluster had the endpoint set, every channel off, and exported nothing.
   #
   #   OTEL_ENABLED          OTLP METRICS export
   #   OTEL_TRACING_ENABLED  OTLP TRACE export
   #   OTEL_LOGS_ENABLED     the AUDIT TRAIL (krateo_audit rows)
   #
   # THEY ARE INDEPENDENT, NOT A MASTER AND SUB-SWITCHES, and that is measured rather than inferred:
-  # on krateo-057 all 34 rest-dynamic-controller ConfigMaps carry OTEL_LOGS_ENABLED=true with no
+  # on a live cluster all 34 rest-dynamic-controller ConfigMaps carry OTEL_LOGS_ENABLED=true with no
   # OTEL_ENABLED key at all, and they export audit rows -- while 76 core-provider ConfigMaps carry
   # OTEL_LOGS_ENABLED=false with OTEL_ENABLED=true and OTEL_TRACING_ENABLED=true. So setting
   # OTEL_ENABLED=true expecting "all telemetry" gets metrics and traces and NO audit trail.

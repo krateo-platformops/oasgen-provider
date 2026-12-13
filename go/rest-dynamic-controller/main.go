@@ -68,7 +68,7 @@ func otelExportState(hasEndpoint, metrics, traces, logs bool) string {
 
 const (
 	// The endpoint says WHERE and nothing about WHETHER: a cluster that looks instrumented, exporting
-	// nothing. 34 generated controllers on krateo-057 were in this state (issue 729).
+	// nothing. 34 generated controllers on a live cluster were in this state (issue 729).
 	otelEndpointWithoutChannel = "endpoint-without-channel"
 	// Telemetry is produced and discarded. WORSE than the above, because a consumer sees no rows and
 	// cannot distinguish "export broken" from "nothing happened" -- an audit trail that stops arriving
@@ -341,7 +341,7 @@ func main() {
 	//
 	// All three channel switches were already on that line. What was missing is the ENDPOINT, and the
 	// relationship between them: OTEL_EXPORTER_OTLP_ENDPOINT says WHERE and says nothing about WHETHER.
-	// 34 generated controllers on krateo-057 had the endpoint set, every channel defaulting false, and
+	// 34 generated controllers on a live cluster had the endpoint set, every channel defaulting false, and
 	// exported nothing -- while "Metrics server disabled" (a different thing: the Prometheus scrape
 	// listener) read to an operator as the OTLP export being off for a reason they understood.
 	//

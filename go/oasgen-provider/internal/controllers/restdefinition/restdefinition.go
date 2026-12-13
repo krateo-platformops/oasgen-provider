@@ -1239,7 +1239,7 @@ func (e *external) backfillVersionLabelsReporting(ctx context.Context, cr *defin
 	// The chart cannot declare it: a generated kind's API group comes from spec.resourceGroup and cannot be
 	// enumerated in a release. The chart's wildcard rule is `verbs: [get, list, watch]` -- read-only on
 	// purpose -- so backfillVersionLabels, which selects on label ABSENCE and then PATCHES, was refused on
-	// every generated kind on every pass. Measured on krateo-057: 28 Configuration objects, none labelled,
+	// every generated kind on every pass. Measured on a live cluster: 28 Configuration objects, none labelled,
 	// 28 Events whose count climbed ~6/min until the apiserver's TTH deleted and recreated them, for six
 	// days, with ZERO bare resource kinds affected -- because a resource instance is written often and the
 	// admission policy had already stamped it, so the backfill never selected one.

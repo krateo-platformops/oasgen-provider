@@ -5326,7 +5326,7 @@ chart and **11** in another, which is why both skipped that release for this pat
 
 `values.yaml` and `values.schema.json` now name **all three** export switches with what each one gates,
 where they documented one. **The endpoint says WHERE and nothing about WHETHER**, and all three default to
-false — 34 generated controllers on krateo-057 had the endpoint set, every channel off, and exported
+false — 34 generated controllers on a live cluster had the endpoint set, every channel off, and exported
 nothing.
 
 **They are independent, not a master and sub-switches, and that is measured rather than inferred:** on that
@@ -5429,7 +5429,7 @@ a create and not yet list it — Ironic demonstrated exactly that, a node `activ
 show. It stays an **error** rather than becoming "definitely absent", because absence would license a
 re-create.
 
-**`:191` is the measured one.** The observability session found **321** of these on krateo-057 from a vendor
+**`:191` is the measured one.** The observability session found **321** of these on a live cluster from a vendor
 503, across 17 resources of one kind, all clearing within the same second when the vendor recovered.
 
 > `Note (2026-11-16)` — **the seven setup failures are a deliberate hold, not an oversight.** Each covers
@@ -5588,7 +5588,7 @@ control-plane VIP), a github webhook's `config.secret` (the HMAC secret, silentl
 ### The OTLP endpoint is not the switch (issue 729)
 
 A startup line now says whether the endpoint and the three export channels agree. `OTEL_EXPORTER_OTLP_ENDPOINT`
-says *where* and nothing about *whether*: 34 generated controllers on krateo-057 had the endpoint set,
+says *where* and nothing about *whether*: 34 generated controllers on a live cluster had the endpoint set,
 every channel defaulting false, and exported nothing. Both directions warn, and the worse one is a channel
 enabled with **no** endpoint — telemetry produced and discarded, which a consumer cannot distinguish from
 no activity.
@@ -5769,7 +5769,7 @@ written into that section.
 **This release is not what it was scoped to be, and the reason is worth stating first.** 0.74.0 was
 scoped around #400 — a spec field holding a map or array is replayed to the vendor whole, deleting
 server-held keys the CR cannot express. It ships **#400's detection half and not its merge**: a live
-failure on krateo-057 (#717) took priority, and two peer-found defects arrived with measurements
+failure on a live cluster (#717) took priority, and two peer-found defects arrived with measurements
 attached. The merge — a declaration, a fresh read before the update, a per-key merge — is next.
 
 `git log 0.73.0..0.74.0` holds **nine** commits: **#721** (the live one), **#725** (#400's first half),
@@ -5788,7 +5788,7 @@ The provider's own ClusterRole ends with `apiGroups: ["*"], resources: ['*'], ve
 `spec.resourceGroup` and cannot be enumerated in a release. Every other rule names a fixed group. **So
 the oas-version backfill, whose whole job is a PATCH, was refused on every generated kind.**
 
-Measured on krateo-057: **28 Configuration objects with no `krateo.io/oas-version` label**, failing every
+Measured on a live cluster: **28 Configuration objects with no `krateo.io/oas-version` label**, failing every
 pass since **2026-11-10 08:13Z**. Zero bare resource kinds affected — the backfill selects on label
 ABSENCE and the admission policy stamps on WRITE, so a resource instance is written often and already
 labelled, while a Configuration written once at install is permanently selected and permanently refused.
