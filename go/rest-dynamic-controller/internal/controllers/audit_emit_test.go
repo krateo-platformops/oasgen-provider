@@ -279,7 +279,7 @@ func TestNoAuditCallSiteInventsAnHTTPMethod(t *testing.T) {
 
 // TestEmitAuditCarriesTheSchemaVersion settles a question that otherwise needs a cluster.
 //
-// The observability session's dz-audit sweep found 24 RDC rows on krateo-057 with no
+// The observability session's dz-audit sweep found 24 RDC rows on a live cluster with no
 // `krateo.audit.schema_version`, while core-provider, the cdc, authn and the gateway projection all
 // carried '1'. The first reading was that RDC's audit pin (v0.6.0, against their v0.13.0) predated the
 // stamp -- which would have made it a dependency bump.

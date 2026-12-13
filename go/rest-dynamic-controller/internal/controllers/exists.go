@@ -325,7 +325,7 @@ func existenceAnswer(log logging.Logger, res *getter.Resource, action apiaction.
 		// 401 and 403 are handled ABOVE and no longer reach here; this arm is the codes that genuinely
 		// heal by waiting.
 		//
-		// TRANSIENT, and measured: observability found 321 of these on krateo-057 from a vendor 503 that
+		// TRANSIENT, and measured: observability found 321 of these on a live cluster from a vendor 503 that
 		// recovered, all 17 affected resources clearing within the same second. A vendor outage is the
 		// textbook case for "ask again later", and it is the commonest member of this set.
 		return false, ucontroller.ExistenceUndetermined(fmt.Errorf("existence check: reading external state via %s: %w", action, callErr))
