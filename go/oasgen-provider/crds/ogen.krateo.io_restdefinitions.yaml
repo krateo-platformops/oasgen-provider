@@ -930,8 +930,8 @@ spec:
                     description: |-
                       ObserveApiRef, when set, delegates the OBSERVE of this resource to a Snowplow RESTAction instead of the
                       get/findby verbs: the rest-dynamic-controller invokes the referenced RESTAction (via snowplow /call,
-                      under its own identity) each reconcile — passing the resource's name/namespace/uid and its identifier
-                      values (not the whole spec) as request extras — and projects the RESTAction's composed .status into
+                      under its own identity) each reconcile — passing the resource's name/namespace/uid, its identifier
+                      values AND THE WHOLE SPEC under "spec" as request extras — and projects the RESTAction's composed .status into
                       this resource's status (leaving the runtime-managed conditions untouched). It dissolves proxies whose
                       only job is to compose a multi-call observation (read several sub-resources and shape one status). The
                       referenced RESTAction is trusted platform configuration. Being reconcile behavior rather than CRD
