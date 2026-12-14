@@ -128,6 +128,18 @@ const (
 	// kind generates, and only that verb is unusable.
 	CodePageNumberWithoutEndSignal GenerationCode = "PageNumberWithoutEndSignal"
 
+	// CodeFindByPaginationNotDeclared indicates that a findby verb declares no pagination block while the
+	// OAS operation it calls declares pagination-shaped query parameters, so the findby reads exactly one
+	// page of a collection the vendor's own document says is paged (issue 1240). The failure it predicts is
+	// silent and late: the account fills up, the target falls past page one, the no-match is synthesised
+	// into a 404 and the reconciler creates a DUPLICATE of a live external resource.
+	//
+	// ADVISORY ON PURPOSE, where a reserved identifier is refused. The parameter vocabulary is a heuristic
+	// over naming conventions, not a fact the document states: a vendor is free to call a filter `limit`.
+	// A refusal built on a heuristic blocks a correct definition, and the wrong guess here costs an author
+	// one warning to dismiss, where the wrong guess in the other direction costs a duplicated resource.
+	CodeFindByPaginationNotDeclared GenerationCode = "FindByPaginationNotDeclared"
+
 	// CodeObserveAddressedByUpdatedField indicates that every get/findby verb of a kind is addressed by a
 	// spec field the update verb's body also carries, so editing that field changes what the observe looks
 	// for and the update is unreachable for the edit it exists to serve (issue 1183). Non-fatal.
