@@ -140,6 +140,10 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	// A pageNumber block with no end signal, which the controller refuses to walk (issue 1242).
 	generationWarnings = append(generationWarnings, g.warnPageNumberWithoutEndSignal()...)
 
+	// A findby with NO pagination block against an operation whose own parameters say the collection is
+	// paged: one page is read and the reconciler duplicates anything past it (issue 1240).
+	generationWarnings = append(generationWarnings, g.warnFindByPaginationNotDeclared()...)
+
 	// An observe addressed only by a status field the create response populates: unrecoverable if the
 	// status write after a successful create fails (issue 1184).
 	generationWarnings = append(generationWarnings, g.warnObserveAddressedByCreatePopulatedStatus(specSchema)...)
