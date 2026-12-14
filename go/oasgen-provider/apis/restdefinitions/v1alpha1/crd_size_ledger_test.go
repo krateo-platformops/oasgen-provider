@@ -86,10 +86,12 @@ const (
 // -> 224,876 (issue 1242: header.absentMeans, an enum with a default and a doc comment stating its failure mode).
 // -> 225,974 (issue 1242: response stays optional, its doc now explains why).
 // -> 226,148 (issue 1252: pageSize and totalItemsPath docs now say the total is compared against items read).
+// -> 226,156 (+8, description prose alone: observeApiRef claimed the observe does NOT get the whole spec,
+// and buildExtras has passed it in every direction since 0.20.0).
 var wantCRDBytes = map[string]int{
-	crdHelm:    226148,
-	crdOasgen:  226148,
-	crdFixture: 226148,
+	crdHelm:    226156,
+	crdOasgen:  226156,
+	crdFixture: 226156,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.
