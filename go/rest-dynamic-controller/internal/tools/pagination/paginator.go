@@ -130,6 +130,9 @@ func newPaginator(config *getter.Pagination) (Paginator, error) {
 		if config.PageNumber != nil {
 			return nil, fmt.Errorf("pagination type is 'continuationToken' but a 'pageNumber' config block is also set")
 		}
+		if config.OffsetLimit != nil {
+			return nil, fmt.Errorf("pagination type is 'continuationToken' but an 'offsetLimit' config block is also set")
+		}
 		// maxPages is OPTIONAL here, unlike pageNumber's, because this strategy's default end signal is
 		// token absence and that terminates a walk on its own. Zero means "no author bound", which is
 		// valid and is what every pre-0.73.0 continuationToken RestDefinition carries.
@@ -147,6 +150,9 @@ func newPaginator(config *getter.Pagination) (Paginator, error) {
 		}
 		if config.ContinuationToken != nil {
 			return nil, fmt.Errorf("pagination type is 'pageNumber' but a 'continuationToken' config block is also set")
+		}
+		if config.OffsetLimit != nil {
+			return nil, fmt.Errorf("pagination type is 'pageNumber' but an 'offsetLimit' config block is also set")
 		}
 		// maxPages has no default on purpose -- the author states how far the search may go. Zero means
 		// the field was never set (an old RestDefinition, or hand-written JSON), and defaulting it here
@@ -171,6 +177,59 @@ func newPaginator(config *getter.Pagination) (Paginator, error) {
 				"(totalPagesPath or totalItemsPath); a page shorter than the requested size is not evidence of the last page")
 		}
 		return NewPageNumberPaginator(config.PageNumber), nil
+	case "offsetLimit":
+		if config.OffsetLimit == nil {
+			return nil, fmt.Errorf("pagination type is 'offsetLimit' but the offsetLimit config block is missing")
+		}
+		if config.PageNumber != nil {
+			return nil, fmt.Errorf("pagination type is 'offsetLimit' but a 'pageNumber' config block is also set")
+		}
+		if config.ContinuationToken != nil {
+			return nil, fmt.Errorf("pagination type is 'offsetLimit' but a 'continuationToken' config block is also set")
+		}
+		// maxPages is REQUIRED, as pageNumber's is and unlike continuationToken's. A token walk ends when
+		// the vendor stops issuing tokens, which terminates on its own; a window walk ends only when the
+		// author's stop rule says so, and both stop rules available here can be defeated by a vendor (a
+		// capped offset window makes an empty page a lie, a per-page count posing as a total makes the
+		// comparison one). A bound the author chose is the backstop for both.
+		if config.OffsetLimit.MaxPages <= 0 {
+			return nil, fmt.Errorf("pagination type is 'offsetLimit' but maxPages is not set (got %d): it is required and has no default", config.OffsetLimit.MaxPages)
+		}
+		if config.OffsetLimit.MaxPages > MaxFindByPages {
+			return nil, fmt.Errorf("offsetLimit maxPages=%d exceeds the hard findby ceiling of %d", config.OffsetLimit.MaxPages, MaxFindByPages)
+		}
+		// EXACTLY ONE stop rule. Neither is refused for the reason pageNumber's missing end signal is: a
+		// window walk advances by what it received, so with no rule at all an empty page is undecidable
+		// and the walk would reread one window forever. BOTH is refused because they can disagree -- a
+		// total reached while pages keep arriving, or an empty page before the total -- and a walk cannot
+		// honour two authorities on the same question. The author says which one the vendor supports.
+		ol := config.OffsetLimit.Response
+		hasBody := ol != nil && ol.Body != nil
+		endsEmpty := ol != nil && ol.EndsOnEmptyPage
+		if !hasBody && !endsEmpty {
+			return nil, fmt.Errorf("pagination type is 'offsetLimit' but no stop rule is declared: " +
+				"declare offsetLimit.response.body.totalItemsPath, or offsetLimit.response.endsOnEmptyPage: true " +
+				"if the vendor reports no total and a window returning zero items is the end of the collection")
+		}
+		if hasBody && endsEmpty {
+			return nil, fmt.Errorf("pagination type is 'offsetLimit' declares BOTH response.body and " +
+				"response.endsOnEmptyPage: exactly one stop rule may be declared, because the two can disagree on " +
+				"the same response and neither is then authoritative")
+		}
+		if hasBody && ol.Body.TotalItemsPath == "" {
+			return nil, fmt.Errorf("pagination type is 'offsetLimit' declares response.body but no totalItemsPath: " +
+				"there is no totalPagesPath counterpart, because a page count cannot be turned into an offset " +
+				"without assuming the page size a server's clamp breaks")
+		}
+		if config.OffsetLimit.Request.OffsetPath == "" {
+			return nil, fmt.Errorf("pagination type is 'offsetLimit' but request.offsetPath is empty: name the " +
+				"parameter carrying the window start, e.g. offset, $skip or startAt")
+		}
+		if config.OffsetLimit.Request.StartOffset < 0 {
+			return nil, fmt.Errorf("offsetLimit request.startOffset is %d: a window cannot start before the "+
+				"collection does", config.OffsetLimit.Request.StartOffset)
+		}
+		return NewOffsetLimitPaginator(config.OffsetLimit), nil
 	// other pagination types can be added here
 	default:
 		return nil, fmt.Errorf("unsupported pagination type: %s", config.Type)

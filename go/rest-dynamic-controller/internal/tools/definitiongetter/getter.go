@@ -81,14 +81,14 @@ type CorrelationObserve struct {
 }
 
 type Pagination struct {
-	// Type specifies the pagination strategy: "continuationToken" or "pageNumber".
+	// Type specifies the pagination strategy: "continuationToken", "pageNumber" or "offsetLimit".
 	Type string `json:"type"`
 	// Configuration for 'continuationToken' pagination. Required if type is 'continuationToken'.
 	ContinuationToken *ContinuationTokenConfig `json:"continuationToken,omitempty"`
 	// Configuration for 'pageNumber' pagination. Required if type is 'pageNumber'.
 	PageNumber *PageNumberConfig `json:"pageNumber,omitempty"`
-	// (Future) Configuration for 'offset' pagination.
-	//Offset *OffsetConfig `json:"offset,omitempty"`
+	// Configuration for 'offsetLimit' pagination. Required if type is 'offsetLimit'.
+	OffsetLimit *OffsetLimitConfig `json:"offsetLimit,omitempty"`
 }
 
 // PageNumberConfig holds the settings for page-number pagination (?page=N&per_page=M).
@@ -145,6 +145,74 @@ type PageNumberBodySignal struct {
 	TotalPagesPath string `json:"totalPagesPath,omitempty"`
 	// TotalItemsPath is a path to the total number of items. It is compared against the items actually read; request.pageSize is not needed and is never used to judge the end.
 	TotalItemsPath string `json:"totalItemsPath,omitempty"`
+}
+
+// OffsetLimitConfig holds the settings for offset pagination (?offset=N&limit=M, ?$skip=N&$top=M,
+// ?startAt=N&maxResults=M). It is pageNumber with a window address instead of a page ordinal.
+//
+// THE WINDOW ADVANCES BY THE NUMBER OF ITEMS RECEIVED, not by the declared limit, and that is the one
+// place this strategy deliberately differs from the obvious reading of the vendor's own documentation.
+// A server is free to clamp a requested limit -- documented maxima such as 100 are common -- and
+// advancing by the REQUESTED limit after a clamped page steps straight over every item the clamp
+// withheld. The collection is then reported complete having read a fraction of it, which is the silent
+// miss the short-page rule was deleted for rather than repaired.
+//
+// The cost of advancing by what arrived is that a vendor which filters server-side AFTER windowing can
+// return an empty window with items still beyond it. That case terminates early where the clamp case
+// reads the wrong answer silently, and it is rare where the clamp is common.
+//
+// IT FOLLOWS THAT AN EMPTY PAGE CAN NEVER BE "MorePages": the advance IS the item count, so a page of
+// nothing cannot move the window and a walk that treated it as continuing would request the same window
+// forever. Every branch below therefore resolves an empty page one way or the other.
+type OffsetLimitConfig struct {
+	// Request: how the window's start (and optionally its size) are sent.
+	Request OffsetLimitRequest `json:"request"`
+	// Response: how the end of the collection is recognised. Exactly one of body or endsOnEmptyPage.
+	Response *OffsetLimitResponse `json:"response,omitempty"`
+	// MaxPages bounds the walk. Exhausting it is its own outcome, never absence.
+	MaxPages int `json:"maxPages"`
+}
+
+// OffsetLimitRequest declares how the window is addressed.
+type OffsetLimitRequest struct {
+	// Where the offset goes. Only "query" is supported.
+	OffsetIn string `json:"offsetIn"`
+	// OffsetPath is the parameter name carrying the window start, e.g. "offset", "$skip", "startAt".
+	OffsetPath string `json:"offsetPath"`
+	// StartOffset is the offset of the first window -- 0 for most APIs, 1 for 1-based ones.
+	StartOffset int `json:"startOffset"`
+	// LimitIn / LimitPath / Limit optionally request a window size.
+	LimitIn   string `json:"limitIn,omitempty"`
+	LimitPath string `json:"limitPath,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+// OffsetLimitResponse declares how the end of the collection is recognised. Exactly one mechanism.
+//
+// There is no header signal here, unlike pageNumber. A next-link header addresses the next page for
+// you, and an API that returns one is describing a cursor rather than a window -- continuationToken is
+// the strategy for that, and offering both would invite a declaration that walks by offset while
+// reading an end signal belonging to a different traversal.
+type OffsetLimitResponse struct {
+	// Body recognises the end by comparing a reported total against the items actually read.
+	Body *OffsetLimitBodySignal `json:"body,omitempty"`
+	// EndsOnEmptyPage declares that a window returning zero items is the end of the collection.
+	//
+	// It exists because a measured endpoint has no total, no hasMore, no next link and no token header,
+	// confirmed with a positive control against a sibling endpoint that does carry one: requiring a body
+	// signal would strand it. It is a DECLARATION rather than a default because it is an assumption about
+	// the vendor -- sound against a limit clamp, which returns fewer items but never zero while items
+	// remain, and unsound against a vendor that caps the offset window, where an empty page past the cap
+	// with items still beyond it reads as the end.
+	EndsOnEmptyPage bool `json:"endsOnEmptyPage,omitempty"`
+}
+
+// OffsetLimitBodySignal reads a total from the body and compares it against progress so far.
+type OffsetLimitBodySignal struct {
+	// TotalItemsPath is a path to the total number of items in the collection. It is compared against
+	// the items actually read. There is no totalPagesPath counterpart: a window has no page ordinal, so
+	// a page count cannot be turned into an offset without assuming the very page size a clamp breaks.
+	TotalItemsPath string `json:"totalItemsPath"`
 }
 
 // ContinuationTokenConfig holds the specific settings for token-based pagination.
