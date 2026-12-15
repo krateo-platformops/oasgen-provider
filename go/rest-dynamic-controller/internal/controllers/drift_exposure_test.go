@@ -75,13 +75,17 @@ func TestDriftExposureDoesNotMoveTheLatch(t *testing.T) {
 }
 
 // TestUpdateCallsTheDriftMessageCarryForward is a STATIC call-site check, not a behavioural one, and is
-// labelled so deliberately. Update cannot be driven without a cluster here: its only existing driver is
-// the kind-based integration test, which the clusterguard refuses to run locally. Faking its HTTP and
-// swagger machinery would make scaffolding larger than the one line it covers.
+// labelled so deliberately.
 //
 // What it guards: observedDriftMessage can be entirely correct and never called, and then every other
 // check passes (build, vet, the helper's own test, mutation of the strings). This fails if Update's body
 // stops calling it, or if the call is made from anywhere other than Update.
+//
+// This used to say Update could not be driven without a cluster, which is why the check was static. That
+// is no longer true -- update_carried_edit_test.go and premature_ready_delegated_update_test.go both drive
+// the real handler.Update offline against an httptest vendor -- so the carry-forward now has behavioural
+// coverage on the delegated path too, and this check is the backstop that catches a call site DELETED
+// rather than one that misbehaves. Kept for that reason, not for the original one.
 func TestUpdateCallsTheDriftMessageCarryForward(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "restResources.go", nil, 0)
@@ -107,9 +111,14 @@ func TestUpdateCallsTheDriftMessageCarryForward(t *testing.T) {
 			return true
 		})
 	}
-	assert.Equal(t, 1, inUpdate,
-		"Update must call observedDriftMessage exactly once: without it Update's Updating condition "+
-			"erases the drift progress Observe wrote, and a consumer reading between polls sees none (issue 964)")
+	// TWO, one per update path, and the count is the point: the native path (which sets Updating after a
+	// successful PUT) and the DELEGATED path (updateApiRef, which sets Updating after the RESTAction is
+	// requested -- issue 1282). Both replace the Ready condition Observe wrote, so both must carry its
+	// drift message forward; a path that forgets is exactly the 964 regression, on a path 964 predates.
+	assert.Equal(t, 2, inUpdate,
+		"Update must call observedDriftMessage once per update path, native and updateApiRef-delegated: "+
+			"without it Update's Updating condition erases the drift progress Observe wrote, and a "+
+			"consumer reading between polls sees none (issues 964, 1282)")
 	assert.Equal(t, 0, elsewhere, "the carry-forward belongs in Update only")
 }
 

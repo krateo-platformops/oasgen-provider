@@ -2337,7 +2337,30 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 			return err
 		}
 		h.emitAudit(ctx, mg, cli.ServerURL(), "", 0, nil)
-		if err := unstructuredtools.SetConditions(mg, condition.Available()); err != nil {
+		// UPDATING, NOT AVAILABLE (#1282). The RESTAction was REQUESTED, not confirmed. snowplow answers
+		// 200 even when a stage failed -- which is why mutateViaRestAction only WARNS on failedStages and
+		// leaves the outcome to the next observe -- and the post-write confirmation that actually decides
+		// runs about five seconds later.
+		//
+		// This used to write Available, stamping Ready=True/Available at the moment of the request. The
+		// resulting sequence, measured by keycloak-provider-kog on a KeycloakUserRealmRoleMapping:
+		//
+		//	23:47:12.436Z  update requested      -> Ready True/Available
+		//	23:47:17.481Z  post-write confirmation found it not yet converged -> Ready False/Unavailable
+		//
+		// so for five seconds the CR asserted a convergence nothing had checked. Keeping Status=True with
+		// a different Reason would NOT fix that: consumers read Status, not Reason -- `kubectl wait
+		// --for=condition=Ready` and a parent composition's health rollup both do.
+		//
+		// The native update path already writes Updating() at the same point (see the else branch near the
+		// end of this function), carrying the drift message Observe recorded. The two paths were answering
+		// the same question differently, which is the defect one level up; this makes the delegated path
+		// say what the native one says. The status write below is kept: mutateViaRestAction projected the
+		// RESTAction's composed result into status and that still has to persist.
+		updating := customcondition.Updating()
+		// Carry the drift progress Observe wrote, which this replacement would otherwise erase (issue 964).
+		updating.Message = observedDriftMessage(mg)
+		if err := unstructuredtools.SetConditions(mg, updating); err != nil {
 			return err
 		}
 		if _, err := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); err != nil {
