@@ -13,8 +13,10 @@ timestamp: 2026-10-20T00:00:00Z
 
 - **A Kubernetes cluster at 1.36 or newer.** Both the `oasgen-provider` and
   `oasgen-provider-crds` charts declare `kubeVersion: ">=1.36.0-0"`, so this is enforced by Helm
-  at **render** time — `helm install` and `helm template` both refuse on an older cluster, before
-  anything is applied. The floor exists because the charts use `MutatingAdmissionPolicy`, which
+  at **render** time — `helm install` and `helm template` both refuse before anything is applied.
+  They do not check the same thing, which matters as soon as you render locally: `helm install`
+  checks the cluster it is talking to, while `helm template` contacts no cluster and checks the
+  version Helm itself assumes (see [Local render](#local-render-no-cluster)). The floor exists because the charts use `MutatingAdmissionPolicy`, which
   is GA at 1.36. (`controller-render-service` declares no bound, deliberately: it ships no CRDs
   and no controller.)
 
@@ -399,10 +401,23 @@ refuses non-semver versions, so substitute into a throwaway copy first:
 ```sh
 cp -r helm/oasgen-provider /tmp/oasgen-chart
 sed -i '' -e 's/CHART_VERSION/0.0.0-dev/' -e 's/APP_VERSION/0.0.0-dev/' /tmp/oasgen-chart/Chart.yaml
-helm template test /tmp/oasgen-chart
+helm template test /tmp/oasgen-chart --kube-version 1.36.0
 ```
 
 (`sed -i ''` is the BSD/macOS form; on GNU sed use `sed -i`.)
+
+**`--kube-version` is not optional here, and not only on an old cluster.** `helm template`
+contacts no cluster, so it compares the chart's `kubeVersion: ">=1.36.0-0"` against the version
+Helm assumes by default. On Helm v3.19.0 that default is v1.34.0, so without the flag this render
+stops at
+
+```text
+Error: chart requires kubeVersion: >=1.36.0-0 which is incompatible with Kubernetes v1.34.0
+```
+
+— the same message an out-of-date cluster gives, on a machine with a 1.36 cluster and on a machine
+with no cluster at all. The assumed default moves between Helm releases, so read the version from
+the error rather than carrying this one forward.
 
 Note the RDC image tag derives from `appVersion`, so the substitution above also renders
 `rest-dynamic-controller:0.0.0-dev` — fine for inspecting the manifests, but if you
