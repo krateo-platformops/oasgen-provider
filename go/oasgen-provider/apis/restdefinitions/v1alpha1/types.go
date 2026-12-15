@@ -16,9 +16,13 @@ import (
 // +kubebuilder:validation:XValidation:rule="self.type == 'pageNumber' ? has(self.pageNumber) : true",message="pageNumber configuration must be provided when type is 'pageNumber'"
 // +kubebuilder:validation:XValidation:rule="self.type == 'continuationToken' ? !has(self.pageNumber) : true",message="pageNumber must not be set when type is 'continuationToken'"
 // +kubebuilder:validation:XValidation:rule="self.type == 'pageNumber' ? !has(self.continuationToken) : true",message="continuationToken must not be set when type is 'pageNumber'"
+// ONE rule covers offsetLimit in both directions, where the four above take two rules per strategy.
+// Every XValidation at this level is costed once per entry of verbsDescription, which is unbounded, so
+// a new strategy adds the fewest rules that say the same thing rather than matching the shape above.
+// +kubebuilder:validation:XValidation:rule="self.type == 'offsetLimit' ? (has(self.offsetLimit) && !has(self.pageNumber) && !has(self.continuationToken)) : !has(self.offsetLimit)",message="when type is 'offsetLimit' the offsetLimit block is required and no other strategy block may be set; when it is not, offsetLimit must not be set"
 type Pagination struct {
 	// Type specifies the pagination strategy.
-	// +kubebuilder:validation:Enum=continuationToken;pageNumber
+	// +kubebuilder:validation:Enum=continuationToken;pageNumber;offsetLimit
 	// +required
 	Type string `json:"type"`
 	// Configuration for 'continuationToken' pagination. Required if type is 'continuationToken'.
@@ -28,11 +32,129 @@ type Pagination struct {
 	// +optional
 	PageNumber *PageNumberConfig `json:"pageNumber,omitempty"`
 
-	// (Future) Configuration for 'offset' pagination. Deliberately unimplemented rather than
-	// undesigned: it is pageNumber with offsetPath/limitPath and an advance of limit rather than 1,
-	// reusing HasMore unchanged. Recorded so the shape above can be trusted not to need reopening.
+	// Configuration for 'offsetLimit' pagination. Required if type is 'offsetLimit'.
+	//
+	// THE NOTE THAT USED TO STAND HERE WAS WRONG ON ITS ONE LOAD-BEARING DETAIL. It recorded this
+	// strategy as "pageNumber with offsetPath/limitPath and an advance of limit rather than 1", which is
+	// the obvious reading of any vendor's own documentation and silently skips items: a server is free to
+	// clamp a requested limit, and advancing by the limit the CLIENT asked for steps over everything the
+	// clamp withheld. The walk advances by the items actually RECEIVED. See OffsetLimitConfig.
 	// +optional
-	//Offset *OffsetConfig `json:"offset,omitempty"`
+	OffsetLimit *OffsetLimitConfig `json:"offsetLimit,omitempty"`
+}
+
+// OffsetLimitConfig configures offset pagination -- ?offset=N&limit=M, ?$skip=N&$top=M,
+// ?startAt=N&maxResults=M. It addresses a WINDOW into the collection where pageNumber addresses a page
+// ordinal.
+//
+// THE WINDOW ADVANCES BY THE ITEMS RECEIVED, not by the declared limit, and that is the one place this
+// strategy deliberately departs from how vendors document their own paging. A server may clamp a
+// requested limit -- documented maxima such as 100 are common -- and advancing by the requested limit
+// after a clamped page steps straight over every item the clamp withheld. The collection is then
+// reported complete having read a fraction of it: the same silent miss that got the short-page rule
+// deleted in 1.14.0 rather than repaired.
+//
+// The cost of advancing by what arrived is a vendor that filters server-side AFTER windowing, which can
+// return an empty window with items still beyond it. That terminates early, where the clamp reads the
+// wrong answer silently, and it is rare where the clamp is common.
+//
+// Nothing here names a vendor. The parameter names, the base offset and above all how the END is
+// recognised are all declared, because they vary in every part.
+type OffsetLimitConfig struct {
+	// Request: how the window's start, and optionally its size, are sent.
+	// +required
+	Request OffsetLimitRequest `json:"request"`
+	// Response: how the end of the collection is recognised. Exactly one stop rule.
+	//
+	// REQUIRED, unlike pageNumber's, and the difference is not an inconsistency. That one is optional in
+	// the schema only so a RestDefinition stored before its rule existed keeps validating on update. No
+	// stored definition can declare this strategy -- the type enum did not accept 'offsetLimit' until
+	// this release -- so there is nothing to grandfather and the rule can be enforced where it belongs.
+	// +required
+	Response *OffsetLimitResponse `json:"response"`
+	// MaxPages bounds the walk. REQUIRED with no default, as pageNumber's is and unlike
+	// continuationToken's: a token walk ends when the vendor stops issuing tokens, which terminates on
+	// its own, while both stop rules available here can be defeated by a vendor -- a capped offset window
+	// makes an empty page a lie, and a per-page count posing as a total makes the comparison one.
+	//
+	// Exhausting it is reported as its own outcome, NEVER as not-found.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	// +required
+	MaxPages int `json:"maxPages"`
+}
+
+// OffsetLimitRequest declares how the window is addressed.
+type OffsetLimitRequest struct {
+	// Where the offset goes. Only "query" is supported: a window addressed through the path would make
+	// every page a different URL, and an API shaped that way is not offering one collection.
+	// +kubebuilder:validation:Enum=query
+	// +required
+	OffsetIn string `json:"offsetIn"`
+	// OffsetPath is the parameter name carrying the window start, e.g. "offset", "$skip", "startAt".
+	// +required
+	OffsetPath string `json:"offsetPath"`
+	// StartOffset is the offset of the FIRST window. 0 for most APIs; 1-based ones say 1. Required
+	// rather than defaulted: a wrong guess here silently skips or repeats the first item.
+	// +kubebuilder:validation:Minimum=0
+	// +required
+	StartOffset int `json:"startOffset"`
+	// LimitIn / LimitPath / Limit optionally request a window size. Omit them to accept the API's
+	// default. Limit is never required and is never used to judge the end -- a totalItemsPath is
+	// compared against the items actually read, and the advance is the items actually received.
+	// +kubebuilder:validation:Enum=query
+	// +optional
+	LimitIn string `json:"limitIn,omitempty"`
+	// +optional
+	LimitPath string `json:"limitPath,omitempty"`
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Limit int `json:"limit,omitempty"`
+}
+
+// OffsetLimitResponse declares how the end of the collection is recognised. Exactly one stop rule, and
+// one is needed: the advance is the item count, so with no rule an empty window is undecidable and the
+// walk would reread one window until its bound.
+//
+// There is no header signal, unlike pageNumber. A next-link header addresses the next page for you, and
+// an API that returns one is describing a cursor rather than a window -- continuationToken is the
+// strategy for that. Offering both would invite a declaration that walks by offset while reading an end
+// signal belonging to a different traversal.
+//
+// Declaring neither, or both, is refused before any request is made: it is reported as a generation
+// warning when the RestDefinition is processed, and again by the controller, which will not build a
+// paginator it cannot terminate.
+type OffsetLimitResponse struct {
+	// Body recognises the end by comparing a total the API reports against the items actually read.
+	// +optional
+	Body *OffsetLimitBodySignal `json:"body,omitempty"`
+	// EndsOnEmptyPage declares that a window returning zero items is the end of the collection.
+	//
+	// It exists because endpoints with no total, no hasMore, no next link and no token header are real:
+	// one was measured, with a positive control against a sibling endpoint in the same API that does
+	// carry a continuation header. Requiring a body signal would strand such an endpoint entirely.
+	//
+	// It is a DECLARATION rather than a default because it is an assumption about the vendor. It is sound
+	// against a limit clamp, which returns fewer items but never zero while items remain. It is UNSOUND
+	// against a vendor that caps the offset window, where a window past the cap comes back empty with
+	// items still beyond it and the walk reads that as the end. Declaring it puts that assumption on the
+	// record, as absentMeans: lastPage does for a missing header.
+	// +optional
+	EndsOnEmptyPage bool `json:"endsOnEmptyPage,omitempty"`
+}
+
+// OffsetLimitBodySignal reads a total from the body and compares it against the items actually read.
+type OffsetLimitBodySignal struct {
+	// TotalItemsPath is a path to the total number of items in the collection.
+	//
+	// There is no totalPagesPath counterpart, deliberately: a window has no page ordinal, so a page count
+	// could only be turned into an offset by assuming the very page size a server's clamp breaks.
+	//
+	// A total EQUAL to the items read when it would end the walk is probed with one more window rather
+	// than believed, because a per-page count and an honest total are the same response. If that window
+	// brings items back, the walk reports a contradicted total and never absence.
+	// +required
+	TotalItemsPath string `json:"totalItemsPath"`
 }
 
 // PageNumberConfig configures page-number pagination -- the strategy behind ?page=N&per_page=M, which

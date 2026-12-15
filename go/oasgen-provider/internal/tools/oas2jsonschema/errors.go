@@ -128,6 +128,12 @@ const (
 	// kind generates, and only that verb is unusable.
 	CodePageNumberWithoutEndSignal GenerationCode = "PageNumberWithoutEndSignal"
 
+	// CodeOffsetLimitWithoutStopRule indicates that a verb declares offsetLimit pagination whose response
+	// declares neither stop rule or both of them. rest-dynamic-controller refuses to build the paginator,
+	// so the findby fails at runtime rather than walking a window it cannot terminate (issue 1240).
+	// Non-fatal: the kind generates, and only that verb is unusable.
+	CodeOffsetLimitWithoutStopRule GenerationCode = "OffsetLimitWithoutStopRule"
+
 	// CodeFindByPaginationNotDeclared indicates that a findby verb declares no pagination block while the
 	// OAS operation it calls declares pagination-shaped query parameters, so the findby reads exactly one
 	// page of a collection the vendor's own document says is paged (issue 1240). The failure it predicts is

@@ -1621,6 +1621,115 @@ spec:
                                       - request
                                       - response
                                       type: object
+                                    offsetLimit:
+                                      description: |-
+                                        Configuration for 'offsetLimit' pagination. Required if type is 'offsetLimit'.
+
+                                        THE NOTE THAT USED TO STAND HERE WAS WRONG ON ITS ONE LOAD-BEARING DETAIL. It recorded this
+                                        strategy as "pageNumber with offsetPath/limitPath and an advance of limit rather than 1", which is
+                                        the obvious reading of any vendor's own documentation and silently skips items: a server is free to
+                                        clamp a requested limit, and advancing by the limit the CLIENT asked for steps over everything the
+                                        clamp withheld. The walk advances by the items actually RECEIVED. See OffsetLimitConfig.
+                                      properties:
+                                        maxPages:
+                                          description: |-
+                                            MaxPages bounds the walk. REQUIRED with no default, as pageNumber's is and unlike
+                                            continuationToken's: a token walk ends when the vendor stops issuing tokens, which terminates on
+                                            its own, while both stop rules available here can be defeated by a vendor -- a capped offset window
+                                            makes an empty page a lie, and a per-page count posing as a total makes the comparison one.
+
+                                            Exhausting it is reported as its own outcome, NEVER as not-found.
+                                          maximum: 1000
+                                          minimum: 1
+                                          type: integer
+                                        request:
+                                          description: 'Request: how the window''s
+                                            start, and optionally its size, are sent.'
+                                          properties:
+                                            limit:
+                                              minimum: 1
+                                              type: integer
+                                            limitIn:
+                                              description: |-
+                                                LimitIn / LimitPath / Limit optionally request a window size. Omit them to accept the API's
+                                                default. Limit is never required and is never used to judge the end -- a totalItemsPath is
+                                                compared against the items actually read, and the advance is the items actually received.
+                                              enum:
+                                              - query
+                                              type: string
+                                            limitPath:
+                                              type: string
+                                            offsetIn:
+                                              description: |-
+                                                Where the offset goes. Only "query" is supported: a window addressed through the path would make
+                                                every page a different URL, and an API shaped that way is not offering one collection.
+                                              enum:
+                                              - query
+                                              type: string
+                                            offsetPath:
+                                              description: OffsetPath is the parameter
+                                                name carrying the window start, e.g.
+                                                "offset", "$skip", "startAt".
+                                              type: string
+                                            startOffset:
+                                              description: |-
+                                                StartOffset is the offset of the FIRST window. 0 for most APIs; 1-based ones say 1. Required
+                                                rather than defaulted: a wrong guess here silently skips or repeats the first item.
+                                              minimum: 0
+                                              type: integer
+                                          required:
+                                          - offsetIn
+                                          - offsetPath
+                                          - startOffset
+                                          type: object
+                                        response:
+                                          description: |-
+                                            Response: how the end of the collection is recognised. Exactly one stop rule.
+
+                                            REQUIRED, unlike pageNumber's, and the difference is not an inconsistency. That one is optional in
+                                            the schema only so a RestDefinition stored before its rule existed keeps validating on update. No
+                                            stored definition can declare this strategy -- the type enum did not accept 'offsetLimit' until
+                                            this release -- so there is nothing to grandfather and the rule can be enforced where it belongs.
+                                          properties:
+                                            body:
+                                              description: Body recognises the end
+                                                by comparing a total the API reports
+                                                against the items actually read.
+                                              properties:
+                                                totalItemsPath:
+                                                  description: |-
+                                                    TotalItemsPath is a path to the total number of items in the collection.
+
+                                                    There is no totalPagesPath counterpart, deliberately: a window has no page ordinal, so a page count
+                                                    could only be turned into an offset by assuming the very page size a server's clamp breaks.
+
+                                                    A total EQUAL to the items read when it would end the walk is probed with one more window rather
+                                                    than believed, because a per-page count and an honest total are the same response. If that window
+                                                    brings items back, the walk reports a contradicted total and never absence.
+                                                  type: string
+                                              required:
+                                              - totalItemsPath
+                                              type: object
+                                            endsOnEmptyPage:
+                                              description: |-
+                                                EndsOnEmptyPage declares that a window returning zero items is the end of the collection.
+
+                                                It exists because endpoints with no total, no hasMore, no next link and no token header are real:
+                                                one was measured, with a positive control against a sibling endpoint in the same API that does
+                                                carry a continuation header. Requiring a body signal would strand such an endpoint entirely.
+
+                                                It is a DECLARATION rather than a default because it is an assumption about the vendor. It is sound
+                                                against a limit clamp, which returns fewer items but never zero while items remain. It is UNSOUND
+                                                against a vendor that caps the offset window, where a window past the cap comes back empty with
+                                                items still beyond it and the walk reads that as the end. Declaring it puts that assumption on the
+                                                record, as absentMeans: lastPage does for a missing header.
+                                              type: boolean
+                                          type: object
+                                      required:
+                                      - maxPages
+                                      - request
+                                      - response
+                                      type: object
                                     pageNumber:
                                       description: Configuration for 'pageNumber'
                                         pagination. Required if type is 'pageNumber'.
@@ -1762,6 +1871,7 @@ spec:
                                       enum:
                                       - continuationToken
                                       - pageNumber
+                                      - offsetLimit
                                       type: string
                                   required:
                                   - type
@@ -1783,6 +1893,13 @@ spec:
                                       type is 'pageNumber'
                                     rule: 'self.type == ''pageNumber'' ? !has(self.continuationToken)
                                       : true'
+                                  - message: when type is 'offsetLimit' the offsetLimit
+                                      block is required and no other strategy block
+                                      may be set; when it is not, offsetLimit must
+                                      not be set
+                                    rule: 'self.type == ''offsetLimit'' ? (has(self.offsetLimit)
+                                      && !has(self.pageNumber) && !has(self.continuationToken))
+                                      : !has(self.offsetLimit)'
                                 path:
                                   description: |-
                                     Path of the collection endpoint, written exactly as the OAS document declares it (paths are matched
@@ -2429,6 +2546,115 @@ spec:
                               - request
                               - response
                               type: object
+                            offsetLimit:
+                              description: |-
+                                Configuration for 'offsetLimit' pagination. Required if type is 'offsetLimit'.
+
+                                THE NOTE THAT USED TO STAND HERE WAS WRONG ON ITS ONE LOAD-BEARING DETAIL. It recorded this
+                                strategy as "pageNumber with offsetPath/limitPath and an advance of limit rather than 1", which is
+                                the obvious reading of any vendor's own documentation and silently skips items: a server is free to
+                                clamp a requested limit, and advancing by the limit the CLIENT asked for steps over everything the
+                                clamp withheld. The walk advances by the items actually RECEIVED. See OffsetLimitConfig.
+                              properties:
+                                maxPages:
+                                  description: |-
+                                    MaxPages bounds the walk. REQUIRED with no default, as pageNumber's is and unlike
+                                    continuationToken's: a token walk ends when the vendor stops issuing tokens, which terminates on
+                                    its own, while both stop rules available here can be defeated by a vendor -- a capped offset window
+                                    makes an empty page a lie, and a per-page count posing as a total makes the comparison one.
+
+                                    Exhausting it is reported as its own outcome, NEVER as not-found.
+                                  maximum: 1000
+                                  minimum: 1
+                                  type: integer
+                                request:
+                                  description: 'Request: how the window''s start,
+                                    and optionally its size, are sent.'
+                                  properties:
+                                    limit:
+                                      minimum: 1
+                                      type: integer
+                                    limitIn:
+                                      description: |-
+                                        LimitIn / LimitPath / Limit optionally request a window size. Omit them to accept the API's
+                                        default. Limit is never required and is never used to judge the end -- a totalItemsPath is
+                                        compared against the items actually read, and the advance is the items actually received.
+                                      enum:
+                                      - query
+                                      type: string
+                                    limitPath:
+                                      type: string
+                                    offsetIn:
+                                      description: |-
+                                        Where the offset goes. Only "query" is supported: a window addressed through the path would make
+                                        every page a different URL, and an API shaped that way is not offering one collection.
+                                      enum:
+                                      - query
+                                      type: string
+                                    offsetPath:
+                                      description: OffsetPath is the parameter name
+                                        carrying the window start, e.g. "offset",
+                                        "$skip", "startAt".
+                                      type: string
+                                    startOffset:
+                                      description: |-
+                                        StartOffset is the offset of the FIRST window. 0 for most APIs; 1-based ones say 1. Required
+                                        rather than defaulted: a wrong guess here silently skips or repeats the first item.
+                                      minimum: 0
+                                      type: integer
+                                  required:
+                                  - offsetIn
+                                  - offsetPath
+                                  - startOffset
+                                  type: object
+                                response:
+                                  description: |-
+                                    Response: how the end of the collection is recognised. Exactly one stop rule.
+
+                                    REQUIRED, unlike pageNumber's, and the difference is not an inconsistency. That one is optional in
+                                    the schema only so a RestDefinition stored before its rule existed keeps validating on update. No
+                                    stored definition can declare this strategy -- the type enum did not accept 'offsetLimit' until
+                                    this release -- so there is nothing to grandfather and the rule can be enforced where it belongs.
+                                  properties:
+                                    body:
+                                      description: Body recognises the end by comparing
+                                        a total the API reports against the items
+                                        actually read.
+                                      properties:
+                                        totalItemsPath:
+                                          description: |-
+                                            TotalItemsPath is a path to the total number of items in the collection.
+
+                                            There is no totalPagesPath counterpart, deliberately: a window has no page ordinal, so a page count
+                                            could only be turned into an offset by assuming the very page size a server's clamp breaks.
+
+                                            A total EQUAL to the items read when it would end the walk is probed with one more window rather
+                                            than believed, because a per-page count and an honest total are the same response. If that window
+                                            brings items back, the walk reports a contradicted total and never absence.
+                                          type: string
+                                      required:
+                                      - totalItemsPath
+                                      type: object
+                                    endsOnEmptyPage:
+                                      description: |-
+                                        EndsOnEmptyPage declares that a window returning zero items is the end of the collection.
+
+                                        It exists because endpoints with no total, no hasMore, no next link and no token header are real:
+                                        one was measured, with a positive control against a sibling endpoint in the same API that does
+                                        carry a continuation header. Requiring a body signal would strand such an endpoint entirely.
+
+                                        It is a DECLARATION rather than a default because it is an assumption about the vendor. It is sound
+                                        against a limit clamp, which returns fewer items but never zero while items remain. It is UNSOUND
+                                        against a vendor that caps the offset window, where a window past the cap comes back empty with
+                                        items still beyond it and the walk reads that as the end. Declaring it puts that assumption on the
+                                        record, as absentMeans: lastPage does for a missing header.
+                                      type: boolean
+                                  type: object
+                              required:
+                              - maxPages
+                              - request
+                              - response
+                              type: object
                             pageNumber:
                               description: Configuration for 'pageNumber' pagination.
                                 Required if type is 'pageNumber'.
@@ -2565,6 +2791,7 @@ spec:
                               enum:
                               - continuationToken
                               - pageNumber
+                              - offsetLimit
                               type: string
                           required:
                           - type
@@ -2585,6 +2812,12 @@ spec:
                               'pageNumber'
                             rule: 'self.type == ''pageNumber'' ? !has(self.continuationToken)
                               : true'
+                          - message: when type is 'offsetLimit' the offsetLimit block
+                              is required and no other strategy block may be set;
+                              when it is not, offsetLimit must not be set
+                            rule: 'self.type == ''offsetLimit'' ? (has(self.offsetLimit)
+                              && !has(self.pageNumber) && !has(self.continuationToken))
+                              : !has(self.offsetLimit)'
                         partialFields:
                           description: |-
                             PartialFields names top-level spec fields this verb's body carries as a PARTIAL VIEW of what the

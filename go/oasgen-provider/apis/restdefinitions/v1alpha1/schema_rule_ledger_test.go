@@ -41,7 +41,19 @@ const (
 	// updateApiRef and deleteApiRef, which are three distinct nodes, so both numbers move by three.
 	// TestGeneratedCRDIsWithinCELCostBudget still passes -- that is the test that decides whether the
 	// CRD installs, and this ledger's own message says to check it before trusting an increase.
-	wantRuleTotal = 80
+	// 80/39 -> 82/39 for issue 1240's offsetLimit strategy, and the route there is the lesson. TWO rules
+	// were written and FOUR were spent: Pagination is embedded at two paths -- verbsDescription.items.pagination
+	// and the correlation.observe.pagination of #710 above -- so each rule is instantiated twice. 82/40 was
+	// predicted by counting the rules typed rather than the paths the schema lands them on; the measurement
+	// said 84/41.
+	// THEN THE COST BUDGET REFUSED IT. At 84/41 the schema measured 1.043092x over, i.e. the apiserver would
+	// not have installed the CRD at all. Each candidate removal was priced against the apiserver's own
+	// estimator and either one alone was enough, so the one that duplicated an existing runtime guard went:
+	// the offsetLimit response stop-rule XOR, now warnOffsetLimitWithoutStopRule at generation time plus
+	// NewPaginator's DeclarationError at reconcile time. The type XOR stayed because it is the ONLY check
+	// that catches an offsetLimit block left behind under a different pagination.type -- neither sibling
+	// case in NewPaginator looks for it. Net +2 rules on the two existing Pagination nodes, no new node.
+	wantRuleTotal = 82
 	wantRuleNodes = 39
 )
 

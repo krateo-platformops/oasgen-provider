@@ -88,10 +88,14 @@ const (
 // -> 226,148 (issue 1252: pageSize and totalItemsPath docs now say the total is compared against items read).
 // -> 226,156 (+8, description prose alone: observeApiRef claimed the observe does NOT get the whole spec,
 // and buildExtras has passed it in every direction since 0.20.0).
+// -> 244,506 (issue 1240's offsetLimit strategy: three new nested objects carrying their doc comments,
+// each instantiated at BOTH pagination paths -- that doubling is the thing to check first when a number
+// here moves more than the prose explains, and it is also what put the first attempt over the CEL cost
+// budget; see the rule ledger).
 var wantCRDBytes = map[string]int{
-	crdHelm:    226156,
-	crdOasgen:  226156,
-	crdFixture: 226156,
+	crdHelm:    244506,
+	crdOasgen:  244506,
+	crdFixture: 244506,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.

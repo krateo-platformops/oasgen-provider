@@ -863,7 +863,7 @@ exact-match flag, send it as a constant through the Configuration CR's configura
 than as a spec field: configurationFields wins over a spec field of the same name, so the behaviour
 cannot be switched off per resource.<br/>
           <br/>
-            <i>Validations</i>:<li>self.type == 'continuationToken' ? has(self.continuationToken) : true: continuationToken configuration must be provided when type is 'continuationToken'</li><li>self.type == 'pageNumber' ? has(self.pageNumber) : true: pageNumber configuration must be provided when type is 'pageNumber'</li><li>self.type == 'continuationToken' ? !has(self.pageNumber) : true: pageNumber must not be set when type is 'continuationToken'</li><li>self.type == 'pageNumber' ? !has(self.continuationToken) : true: continuationToken must not be set when type is 'pageNumber'</li>
+            <i>Validations</i>:<li>self.type == 'continuationToken' ? has(self.continuationToken) : true: continuationToken configuration must be provided when type is 'continuationToken'</li><li>self.type == 'pageNumber' ? has(self.pageNumber) : true: pageNumber configuration must be provided when type is 'pageNumber'</li><li>self.type == 'continuationToken' ? !has(self.pageNumber) : true: pageNumber must not be set when type is 'continuationToken'</li><li>self.type == 'pageNumber' ? !has(self.continuationToken) : true: continuationToken must not be set when type is 'pageNumber'</li><li>self.type == 'offsetLimit' ? (has(self.offsetLimit) && !has(self.pageNumber) && !has(self.continuationToken)) : !has(self.offsetLimit): when type is 'offsetLimit' the offsetLimit block is required and no other strategy block may be set; when it is not, offsetLimit must not be set</li>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1385,7 +1385,7 @@ The walk is the same one a paginated findby uses, so the same strategies, the sa
 same three-valued outcome apply — in particular, exhausting a bound is reported as its own outcome
 and NEVER as absence.<br/>
           <br/>
-            <i>Validations</i>:<li>self.type == 'continuationToken' ? has(self.continuationToken) : true: continuationToken configuration must be provided when type is 'continuationToken'</li><li>self.type == 'pageNumber' ? has(self.pageNumber) : true: pageNumber configuration must be provided when type is 'pageNumber'</li><li>self.type == 'continuationToken' ? !has(self.pageNumber) : true: pageNumber must not be set when type is 'continuationToken'</li><li>self.type == 'pageNumber' ? !has(self.continuationToken) : true: continuationToken must not be set when type is 'pageNumber'</li>
+            <i>Validations</i>:<li>self.type == 'continuationToken' ? has(self.continuationToken) : true: continuationToken configuration must be provided when type is 'continuationToken'</li><li>self.type == 'pageNumber' ? has(self.pageNumber) : true: pageNumber configuration must be provided when type is 'pageNumber'</li><li>self.type == 'continuationToken' ? !has(self.pageNumber) : true: pageNumber must not be set when type is 'continuationToken'</li><li>self.type == 'pageNumber' ? !has(self.continuationToken) : true: continuationToken must not be set when type is 'pageNumber'</li><li>self.type == 'offsetLimit' ? (has(self.offsetLimit) && !has(self.pageNumber) && !has(self.continuationToken)) : !has(self.offsetLimit): when type is 'offsetLimit' the offsetLimit block is required and no other strategy block may be set; when it is not, offsetLimit must not be set</li>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1466,7 +1466,7 @@ and NEVER as absence.
         <td>
           Type specifies the pagination strategy.<br/>
           <br/>
-            <i>Enum</i>: continuationToken, pageNumber<br/>
+            <i>Enum</i>: continuationToken, pageNumber, offsetLimit<br/>
         </td>
         <td>true</td>
       </tr><tr>
@@ -1474,6 +1474,19 @@ and NEVER as absence.
         <td>object</td>
         <td>
           Configuration for 'continuationToken' pagination. Required if type is 'continuationToken'.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationoffsetlimit">offsetLimit</a></b></td>
+        <td>object</td>
+        <td>
+          Configuration for 'offsetLimit' pagination. Required if type is 'offsetLimit'.
+
+THE NOTE THAT USED TO STAND HERE WAS WRONG ON ITS ONE LOAD-BEARING DETAIL. It recorded this
+strategy as "pageNumber with offsetPath/limitPath and an advance of limit rather than 1", which is
+the obvious reading of any vendor's own documentation and silently skips items: a server is free to
+clamp a requested limit, and advancing by the limit the CLIENT asked for steps over everything the
+clamp withheld. The walk advances by the items actually RECEIVED. See OffsetLimitConfig.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1652,6 +1665,223 @@ never Exhausted -- the author said this is how you will know when to stop, so it
 do not know.<br/>
         </td>
         <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].correlation.observe.pagination.offsetLimit
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepagination)</sup></sup>
+
+
+
+Configuration for 'offsetLimit' pagination. Required if type is 'offsetLimit'.
+
+THE NOTE THAT USED TO STAND HERE WAS WRONG ON ITS ONE LOAD-BEARING DETAIL. It recorded this
+strategy as "pageNumber with offsetPath/limitPath and an advance of limit rather than 1", which is
+the obvious reading of any vendor's own documentation and silently skips items: a server is free to
+clamp a requested limit, and advancing by the limit the CLIENT asked for steps over everything the
+clamp withheld. The walk advances by the items actually RECEIVED. See OffsetLimitConfig.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>maxPages</b></td>
+        <td>integer</td>
+        <td>
+          MaxPages bounds the walk. REQUIRED with no default, as pageNumber's is and unlike
+continuationToken's: a token walk ends when the vendor stops issuing tokens, which terminates on
+its own, while both stop rules available here can be defeated by a vendor -- a capped offset window
+makes an empty page a lie, and a per-page count posing as a total makes the comparison one.
+
+Exhausting it is reported as its own outcome, NEVER as not-found.<br/>
+          <br/>
+            <i>Minimum</i>: 1<br/>
+            <i>Maximum</i>: 1000<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationoffsetlimitrequest">request</a></b></td>
+        <td>object</td>
+        <td>
+          Request: how the window's start, and optionally its size, are sent.<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationoffsetlimitresponse">response</a></b></td>
+        <td>object</td>
+        <td>
+          Response: how the end of the collection is recognised. Exactly one stop rule.
+
+REQUIRED, unlike pageNumber's, and the difference is not an inconsistency. That one is optional in
+the schema only so a RestDefinition stored before its rule existed keeps validating on update. No
+stored definition can declare this strategy -- the type enum did not accept 'offsetLimit' until
+this release -- so there is nothing to grandfather and the rule can be enforced where it belongs.<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].correlation.observe.pagination.offsetLimit.request
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationoffsetlimit)</sup></sup>
+
+
+
+Request: how the window's start, and optionally its size, are sent.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>offsetIn</b></td>
+        <td>enum</td>
+        <td>
+          Where the offset goes. Only "query" is supported: a window addressed through the path would make
+every page a different URL, and an API shaped that way is not offering one collection.<br/>
+          <br/>
+            <i>Enum</i>: query<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>offsetPath</b></td>
+        <td>string</td>
+        <td>
+          OffsetPath is the parameter name carrying the window start, e.g. "offset", "$skip", "startAt".<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>startOffset</b></td>
+        <td>integer</td>
+        <td>
+          StartOffset is the offset of the FIRST window. 0 for most APIs; 1-based ones say 1. Required
+rather than defaulted: a wrong guess here silently skips or repeats the first item.<br/>
+          <br/>
+            <i>Minimum</i>: 0<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>limit</b></td>
+        <td>integer</td>
+        <td>
+          <br/>
+          <br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>limitIn</b></td>
+        <td>enum</td>
+        <td>
+          LimitIn / LimitPath / Limit optionally request a window size. Omit them to accept the API's
+default. Limit is never required and is never used to judge the end -- a totalItemsPath is
+compared against the items actually read, and the advance is the items actually received.<br/>
+          <br/>
+            <i>Enum</i>: query<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>limitPath</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].correlation.observe.pagination.offsetLimit.response
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationoffsetlimit)</sup></sup>
+
+
+
+Response: how the end of the collection is recognised. Exactly one stop rule.
+
+REQUIRED, unlike pageNumber's, and the difference is not an inconsistency. That one is optional in
+the schema only so a RestDefinition stored before its rule existed keeps validating on update. No
+stored definition can declare this strategy -- the type enum did not accept 'offsetLimit' until
+this release -- so there is nothing to grandfather and the rule can be enforced where it belongs.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationoffsetlimitresponsebody">body</a></b></td>
+        <td>object</td>
+        <td>
+          Body recognises the end by comparing a total the API reports against the items actually read.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>endsOnEmptyPage</b></td>
+        <td>boolean</td>
+        <td>
+          EndsOnEmptyPage declares that a window returning zero items is the end of the collection.
+
+It exists because endpoints with no total, no hasMore, no next link and no token header are real:
+one was measured, with a positive control against a sibling endpoint in the same API that does
+carry a continuation header. Requiring a body signal would strand such an endpoint entirely.
+
+It is a DECLARATION rather than a default because it is an assumption about the vendor. It is sound
+against a limit clamp, which returns fewer items but never zero while items remain. It is UNSOUND
+against a vendor that caps the offset window, where a window past the cap comes back empty with
+items still beyond it and the walk reads that as the end. Declaring it puts that assumption on the
+record, as absentMeans: lastPage does for a missing header.<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].correlation.observe.pagination.offsetLimit.response.body
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindexcorrelationobservepaginationoffsetlimitresponse)</sup></sup>
+
+
+
+Body recognises the end by comparing a total the API reports against the items actually read.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>totalItemsPath</b></td>
+        <td>string</td>
+        <td>
+          TotalItemsPath is a path to the total number of items in the collection.
+
+There is no totalPagesPath counterpart, deliberately: a window has no page ordinal, so a page count
+could only be turned into an offset by assuming the very page size a server's clamp breaks.
+
+A total EQUAL to the items read when it would end the walk is probed with one more window rather
+than believed, because a per-page count and an honest total are the same response. If that window
+brings items back, the walk reports a contradicted total and never absence.<br/>
+        </td>
+        <td>true</td>
       </tr></tbody>
 </table>
 
@@ -2599,7 +2829,7 @@ cannot be switched off per resource.
         <td>
           Type specifies the pagination strategy.<br/>
           <br/>
-            <i>Enum</i>: continuationToken, pageNumber<br/>
+            <i>Enum</i>: continuationToken, pageNumber, offsetLimit<br/>
         </td>
         <td>true</td>
       </tr><tr>
@@ -2607,6 +2837,19 @@ cannot be switched off per resource.
         <td>object</td>
         <td>
           Configuration for 'continuationToken' pagination. Required if type is 'continuationToken'.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexpaginationoffsetlimit">offsetLimit</a></b></td>
+        <td>object</td>
+        <td>
+          Configuration for 'offsetLimit' pagination. Required if type is 'offsetLimit'.
+
+THE NOTE THAT USED TO STAND HERE WAS WRONG ON ITS ONE LOAD-BEARING DETAIL. It recorded this
+strategy as "pageNumber with offsetPath/limitPath and an advance of limit rather than 1", which is
+the obvious reading of any vendor's own documentation and silently skips items: a server is free to
+clamp a requested limit, and advancing by the limit the CLIENT asked for steps over everything the
+clamp withheld. The walk advances by the items actually RECEIVED. See OffsetLimitConfig.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -2785,6 +3028,223 @@ never Exhausted -- the author said this is how you will know when to stop, so it
 do not know.<br/>
         </td>
         <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].pagination.offsetLimit
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindexpagination)</sup></sup>
+
+
+
+Configuration for 'offsetLimit' pagination. Required if type is 'offsetLimit'.
+
+THE NOTE THAT USED TO STAND HERE WAS WRONG ON ITS ONE LOAD-BEARING DETAIL. It recorded this
+strategy as "pageNumber with offsetPath/limitPath and an advance of limit rather than 1", which is
+the obvious reading of any vendor's own documentation and silently skips items: a server is free to
+clamp a requested limit, and advancing by the limit the CLIENT asked for steps over everything the
+clamp withheld. The walk advances by the items actually RECEIVED. See OffsetLimitConfig.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>maxPages</b></td>
+        <td>integer</td>
+        <td>
+          MaxPages bounds the walk. REQUIRED with no default, as pageNumber's is and unlike
+continuationToken's: a token walk ends when the vendor stops issuing tokens, which terminates on
+its own, while both stop rules available here can be defeated by a vendor -- a capped offset window
+makes an empty page a lie, and a per-page count posing as a total makes the comparison one.
+
+Exhausting it is reported as its own outcome, NEVER as not-found.<br/>
+          <br/>
+            <i>Minimum</i>: 1<br/>
+            <i>Maximum</i>: 1000<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexpaginationoffsetlimitrequest">request</a></b></td>
+        <td>object</td>
+        <td>
+          Request: how the window's start, and optionally its size, are sent.<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexpaginationoffsetlimitresponse">response</a></b></td>
+        <td>object</td>
+        <td>
+          Response: how the end of the collection is recognised. Exactly one stop rule.
+
+REQUIRED, unlike pageNumber's, and the difference is not an inconsistency. That one is optional in
+the schema only so a RestDefinition stored before its rule existed keeps validating on update. No
+stored definition can declare this strategy -- the type enum did not accept 'offsetLimit' until
+this release -- so there is nothing to grandfather and the rule can be enforced where it belongs.<br/>
+        </td>
+        <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].pagination.offsetLimit.request
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindexpaginationoffsetlimit)</sup></sup>
+
+
+
+Request: how the window's start, and optionally its size, are sent.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>offsetIn</b></td>
+        <td>enum</td>
+        <td>
+          Where the offset goes. Only "query" is supported: a window addressed through the path would make
+every page a different URL, and an API shaped that way is not offering one collection.<br/>
+          <br/>
+            <i>Enum</i>: query<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>offsetPath</b></td>
+        <td>string</td>
+        <td>
+          OffsetPath is the parameter name carrying the window start, e.g. "offset", "$skip", "startAt".<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>startOffset</b></td>
+        <td>integer</td>
+        <td>
+          StartOffset is the offset of the FIRST window. 0 for most APIs; 1-based ones say 1. Required
+rather than defaulted: a wrong guess here silently skips or repeats the first item.<br/>
+          <br/>
+            <i>Minimum</i>: 0<br/>
+        </td>
+        <td>true</td>
+      </tr><tr>
+        <td><b>limit</b></td>
+        <td>integer</td>
+        <td>
+          <br/>
+          <br/>
+            <i>Minimum</i>: 1<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>limitIn</b></td>
+        <td>enum</td>
+        <td>
+          LimitIn / LimitPath / Limit optionally request a window size. Omit them to accept the API's
+default. Limit is never required and is never used to judge the end -- a totalItemsPath is
+compared against the items actually read, and the advance is the items actually received.<br/>
+          <br/>
+            <i>Enum</i>: query<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>limitPath</b></td>
+        <td>string</td>
+        <td>
+          <br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].pagination.offsetLimit.response
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindexpaginationoffsetlimit)</sup></sup>
+
+
+
+Response: how the end of the collection is recognised. Exactly one stop rule.
+
+REQUIRED, unlike pageNumber's, and the difference is not an inconsistency. That one is optional in
+the schema only so a RestDefinition stored before its rule existed keeps validating on update. No
+stored definition can declare this strategy -- the type enum did not accept 'offsetLimit' until
+this release -- so there is nothing to grandfather and the rule can be enforced where it belongs.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexpaginationoffsetlimitresponsebody">body</a></b></td>
+        <td>object</td>
+        <td>
+          Body recognises the end by comparing a total the API reports against the items actually read.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>endsOnEmptyPage</b></td>
+        <td>boolean</td>
+        <td>
+          EndsOnEmptyPage declares that a window returning zero items is the end of the collection.
+
+It exists because endpoints with no total, no hasMore, no next link and no token header are real:
+one was measured, with a positive control against a sibling endpoint in the same API that does
+carry a continuation header. Requiring a body signal would strand such an endpoint entirely.
+
+It is a DECLARATION rather than a default because it is an assumption about the vendor. It is sound
+against a limit clamp, which returns fewer items but never zero while items remain. It is UNSOUND
+against a vendor that caps the offset window, where a window past the cap comes back empty with
+items still beyond it and the walk reads that as the end. Declaring it puts that assumption on the
+record, as absentMeans: lastPage does for a missing header.<br/>
+        </td>
+        <td>false</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].pagination.offsetLimit.response.body
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindexpaginationoffsetlimitresponse)</sup></sup>
+
+
+
+Body recognises the end by comparing a total the API reports against the items actually read.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>totalItemsPath</b></td>
+        <td>string</td>
+        <td>
+          TotalItemsPath is a path to the total number of items in the collection.
+
+There is no totalPagesPath counterpart, deliberately: a window has no page ordinal, so a page count
+could only be turned into an offset by assuming the very page size a server's clamp breaks.
+
+A total EQUAL to the items read when it would end the walk is probed with one more window rather
+than believed, because a per-page count and an honest total are the same response. If that window
+brings items back, the walk reports a contradicted total and never absence.<br/>
+        </td>
+        <td>true</td>
       </tr></tbody>
 </table>
 

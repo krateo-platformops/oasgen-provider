@@ -44,6 +44,24 @@ func everyFieldSet() definitionv1alpha1.VerbsDescription {
 	}
 }
 
+// everyFieldSetOffsetLimit is everyFieldSet with the pagination strategy swapped.
+//
+// IT EXISTS BECAUSE TWO Verb FIELDS ARE MUTUALLY EXCLUSIVE BY CONSTRUCTION. PageNumberWithoutEndSignal is
+// true only for pagination.type pageNumber and OffsetLimitWithoutStopRule only for offsetLimit, and one
+// Pagination has one Type -- so NO single verb can make both non-zero, and the one-fixture form of the
+// check below could only ever be satisfied by whichever strategy the fixture happened to name.
+//
+// The anti-drift property is unchanged: a field the shim does not copy is zero in EVERY fixture, so the
+// union below still fails for it. What the union stops is the check failing for a field that is wired
+// correctly and simply does not apply to this fixture's input.
+func everyFieldSetOffsetLimit() definitionv1alpha1.VerbsDescription {
+	v := everyFieldSet()
+	// The block is deliberately absent, as the pageNumber fixture's is: "no block" is one of the two
+	// shapes the detector reports, so it makes the boolean true without declaring a broken block.
+	v.Pagination = &definitionv1alpha1.Pagination{Type: "offsetLimit"}
+	return v
+}
+
 // TestEveryVerbFieldIsCarriedByTheShim is an anti-drift test, not a behaviour test.
 //
 // The #444 warning reads IdentifiersMatchPolicy off the findby verb. If the shim stopped copying it, a
@@ -56,20 +74,37 @@ func everyFieldSet() definitionv1alpha1.VerbsDescription {
 // field added to the domain type is then wired or the test fails, which is the only version of this check
 // that survives the change it exists to catch.
 func TestEveryVerbFieldIsCarriedByTheShim(t *testing.T) {
-	got := toDomainVerbs([]definitionv1alpha1.VerbsDescription{everyFieldSet()})
-	require.Len(t, got, 1)
+	got := toDomainVerbs([]definitionv1alpha1.VerbsDescription{everyFieldSet(), everyFieldSetOffsetLimit()})
+	require.Len(t, got, 2)
 
-	v := reflect.ValueOf(got[0])
-	typ := v.Type()
+	// Non-zero in AT LEAST ONE fixture, not in a single chosen one: see everyFieldSetOffsetLimit for why a
+	// single verb cannot satisfy every field. An unwired field is zero in all of them and still fails.
+	typ := reflect.TypeOf(got[0])
 	for i := 0; i < typ.NumField(); i++ {
 		f := typ.Field(i)
 		if !f.IsExported() {
 			continue
 		}
-		assert.False(t, v.Field(i).IsZero(),
-			"oas2jsonschema.Verb.%s was left zero by toDomainVerbs. A field on both types that the shim "+
-				"does not copy is silently absent: it compiles, and the generator reads a zero value.", f.Name)
+		carried := false
+		for _, g := range got {
+			if !reflect.ValueOf(g).Field(i).IsZero() {
+				carried = true
+				break
+			}
+		}
+		assert.True(t, carried,
+			"oas2jsonschema.Verb.%s was left zero by toDomainVerbs in EVERY fixture. A field on both types "+
+				"that the shim does not copy is silently absent: it compiles, and the generator reads a zero "+
+				"value. If the field is genuinely inapplicable to both fixtures, add one that exercises it "+
+				"rather than exempting it here.", f.Name)
 	}
+
+	// The two mutually exclusive fields must each be true in THEIR OWN fixture and false in the other. Without
+	// this the union above would also pass if one of them were hard-wired to a constant true.
+	assert.True(t, got[0].PageNumberWithoutEndSignal, "pageNumber fixture must set PageNumberWithoutEndSignal")
+	assert.False(t, got[0].OffsetLimitWithoutStopRule, "pageNumber fixture must NOT set OffsetLimitWithoutStopRule")
+	assert.True(t, got[1].OffsetLimitWithoutStopRule, "offsetLimit fixture must set OffsetLimitWithoutStopRule")
+	assert.False(t, got[1].PageNumberWithoutEndSignal, "offsetLimit fixture must NOT set PageNumberWithoutEndSignal")
 
 	// Guard against the guard passing for the wrong reason: if Verb ever loses its exported fields, or
 	// reflection returns nothing, the loop above makes no assertions at all and still reports success.
