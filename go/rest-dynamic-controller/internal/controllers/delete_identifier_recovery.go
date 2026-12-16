@@ -173,7 +173,14 @@ func (h *handler) recoverDeleteIdentifier(
 		return false, fmt.Errorf("this kind declares no findby verb, so the identifier cannot be re-derived")
 	}
 
-	reqConfiguration := builder.BuildCallConfig(ctx, callInfo, mg, clientInfo.ConfigurationSpec, nil)
+	// ISSUE 1296, AND THIS IS THE MOST DESTRUCTIVE OF THE FOUR. This findby re-derives the identifier a
+	// DELETE is about to be issued against. A dropped narrowing filter widens the listing, the match can
+	// land on an object in another scope, and the identifier written back addresses someone else's record --
+	// which is then deleted. Resolve before assembling.
+	reqConfiguration, rerr := h.buildResolvedCallConfig(ctx, cs, clientInfo, callInfo, mg)
+	if rerr != nil {
+		return false, fmt.Errorf("resolving the findby request fields: %w", rerr)
+	}
 	if reqConfiguration == nil {
 		return false, fmt.Errorf("could not build the findby call configuration")
 	}

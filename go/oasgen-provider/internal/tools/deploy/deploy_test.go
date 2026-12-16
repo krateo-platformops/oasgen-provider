@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/krateo-platformops/oasgen-provider/internal/kindnode"
 	"sigs.k8s.io/e2e-framework/klient/k8s/resources"
 	"sigs.k8s.io/e2e-framework/pkg/env"
 	"sigs.k8s.io/e2e-framework/pkg/envconf"
@@ -50,7 +51,7 @@ func TestMain(m *testing.M) {
 	testenv = env.New()
 
 	testenv.Setup(
-		envfuncs.CreateCluster(kind.NewProvider(), clusterName),
+		envfuncs.CreateClusterWithOpts(kind.NewProvider(), clusterName, kind.WithImage(kindnode.Image())),
 		e2e.CreateNamespace(namespace),
 		e2e.CreateNamespace("krateo-system"),
 

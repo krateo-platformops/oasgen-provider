@@ -74,7 +74,17 @@ func (h *handler) readRemoteForMerge(
 	if apiCall == nil || callInfo == nil {
 		return nil, errNoGetVerb
 	}
-	reqConfiguration := builder.BuildCallConfig(ctx, callInfo, mg, clientInfo.ConfigurationSpec, nil)
+	// ISSUE 1296, AND THIS ONE MOVES BECAUSE OBSERVE'S GET DID. This read is deliberately the same
+	// construction as observe's own get: both must resolve to the same URL, because the object this merge
+	// overlays onto has to be the object observe compares against. Observe's get now resolves the verb's
+	// dependent lookups and resolvers, so leaving this one on a literal nil would make the two reads
+	// address DIFFERENT objects whenever the get's addressing depends on a resolver -- which is the
+	// divergence transformedcallconfig_test.go's own note warns about, arriving by way of the fix rather
+	// than in spite of it.
+	reqConfiguration, rerr := h.buildResolvedCallConfig(ctx, cs, clientInfo, callInfo, mg)
+	if rerr != nil {
+		return nil, fmt.Errorf("resolving the get request fields: %w", rerr)
+	}
 	if reqConfiguration == nil {
 		return nil, fmt.Errorf("building the get call configuration")
 	}

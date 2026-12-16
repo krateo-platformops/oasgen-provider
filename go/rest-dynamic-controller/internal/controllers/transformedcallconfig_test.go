@@ -68,9 +68,16 @@ func TestNoBodySendingCallSiteBypassesTheHelper(t *testing.T) {
 	// dispatch verb all go through it.
 	const helper = "transformedcallconfig.go"
 
-	// THE BODY-LESS CALLERS, ENUMERATED. Every one builds for apiaction.Get or apiaction.FindBy and passes
-	// nil for `resolved`: a read assembles no body, so there is nothing for a whole-document program to run
-	// over. builder.go says as much on the RequestTransform field itself.
+	// THE BODY-LESS CALLERS, ENUMERATED. Every one builds for apiaction.Get or apiaction.FindBy: a read
+	// assembles no body, so there is nothing for a whole-document program to run over. builder.go says as
+	// much on the RequestTransform field itself.
+	//
+	// THIS LIST USED TO SAY "and passes nil for `resolved`", AND THAT WAS THE PROBLEM (issue 1296). The nil
+	// was incidental -- nobody chose it -- but stated beside a reason that IS deliberate, it read as part of
+	// the same decision. It is not: `resolved` carries dependent lookups and resolvers, which a read needs
+	// exactly as much as a write, and passing nil meant every Resolver-backed mapping on a get or a findby
+	// was silently dropped. The two observe paths now resolve first, via resolvedcallconfig.go. The rest of
+	// this list still passes nil and is still wrong to; see issue 1296 for the audit.
 	//
 	// This list is the audit that found the fix complete. Issue 718 was reported against ONE path; writing
 	// this test enumerated every call site against the contract instead of against the symptom, and all
@@ -80,17 +87,20 @@ func TestNoBodySendingCallSiteBypassesTheHelper(t *testing.T) {
 	// A NEW FILE MUST JOIN THIS LIST WITH ITS REASON, or the test fails. That is the point: a site added
 	// without a reason is exactly how dispatch came to exist.
 	bodyless := map[string]string{
-		"async_handler.go":              "apiaction.Get -- polls the async operation",
-		"async_requeue.go":              "apiaction.Get -- polls the async operation (two sites)",
-		"delete_identifier_recovery.go": "apiaction.FindBy -- re-finds an identifier before deleting",
-		"exists.go":                     "apiaction.FindBy -- the existence probe",
-		"dispatch.go":                   "apiaction.FindBy -- observeDispatch's correlation walk. The DISPATCH call itself goes through the helper; TestDispatchGoesThroughTheHelper pins that separately",
-		"mutate_restaction.go":          "apiaction.Get -- reads before mutating a RestAction",
-		"restResources.go":              "apiaction.Get and apiaction.FindBy -- the two observe paths",
-		"partial_read.go": "apiaction.Get -- reads the current value before a partial-field merge (issue 400). " +
-			"Deliberately the SAME construction as observe's own get in restResources.go: both must resolve to the " +
-			"same URL, because the object the merge overlays onto has to be the object observe compares against. " +
-			"Routing this one through the helper and not that one would let the two reads diverge",
+		"async_handler.go":     "apiaction.Get -- polls the async operation",
+		"async_requeue.go":     "apiaction.Get -- polls the async operation (two sites)",
+		"dispatch.go":          "apiaction.FindBy -- observeDispatch's correlation walk. The DISPATCH call itself goes through the helper; TestDispatchGoesThroughTheHelper pins that separately",
+		"mutate_restaction.go": "apiaction.Get -- reads before mutating a RestAction",
+		"resolvedcallconfig.go": "apiaction.Get and apiaction.FindBy -- the four IDENTITY-DETERMINING reads, moved here by " +
+			"issue 1296: the observe's get and findby, the existence probe, and the delete-identifier " +
+			"recovery. They send no body, so the reason they bypass the transform helper is unchanged; what " +
+			"changed is that they now RESOLVE the verb's dependent lookups and resolvers first instead of " +
+			"passing a literal nil. The line is drawn at IDENTITY: these four decide WHICH object is read, " +
+			"created against or deleted, so a dropped filter changes the subject rather than the detail. " +
+			"The paths still below -- the partial read, the async polls, the dispatch correlation walk -- " +
+			"read an object already identified. They are still wrong to pass nil; see issue 1296. " +
+			"TestTheIdentityReadsGoThroughTheResolvingHelper pins that these four no longer call " +
+			"builder.BuildCallConfig directly",
 	}
 
 	for _, s := range sites {
