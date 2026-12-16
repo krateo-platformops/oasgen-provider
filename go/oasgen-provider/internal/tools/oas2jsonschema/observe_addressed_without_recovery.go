@@ -23,16 +23,37 @@ import (
 //  1. the kind declares a create verb, at least one update verb, and at least one get/findby verb; observation
 //     is not delegated (observeApiRef) and the kind declares no dispatch verb (the reasons are 1183's items 1,
 //     3 and 4);
-//  2. EVERY get/findby verb is addressed by a spec field: one of its addressBindings reads, without a
-//     resolver or jq transform, a spec field (explicitly, or by the same-name path-parameter auto-fill
-//     when the generated spec has that property), as a FULL spec path with nesting included -- issue
-//     1261, see specFieldPath. A route addressed by status (the shape the rdc-sample example uses:
-//     findby on name, every later verb binds {id} from status) is the recovery route, and the kind stays
-//     silent;
+//
+//  2. EVERY get/findby verb is BROKEN BY THE EDIT: one of its addressBindings reads, without a resolver or
+//     jq transform, a spec field that some update body CARRIES (item 3) -- explicitly, or by the same-name
+//     path-parameter auto-fill when the generated spec has that property, as a FULL spec path with nesting
+//     included (issue 1261, see specFieldPath). A route that reads no carried field still finds the object
+//     after that field changes, so it IS the recovery route and the kind stays silent. That covers the
+//     shape the rdc-sample example uses (findby on name, every later verb binds {id} from status), and a
+//     route whose only spec-resolving bindings are scope segments no update can change;
+//
+//     ISSUE 1286, AND WHY NOT THE FIX THAT ISSUE PROPOSED. This used to ask whether the route was addressed
+//     by ANY spec field, keeping the carried test apart in `hit`. A get on
+//     /{organization}/{project}/.../{id} whose {id} comes from status.id was then treated as spec-addressed
+//     on the strength of {organization} alone -- a parameter carrying no identity, that no rename can
+//     change -- so the status exemption this item documents did not hold for any kind whose path has a
+//     scope segment that also exists as a spec property. A consumer fleet measured NINE such kinds, each
+//     going from 1 warning to 0 when the scope parameters were rebound to a status source. The issue
+//     proposed separating identity bindings from scope bindings; its own text calls that a guess at intent,
+//     and a detector this talkative should not ship one. The sibling detector already asks the right
+//     question instead: issue 1183's item 5 is "every get/findby is BROKEN BY THE EDIT", testing each
+//     binding against its changed set, which is why it was never exposed to this. Two detectors deciding
+//     one question two different ways is the defect one level up, so a GET now asks 1183's question.
+//     A FINDBY does not: issue 1219 already decided that an uncarried findby key is a recovery route only
+//     with positive evidence of identity, and asking 1183's question there would bypass that clause and
+//     make every uncarried key a recovery route. The alignment is therefore partial by measurement, not by
+//     preference -- see the note at the test in the body;
+//
 //  3. some update verb's own request body carries one of those address fields. The carried set is the
 //     body's properties AT EVERY DEPTH as dotted paths (issue 1261: a wrapped body carries
 //     volumeAttachment.volumeId at depth 2, and a depth-1 walk sees only the wrapper), with an inBody
 //     mapping replacing the body property it names by the spec field it reads;
+//
 //  4. there is NO findby that is a recovery route. A findby is one only when BOTH hold (issue 1219): it is
 //     addressed by a DIFFERENT key that no update body carries (below), AND it can recognise the object in
 //     its response by a declared identifier no update body carries (findByRecognisesOnStableIdentity).
@@ -114,17 +135,33 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 			continue
 		}
 		bindings := g.addressBindings(v)
-		addressed := false
+		addressedBySpec := false
+		readsCarried := false
 		for _, b := range bindings {
 			if f := specField(b); f != "" {
-				addressed = true
+				addressedBySpec = true
 				if carried[f] {
+					readsCarried = true
 					hit[f] = true
 				}
 			}
 		}
-		if !addressed {
-			return nil // a route not addressed by spec is the recovery route
+		if !addressedBySpec {
+			return nil // a route not addressed by spec at all is the recovery route
+		}
+		if !readsCarried && !isFind {
+			// ISSUE 1286. A get whose spec-resolving bindings are all UNCARRIED -- the scope segments of
+			// /{organization}/{project}/.../{id}, with {id} from status.id -- still finds the object after
+			// the carried field changes, exactly as a status-addressed get does. Before this, one such
+			// segment existing as a spec property was enough to deny the route its documented exemption.
+			//
+			// NOT applied to a findby, which issue 1219 already answers and answers differently: a findby on
+			// an uncarried key is a recovery route ONLY with positive evidence that it can recognise the
+			// object (findByRecognisesOnStableIdentity below). Returning here for a findby made every
+			// uncarried key an automatic recovery route and silently dropped five arms of
+			// TestRecoveryRouteNeedsPositiveEvidenceOfIdentity -- an ordering-only findby among them, which
+			// is the precise shape 1219 exists to refuse. Measured, not foreseen.
+			return nil
 		}
 		if isFind {
 			for _, b := range bindings {
