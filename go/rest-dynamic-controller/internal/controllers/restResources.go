@@ -432,13 +432,21 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			if isLookupReferentMissing(rerr) {
 				log.Debug("A dependent lookup's referent does not exist yet; waiting",
 					"kind", mg.GetKind(), "verb", observeAction, "reason", rerr.Error())
-				if cerr := unstructuredtools.SetConditions(mg, customcondition.PendingReferent(rerr.Error())); cerr != nil {
-					log.Error(cerr, "Setting condition")
-					return controller.ExternalObservation{}, cerr
-				}
-				if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); uerr != nil {
-					return controller.ExternalObservation{}, uerr
-				}
+				// NO CONDITION IS WRITTEN HERE, and that is the whole of the design. PendingReferent is
+				// Pending -- identical Type, Status and Reason, deliberately, so that the
+				// `notfound && IsConditionSet(mg, Pending())` guard below keeps matching. Setting it from
+				// a READ path would latch that guard for a resource that does not exist: every later
+				// observe would take the "a create is in flight" branch, report ResourceExists: true, and
+				// the `else if notfound` branch that reports absence -- the one that leads to a Create --
+				// becomes unreachable. Nothing clears Pending for a resource that was never created, so
+				// the resource waits for ever while reporting that it is up to date. A consumer measured
+				// exactly that wedge on the CREATE path, where a declined create leaves PendingReferent
+				// behind: 29 observes in five minutes, all "External resource is up to date", for a
+				// resource that had never been created and whose Create was never retried.
+				//
+				// The recheck hint is sufficient on its own: resolution is re-run inside each observe, so
+				// once the referent appears the normal path proceeds, and with no Pending latched a
+				// genuine 404 still reports absence.
 				return controller.ExternalObservation{
 					ResourceExists:   true,
 					ResourceUpToDate: true,
@@ -628,13 +636,21 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			if isLookupReferentMissing(rerr) {
 				log.Debug("A dependent lookup's referent does not exist yet; waiting",
 					"kind", mg.GetKind(), "verb", observeAction, "reason", rerr.Error())
-				if cerr := unstructuredtools.SetConditions(mg, customcondition.PendingReferent(rerr.Error())); cerr != nil {
-					log.Error(cerr, "Setting condition")
-					return controller.ExternalObservation{}, cerr
-				}
-				if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); uerr != nil {
-					return controller.ExternalObservation{}, uerr
-				}
+				// NO CONDITION IS WRITTEN HERE, and that is the whole of the design. PendingReferent is
+				// Pending -- identical Type, Status and Reason, deliberately, so that the
+				// `notfound && IsConditionSet(mg, Pending())` guard below keeps matching. Setting it from
+				// a READ path would latch that guard for a resource that does not exist: every later
+				// observe would take the "a create is in flight" branch, report ResourceExists: true, and
+				// the `else if notfound` branch that reports absence -- the one that leads to a Create --
+				// becomes unreachable. Nothing clears Pending for a resource that was never created, so
+				// the resource waits for ever while reporting that it is up to date. A consumer measured
+				// exactly that wedge on the CREATE path, where a declined create leaves PendingReferent
+				// behind: 29 observes in five minutes, all "External resource is up to date", for a
+				// resource that had never been created and whose Create was never retried.
+				//
+				// The recheck hint is sufficient on its own: resolution is re-run inside each observe, so
+				// once the referent appears the normal path proceeds, and with no Pending latched a
+				// genuine 404 still reports absence.
 				return controller.ExternalObservation{
 					ResourceExists:   true,
 					ResourceUpToDate: true,

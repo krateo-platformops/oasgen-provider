@@ -180,16 +180,16 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 	// new sites return an ERROR, so the runtime ignores any hint and they join that class rather than
 	// needing one of their own. Failing rather than hinting is the point: the alternative is issuing the
 	// request with a declared filter missing, which widens a findby instead of failing it.
-	// 86 -> 90 and 4 -> 6 on 2026-12-17 (issue 1300): the observe's get and findby now test for
-	// errLookupReferentMissing before propagating. Each branch gained three sites -- two error returns
-	// (the condition write and the status write) and one HINTED Pending return. The hinted pair is the
-	// correction: the two sites added for issue 1296 returned the typed error as a hard observe failure,
-	// which is the "fail permanently on an ordering race" half that error exists to prevent. Measured on a
-	// live cluster by a consumer, where a sibling CR that had merely not reconciled yet produced
-	// `observe failed: resolving request fields for GET: ... found no item matching ...`.
+	// 4 -> 6 on 2026-12-17 (issue 1300): the observe's get and findby now test for
+	// errLookupReferentMissing and return a HINTED observation instead of propagating. Two sites, both
+	// hinted; the error class is UNCHANGED, which is the point. An earlier draft of this fix also wrote
+	// PendingReferent and updated the status, which added four error returns -- and would have wedged the
+	// resource, because PendingReferent is Pending and latches the `notfound && IsConditionSet(mg,
+	// Pending())` guard below, making absence unreportable and a Create unreachable. The hint alone is
+	// sufficient: resolution re-runs inside each observe.
 	observe := map[string]int{
 		"hint: get/findby not found while Pending, async poll pending, RESTAction absent, referent missing x2":  6,
-		"no hint: returns an error (the runtime ignores the hint)":                                              90,
+		"no hint: returns an error (the runtime ignores the hint)":                                              86,
 		"no hint: handled=false fall-through, the caller carries on":                                            5,
 		"no hint: absence or drift reported, the runtime acts":                                                  8,
 		"no hint: settled (exists and up to date)":                                                              4,
@@ -211,13 +211,13 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 		}
 		return
 	}
-	assert.Equal(t, 117, obs, "ExternalObservation sites in production source")
+	assert.Equal(t, 113, obs, "ExternalObservation sites in production source")
 	assert.Equal(t, sum(observe), obs, "an ExternalObservation return site is unclassified: decide hint or no hint and add it to this table")
 	assert.Equal(t, 32, cre, "CreateResult sites in production source")
 	assert.Equal(t, sum(create), cre, "a CreateResult return site is unclassified: decide hint or no hint and add it to this table")
 	hint := 6 + 8
-	assert.Equal(t, 149, obs+cre)
-	assert.Equal(t, 135, obs+cre-hint, "hint + no-hint must equal the total")
+	assert.Equal(t, 145, obs+cre)
+	assert.Equal(t, 131, obs+cre-hint, "hint + no-hint must equal the total")
 }
 
 // BEHAVIOUR, NOT SOURCE TEXT: the value arrives in the struct the runtime reads. The narrowest reachable

@@ -11,8 +11,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	customcondition "github.com/krateo-platformops/rest-dynamic-controller/internal/controllers/condition"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
+	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 )
 
 // ISSUE 1300. A dependent lookup whose referent does not exist YET must not fail the observe.
@@ -93,7 +95,8 @@ paths:
 	e.h.swaggerInfoGetter = stubGetter{info: info}
 	e.h.logger = logging.NewNopLogger()
 
-	obs, err := e.h.Observe(context.Background(), e.cr())
+	cr := e.cr()
+	obs, err := e.h.Observe(context.Background(), cr)
 
 	require.NoError(t, err,
 		"a referent that does not exist yet is an ordering race, not an observe failure (issue 1300)")
@@ -102,6 +105,24 @@ paths:
 			"referent had not appeared yet is the duplicate-create class this area exists to prevent")
 	require.True(t, obs.ResourceUpToDate,
 		"nothing was read, so nothing may be reported as drifted")
+	require.NotZero(t, obs.RecheckAfter,
+		"the hint is what brings the next observe back to re-resolve the referent")
+
+	// THE WEDGE THIS MUST NOT REINTRODUCE. PendingReferent is Pending -- identical Type, Status and
+	// Reason -- so writing it here would latch the `notfound && IsConditionSet(mg, Pending())` guard in
+	// Observe. Every later observe would then take the "a create is in flight" branch and report
+	// ResourceExists: true for a resource that does not exist, the branch that reports absence becomes
+	// unreachable, and Create is never enqueued. A consumer measured that exact wedge on the create path:
+	// 29 observes in five minutes, all "External resource is up to date", for a resource never created.
+	// The observation above is correct ONLY while no condition is written with it.
+	//
+	// READ THE STORED OBJECT, NOT THE POINTER WE PASSED IN. `tools.Update` REBINDS mg inside Observe, so
+	// the caller's object never sees a later write: asserting on `cr` here passes even when the condition
+	// IS written, which was measured -- the branch ran, the condition was visible inside Observe, and the
+	// assertion still passed. e.cr() re-reads from the API, which is the only channel that carries the
+	// distinction.
+	require.False(t, unstructuredtools.IsConditionSet(e.cr(), customcondition.Pending()),
+		"the read path must not latch Pending: it would make absence unreportable and wedge the resource")
 	require.NotZero(t, obs.RecheckAfter,
 		"without a bounded recheck the resource waits for the full resync, which is the stall "+
 			"a consumer measured at over five minutes")
