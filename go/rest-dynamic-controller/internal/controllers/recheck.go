@@ -49,6 +49,16 @@ const (
 	// is the steady state cannot reach this path.
 	pathReferentMissingDispatch
 	pathReferentMissingFields
+	// pathReferentMissingObserve: the same condition reached from a READ path. Issue 1296 made the read
+	// paths resolve dependent lookups for the first time, so a missing referent can now surface during an
+	// observe -- where before this it could only surface on a write. Without this row the read paths
+	// return the typed error as a hard observe failure, which is the "fail permanently on an ordering
+	// race" half that errLookupReferentMissing exists to prevent (issue 1300).
+	//
+	// Hinted on the same ground as its two siblings above, and the argument is unchanged: the error is
+	// built at one site and only when onMissing is not "error", so a referent whose absence is the steady
+	// state cannot reach it.
+	pathReferentMissingObserve
 	// pathRESTActionAbsent: a kind observed through a RESTAction (no get verb) whose notFoundExpr is true.
 	// The thing it observes appears on its own. Gated by definitionCanSettle like pathNoCreateVerbAdopt, so
 	// the observe and create sides never disagree about a kind nothing can settle.
@@ -111,6 +121,7 @@ var recheckPolicy = map[recheckPath]recheckRule{
 	pathNoCreateVerbAdopt:         {name: "no create verb, findby declared (adopt / PUT-only adopt)", hint: true, gated: true},
 	pathReferentMissingDispatch:   {name: "dependent lookup referent missing (dispatch create)", hint: true},
 	pathReferentMissingFields:     {name: "dependent lookup referent missing (create fields)", hint: true},
+	pathReferentMissingObserve:    {name: "dependent lookup referent missing (observe read path, issue 1300)", hint: true},
 	pathRESTActionAbsent:          {name: "observe via RESTAction reports absent", hint: true, gated: true},
 	pathAsyncCreatePendingGet:     {name: "get not found while create Pending", hint: true},
 	pathAsyncCreatePendingFindBy:  {name: "findby not found while create Pending", hint: true},

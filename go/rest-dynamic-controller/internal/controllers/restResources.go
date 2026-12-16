@@ -421,6 +421,30 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		// resource by whatever was left.
 		reqConfiguration, rerr := h.buildResolvedCallConfig(ctx, cs, clientInfo, callInfo, mg)
 		if rerr != nil {
+			// ISSUE 1300. A referent that does not exist YET is an ordering race, not a failure. Every
+			// WRITE path already tests for this and reports Pending; the read paths did not, so a sibling
+			// CR that had simply not reconciled yet surfaced as a hard observe error. Reported here as
+			// Pending with a bounded recheck, exactly as the create and dispatch paths do.
+			//
+			// ResourceExists stays TRUE deliberately. Reporting absence would enqueue a Create, and a
+			// create issued because a referent had not appeared yet is the duplicate-create class this
+			// whole area exists to prevent -- the opposite of a fix.
+			if isLookupReferentMissing(rerr) {
+				log.Debug("A dependent lookup's referent does not exist yet; waiting",
+					"kind", mg.GetKind(), "verb", observeAction, "reason", rerr.Error())
+				if cerr := unstructuredtools.SetConditions(mg, customcondition.PendingReferent(rerr.Error())); cerr != nil {
+					log.Error(cerr, "Setting condition")
+					return controller.ExternalObservation{}, cerr
+				}
+				if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); uerr != nil {
+					return controller.ExternalObservation{}, uerr
+				}
+				return controller.ExternalObservation{
+					ResourceExists:   true,
+					ResourceUpToDate: true,
+					RecheckAfter:     recheckAfter(pathReferentMissingObserve, &clientInfo.Resource),
+				}, nil
+			}
 			log.Error(rerr, "Resolving request fields for the get verb")
 			return controller.ExternalObservation{}, rerr
 		}
@@ -593,6 +617,30 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		// not own. A resolution failure must fail the observe rather than issue the widened request.
 		reqConfiguration, rerr := h.buildResolvedCallConfig(ctx, cs, clientInfo, callInfo, mg)
 		if rerr != nil {
+			// ISSUE 1300. A referent that does not exist YET is an ordering race, not a failure. Every
+			// WRITE path already tests for this and reports Pending; the read paths did not, so a sibling
+			// CR that had simply not reconciled yet surfaced as a hard observe error. Reported here as
+			// Pending with a bounded recheck, exactly as the create and dispatch paths do.
+			//
+			// ResourceExists stays TRUE deliberately. Reporting absence would enqueue a Create, and a
+			// create issued because a referent had not appeared yet is the duplicate-create class this
+			// whole area exists to prevent -- the opposite of a fix.
+			if isLookupReferentMissing(rerr) {
+				log.Debug("A dependent lookup's referent does not exist yet; waiting",
+					"kind", mg.GetKind(), "verb", observeAction, "reason", rerr.Error())
+				if cerr := unstructuredtools.SetConditions(mg, customcondition.PendingReferent(rerr.Error())); cerr != nil {
+					log.Error(cerr, "Setting condition")
+					return controller.ExternalObservation{}, cerr
+				}
+				if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, condition.TypeReady)); uerr != nil {
+					return controller.ExternalObservation{}, uerr
+				}
+				return controller.ExternalObservation{
+					ResourceExists:   true,
+					ResourceUpToDate: true,
+					RecheckAfter:     recheckAfter(pathReferentMissingObserve, &clientInfo.Resource),
+				}, nil
+			}
 			log.Error(rerr, "Resolving request fields for the findby verb")
 			return controller.ExternalObservation{}, rerr
 		}

@@ -122,7 +122,9 @@ func TestProductionAsksTheRuleAtEveryHintSite(t *testing.T) {
 	src := sourceFiles(t)
 	want := map[recheckPath]int{
 		pathNoCreateVerbAdopt: 1, pathReferentMissingDispatch: 1, pathReferentMissingFields: 1,
-		pathRESTActionAbsent: 1, pathAsyncCreatePendingGet: 1, pathAsyncCreatePendingFindBy: 1,
+		// issue 1300: two sites, the observe's get and findby branches.
+		pathReferentMissingObserve: 2,
+		pathRESTActionAbsent:       1, pathAsyncCreatePendingGet: 1, pathAsyncCreatePendingFindBy: 1,
 		pathAsyncPollPending: 1, pathCreateRequested: 5,
 	}
 	names := map[recheckPath]string{
@@ -134,6 +136,7 @@ func TestProductionAsksTheRuleAtEveryHintSite(t *testing.T) {
 		pathAuthorizationDenied: "pathAuthorizationDenied", pathCreateRefusedPersistently: "pathCreateRefusedPersistently",
 		pathDriftNotConverging: "pathDriftNotConverging", pathCorrelationTokenMissing: "pathCorrelationTokenMissing",
 		pathBeingDeleted: "pathBeingDeleted", pathCreateRequested: "pathCreateRequested",
+		pathReferentMissingObserve: "pathReferentMissingObserve",
 	}
 	require.Equal(t, int(pathCount), len(names), "a new path needs a name here too")
 	for p, n := range names {
@@ -153,7 +156,8 @@ func TestProductionAsksTheRuleAtEveryHintSite(t *testing.T) {
 		}
 		handSet += len(regexp.MustCompile(`RecheckAfter:`).FindAllString(s, -1))
 	}
-	assert.Equal(t, 12, handSet, "RecheckAfter is set only by recheckAfter(...) calls, one per hint site")
+	// 12 -> 14 on 2026-12-17 (issue 1300): the observe's get and findby referent-missing returns.
+	assert.Equal(t, 14, handSet, "RecheckAfter is set only by recheckAfter(...) calls, one per hint site")
 }
 
 // THE CENSUS. Every ExternalObservation and CreateResult literal in production code is classified, and
@@ -176,9 +180,16 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 	// new sites return an ERROR, so the runtime ignores any hint and they join that class rather than
 	// needing one of their own. Failing rather than hinting is the point: the alternative is issuing the
 	// request with a declared filter missing, which widens a findby instead of failing it.
+	// 86 -> 90 and 4 -> 6 on 2026-12-17 (issue 1300): the observe's get and findby now test for
+	// errLookupReferentMissing before propagating. Each branch gained three sites -- two error returns
+	// (the condition write and the status write) and one HINTED Pending return. The hinted pair is the
+	// correction: the two sites added for issue 1296 returned the typed error as a hard observe failure,
+	// which is the "fail permanently on an ordering race" half that error exists to prevent. Measured on a
+	// live cluster by a consumer, where a sibling CR that had merely not reconciled yet produced
+	// `observe failed: resolving request fields for GET: ... found no item matching ...`.
 	observe := map[string]int{
-		"hint: get/findby not found while Pending, async poll pending, RESTAction absent":                       4,
-		"no hint: returns an error (the runtime ignores the hint)":                                              86,
+		"hint: get/findby not found while Pending, async poll pending, RESTAction absent, referent missing x2":  6,
+		"no hint: returns an error (the runtime ignores the hint)":                                              90,
 		"no hint: handled=false fall-through, the caller carries on":                                            5,
 		"no hint: absence or drift reported, the runtime acts":                                                  8,
 		"no hint: settled (exists and up to date)":                                                              4,
@@ -200,13 +211,13 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 		}
 		return
 	}
-	assert.Equal(t, 111, obs, "ExternalObservation sites in production source")
+	assert.Equal(t, 117, obs, "ExternalObservation sites in production source")
 	assert.Equal(t, sum(observe), obs, "an ExternalObservation return site is unclassified: decide hint or no hint and add it to this table")
 	assert.Equal(t, 32, cre, "CreateResult sites in production source")
 	assert.Equal(t, sum(create), cre, "a CreateResult return site is unclassified: decide hint or no hint and add it to this table")
-	hint := 4 + 8
-	assert.Equal(t, 143, obs+cre)
-	assert.Equal(t, 131, obs+cre-hint, "hint + no-hint must equal the total")
+	hint := 6 + 8
+	assert.Equal(t, 149, obs+cre)
+	assert.Equal(t, 135, obs+cre-hint, "hint + no-hint must equal the total")
 }
 
 // BEHAVIOUR, NOT SOURCE TEXT: the value arrives in the struct the runtime reads. The narrowest reachable
