@@ -30,7 +30,7 @@ import (
 // Creating, which the cdc rolls up as converging. The count changing is the point of this test: it
 // forced that revert to be argued rather than slipped in.
 func TestExactlyTheFiveTransientRefusalsAreMarked(t *testing.T) {
-	const wantMarked, wantUnmarked = 5, 13
+	const wantMarked, wantUnmarked = 5, 14
 
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "exists.go", nil, parser.ParseComments)
@@ -74,7 +74,7 @@ func TestExactlyTheFiveTransientRefusalsAreMarked(t *testing.T) {
 	}
 
 	// CALIBRATION: if the AST walk found no refusals at all, the two numbers above could both be zero
-	// and the test would be asserting nothing. 18 is the population this census covers.
+	// and the test would be asserting nothing. 19 is the population this census covers.
 	//
 	// 16 -> 18 and 4/12 -> 5/13 on 2026-11-17, and the ARGUMENT, since this test asks for one:
 	//
@@ -92,8 +92,23 @@ func TestExactlyTheFiveTransientRefusalsAreMarked(t *testing.T) {
 	//        honest shape for "needs a human".
 	//
 	// The split is the one validators.go already draws everywhere else in this package.
-	if marked+unmarked != 18 {
-		t.Fatalf("found %d refusal returns, expected 18. Either exists.go was restructured or this "+
+	//
+	// 18 -> 19 and 5/13 -> 5/14 on 2026-12-16 (issue 1296), and the ARGUMENT:
+	//
+	//   The new refusal is the one added when resolving the verb's dependent lookups and resolvers fails,
+	//   now that the existence probe resolves them instead of passing nil. It is UNMARKED, deliberately.
+	//
+	//   A resolve failure has both kinds of cause and this return cannot tell them apart: a vendor timeout
+	//   or an auth refusal on the looked-up object HEALS, while a resolver naming a lookup that does not
+	//   exist, or a Select that matches nothing, NEVER does. Faced with a mixture, the asymmetry this test
+	//   describes decides it. Marked, a broken declaration requeues forever reporting Creating and the cdc
+	//   rolls that up as converging -- a parent stuck with nothing explaining why. Unmarked, a transient
+	//   failure reaches CreateOutcomeUnknown and reports Unavailable, which over-reports "needs a human"
+	//   while still retrying and still recovering on its own.
+	//
+	//   Visible and wrong beats invisible and wrong, which is the same ground 403 was moved on above.
+	if marked+unmarked != 19 {
+		t.Fatalf("found %d refusal returns, expected 19. Either exists.go was restructured or this "+
 			"walk no longer recognises its returns -- a census that cannot find its population must "+
 			"not report a count", marked+unmarked)
 	}

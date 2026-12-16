@@ -415,7 +415,15 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			log.Error(err, "Building API call")
 			return controller.ExternalObservation{}, err
 		}
-		reqConfiguration := builder.BuildCallConfig(ctx, callInfo, mg, clientInfo.ConfigurationSpec, nil)
+		// ISSUE 1296. Resolve the get verb's dependent lookups and resolvers BEFORE assembling the
+		// request. This used to pass a literal nil, so every Resolver-backed mapping on the get was
+		// dropped by applyFieldMapping's `if !ok { continue }` and the request went out addressing the
+		// resource by whatever was left.
+		reqConfiguration, rerr := h.buildResolvedCallConfig(ctx, cs, clientInfo, callInfo, mg)
+		if rerr != nil {
+			log.Error(rerr, "Resolving request fields for the get verb")
+			return controller.ExternalObservation{}, rerr
+		}
 		if reqConfiguration == nil {
 			return controller.ExternalObservation{}, fmt.Errorf("error building call configuration")
 		}
@@ -578,7 +586,16 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			log.Error(err, "Building API call")
 			return controller.ExternalObservation{}, err
 		}
-		reqConfiguration := builder.BuildCallConfig(ctx, callInfo, mg, clientInfo.ConfigurationSpec, nil)
+		// ISSUE 1296, AND THIS IS THE DANGEROUS ONE. Resolve the findby verb's dependent lookups and
+		// resolvers BEFORE assembling the request. This used to pass a literal nil, so a declared
+		// narrowing filter whose value comes from a resolver was silently left off the query -- which
+		// does not fail, it WIDENS the listing, and the match below then adopts an object the CR does
+		// not own. A resolution failure must fail the observe rather than issue the widened request.
+		reqConfiguration, rerr := h.buildResolvedCallConfig(ctx, cs, clientInfo, callInfo, mg)
+		if rerr != nil {
+			log.Error(rerr, "Resolving request fields for the findby verb")
+			return controller.ExternalObservation{}, rerr
+		}
 		if reqConfiguration == nil {
 			log.Error(fmt.Errorf("error building call configuration"), "Building call configuration")
 			return controller.ExternalObservation{}, fmt.Errorf("error building call configuration")

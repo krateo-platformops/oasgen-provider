@@ -171,9 +171,14 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 	obs := count(`controller\.ExternalObservation\{`)
 	cre := count(`controller\.CreateResult\{`)
 
+	// 84 -> 86 on 2026-12-16 (issue 1296): the observe's get and findby now resolve the verb's dependent
+	// lookups and resolvers before assembling the request, and each propagates a resolution failure. Both
+	// new sites return an ERROR, so the runtime ignores any hint and they join that class rather than
+	// needing one of their own. Failing rather than hinting is the point: the alternative is issuing the
+	// request with a declared filter missing, which widens a findby instead of failing it.
 	observe := map[string]int{
 		"hint: get/findby not found while Pending, async poll pending, RESTAction absent":                       4,
-		"no hint: returns an error (the runtime ignores the hint)":                                              84,
+		"no hint: returns an error (the runtime ignores the hint)":                                              86,
 		"no hint: handled=false fall-through, the caller carries on":                                            5,
 		"no hint: absence or drift reported, the runtime acts":                                                  8,
 		"no hint: settled (exists and up to date)":                                                              4,
@@ -195,13 +200,13 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 		}
 		return
 	}
-	assert.Equal(t, 109, obs, "ExternalObservation sites in production source")
+	assert.Equal(t, 111, obs, "ExternalObservation sites in production source")
 	assert.Equal(t, sum(observe), obs, "an ExternalObservation return site is unclassified: decide hint or no hint and add it to this table")
 	assert.Equal(t, 32, cre, "CreateResult sites in production source")
 	assert.Equal(t, sum(create), cre, "a CreateResult return site is unclassified: decide hint or no hint and add it to this table")
 	hint := 4 + 8
-	assert.Equal(t, 141, obs+cre)
-	assert.Equal(t, 129, obs+cre-hint, "hint + no-hint must equal the total")
+	assert.Equal(t, 143, obs+cre)
+	assert.Equal(t, 131, obs+cre-hint, "hint + no-hint must equal the total")
 }
 
 // BEHAVIOUR, NOT SOURCE TEXT: the value arrives in the struct the runtime reads. The narrowest reachable

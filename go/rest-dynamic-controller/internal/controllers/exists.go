@@ -178,7 +178,14 @@ func (h *handler) existsUnwrapped(ctx context.Context, mg *unstructured.Unstruct
 		return false, fail(err)
 	}
 
-	reqConfiguration := builder.BuildCallConfig(ctx, callInfo, mg, clientInfo.ConfigurationSpec, nil)
+	// ISSUE 1296. The existence probe DECIDES WHETHER A CREATE HAPPENS, so a dropped filter here is the
+	// same hazard as on the observe findby and arrives earlier: a widened findby that matches an object in
+	// another scope reports "it exists", the create is skipped, and the CR is bound to a record it does not
+	// own. Resolve the verb's dependent lookups and resolvers before assembling, as the write paths do.
+	reqConfiguration, rerr := h.buildResolvedCallConfig(ctx, cs, clientInfo, callInfo, mg)
+	if rerr != nil {
+		return false, fail(fmt.Errorf("existence check: resolving the %s request fields: %w", action, rerr))
+	}
 	if reqConfiguration == nil {
 		return false, fail(fmt.Errorf("existence check: could not build the %s call configuration", action))
 	}
