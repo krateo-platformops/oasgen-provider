@@ -1,6 +1,12 @@
 # Build environment
 # -----------------
-FROM golang:1.26-trixie AS builder
+# The builder base comes through mirror.gcr.io and is pinned by digest, the form this org adopted
+# after Docker Hub refused anonymous pulls from the shared CI runners (.github#220). The digest was
+# checked equal to Hub's own for library/golang:1.26-trixie, so this is the same bytes by a route
+# that does not depend on Hub's anonymous budget. Overridable because the mirror is not guaranteed to
+# carry every future tag: pass --build-arg BUILDER_IMAGE=golang:1.26-trixie to go straight to Hub.
+ARG BUILDER_IMAGE=mirror.gcr.io/library/golang:1.26-trixie@sha256:d4ca7b1da911392371dfaa6475e733b7a6426da36ab8d28ccc7b0899c8191cf9
+FROM ${BUILDER_IMAGE} AS builder
 LABEL stage=builder
 
 ARG DEBIAN_FRONTEND=noninteractive

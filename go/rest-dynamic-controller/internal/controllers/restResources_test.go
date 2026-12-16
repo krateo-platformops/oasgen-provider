@@ -35,6 +35,7 @@ import (
 
 	"github.com/krateo-platformops/plumbing/e2e"
 	xenv "github.com/krateo-platformops/plumbing/env"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/kindnode"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -463,7 +464,7 @@ func TestMain(m *testing.M) {
 			}
 			return ctx, nil
 		},
-		envfuncs.CreateCluster(kind.NewProvider(), clusterName),
+		envfuncs.CreateClusterWithOpts(kind.NewProvider(), clusterName, kind.WithImage(kindnode.Image())),
 		e2e.CreateNamespace(namespace),
 		e2e.CreateNamespace(altNamespace),
 

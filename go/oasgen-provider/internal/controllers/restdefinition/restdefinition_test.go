@@ -31,6 +31,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/tools/record"
 
+	"github.com/krateo-platformops/oasgen-provider/internal/kindnode"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/e2e-framework/klient/decoder"
 	"sigs.k8s.io/e2e-framework/klient/k8s/resources"
@@ -65,7 +66,7 @@ func TestMain(m *testing.M) {
 	testenv = env.New()
 
 	testenv.Setup(
-		envfuncs.CreateCluster(kind.NewProvider(), clusterName),
+		envfuncs.CreateClusterWithOpts(kind.NewProvider(), clusterName, kind.WithImage(kindnode.Image())),
 		envfuncs.SetupCRDs(crdPath, "ogen.krateo.io_restdefinitions.yaml"),
 		//e2e.CreateNamespace(namespace),
 		e2e.CreateNamespace("demo-system"),
