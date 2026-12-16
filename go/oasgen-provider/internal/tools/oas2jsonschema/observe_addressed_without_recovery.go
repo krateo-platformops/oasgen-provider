@@ -24,13 +24,15 @@ import (
 //     is not delegated (observeApiRef) and the kind declares no dispatch verb (the reasons are 1183's items 1,
 //     3 and 4);
 //  2. EVERY get/findby verb is addressed by a spec field: one of its addressBindings reads, without a
-//     resolver or jq transform, a TOP-LEVEL spec field (explicitly, or by the same-name path-parameter
-//     auto-fill when the generated spec has that property). A route addressed by status (the shape the
-//     rdc-sample example uses: findby on name, every later verb binds {id} from status) is the recovery
-//     route, and the kind stays silent;
+//     resolver or jq transform, a spec field (explicitly, or by the same-name path-parameter auto-fill
+//     when the generated spec has that property), as a FULL spec path with nesting included -- issue
+//     1261, see specFieldPath. A route addressed by status (the shape the rdc-sample example uses:
+//     findby on name, every later verb binds {id} from status) is the recovery route, and the kind stays
+//     silent;
 //  3. some update verb's own request body carries one of those address fields. The carried set is the
-//     body's top-level properties, with an inBody mapping replacing the body property it names by the spec
-//     field it reads;
+//     body's properties AT EVERY DEPTH as dotted paths (issue 1261: a wrapped body carries
+//     volumeAttachment.volumeId at depth 2, and a depth-1 walk sees only the wrapper), with an inBody
+//     mapping replacing the body property it names by the spec field it reads;
 //  4. there is NO findby that is a recovery route. A findby is one only when BOTH hold (issue 1219): it is
 //     addressed by a DIFFERENT key that no update body carries (below), AND it can recognise the object in
 //     its response by a declared identifier no update body carries (findByRecognisesOnStableIdentity).
@@ -49,8 +51,7 @@ import (
 //   - a findby whose key is read through a resolver or jq transform counts as a possible recovery route
 //     (we cannot name the key, so we cannot say it is carried);
 //   - a findby addressed only by identifiers matching, with no spec binding, fails item 2 and so stays
-//     silent;
-//   - a nested source (spec.a.b) is not a field we can name.
+//     silent.
 //
 // A false-positive rate is ACCEPTED: a definition whose address field genuinely never changes will warn.
 // That is the cost of not needing vendor semantics; the message names the remedy so it is actionable.
@@ -89,19 +90,8 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 		specProps[k] = true
 	}
 
-	specField := func(b observeBinding) string {
-		if b.Auto {
-			if specProps[b.Param] {
-				return b.Param
-			}
-			return ""
-		}
-		f, ok := strings.CutPrefix(b.Source, "spec.")
-		if !ok || b.Unknown || f == "" || strings.ContainsAny(f, ".[") || !specProps[f] {
-			return ""
-		}
-		return f
-	}
+	// The FULL spec path the binding reads, nested included (issue 1261); see specFieldPath.
+	specField := func(b observeBinding) string { return specFieldPath(b, specProps) }
 
 	// What the updates' own bodies carry, across every update verb.
 	carried := map[string]bool{}
@@ -200,10 +190,10 @@ func (g *OASSchemaGenerator) warnObserveAddressedWithoutRecoveryRoute(specSchema
 			routeCount, strings.Join(names, ", ")))}
 }
 
-// updateBodyFields returns the spec-field names one update verb's own request body carries: its top-level
-// body properties, with an inBody mapping replacing the property it names by the spec field it reads (a
-// resolver or jq entry reads nothing we can name, so it contributes none). An update whose operation or body
-// cannot be read carries nothing.
+// updateBodyFields returns the spec-field paths one update verb's own request body carries: its body
+// properties at every depth as dotted paths (issue 1261), with an inBody mapping replacing the property it
+// names by the spec field it reads (a resolver or jq entry reads nothing we can name, so it contributes
+// none). An update whose operation or body cannot be read carries nothing.
 func (g *OASSchemaGenerator) updateBodyFields(v Verb) map[string]bool {
 	out := map[string]bool{}
 	op := g.operationFor(v.Action, v.Path, v.Method)
@@ -213,8 +203,8 @@ func (g *OASSchemaGenerator) updateBodyFields(v Verb) map[string]bool {
 	rb := op.GetRequestBody()
 	for _, mime := range g.generatorConfig.AcceptedMIMETypes {
 		if s, ok := rb.Content[mime]; ok && s != nil {
-			for name := range bodyPropertyNames(s) {
-				out[name] = true
+			for path := range bodyPropertyPaths(s) {
+				out[path] = true
 			}
 			break
 		}
@@ -225,7 +215,7 @@ func (g *OASSchemaGenerator) updateBodyFields(v Verb) map[string]bool {
 		}
 		delete(out, boundParameterName(m.InBody))
 		if f, ok := strings.CutPrefix(m.InCustomResource, "spec."); ok && m.ResolverType == "" &&
-			m.ValueMappingType != "jq" && f != "" && !strings.ContainsAny(f, ".[") {
+			m.ValueMappingType != "jq" && f != "" && !strings.Contains(f, "[") {
 			out[f] = true
 		}
 	}

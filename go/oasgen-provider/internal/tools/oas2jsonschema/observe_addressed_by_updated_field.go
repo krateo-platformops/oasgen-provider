@@ -31,13 +31,13 @@ import (
 //     that does not read the changed field still finds the object and the update stays reachable (the
 //     mirror of the 1184 "one spec-addressed route is a recovery path" rule);
 //  6. a verb is broken by the edit when one of its bindings (addressBindings) reads, WITHOUT a resolver or
-//     jq transform, a TOP-LEVEL spec field F -- explicitly (inPath, or inQuery on a findby) or by the
-//     same-name path-parameter auto-fill when the generated spec has a property F -- and F is in the
-//     update's changed set;
-//  7. the changed set is the top-level properties of the update's request body, with an inBody mapping
-//     replacing the body property it names by the spec field it reads (a resolver or jq entry reads
-//     nothing we can name, so it contributes none), MINUS every spec field the update verb is itself
-//     addressed by (its own path parameters bound to F).
+//     jq transform, a spec field F -- explicitly (inPath, or inQuery on a findby) or by the same-name
+//     path-parameter auto-fill when the generated spec has a property F -- and F is in the update's
+//     changed set. F is a FULL spec path, nested included (issue 1261): see specFieldPath;
+//  7. the changed set is the properties of the update's request body AT EVERY DEPTH, as dotted paths
+//     (issue 1261), with an inBody mapping replacing the body property it names by the spec field it
+//     reads (a resolver or jq entry reads nothing we can name, so it contributes none), MINUS every spec
+//     field the update verb is itself addressed by (its own path parameters bound to F).
 //
 // WHAT IS DELIBERATELY EXCLUDED, because it cannot be shown broken:
 //
@@ -52,7 +52,6 @@ import (
 //     edit;
 //   - a binding carrying a resolver or jq transform: its value is not statically a read of the field
 //     (the same reasoning as issue 1184);
-//   - a NESTED source (spec.a.b): whether an edit to a.b is an edit the update body carries is not shown;
 //   - a get's query parameter: a filter, not an address (as for issue 1184);
 //   - identifier MATCHING on a findby response (identifiers / identifiersMatchPolicy): that compares
 //     fields of items, not a request value, and is a separate question.
@@ -100,21 +99,9 @@ func (g *OASSchemaGenerator) warnObserveAddressedByUpdatedField(specSchemaJSON [
 		specProps[k] = true
 	}
 
-	// specField resolves a binding to the top-level spec field it reads, or "" when it reads none we can
-	// name: not a spec source, a resolver or jq entry, a nested path, or a field the spec does not have.
-	specField := func(b observeBinding) string {
-		if b.Auto {
-			if specProps[b.Param] {
-				return b.Param
-			}
-			return ""
-		}
-		f, ok := strings.CutPrefix(b.Source, "spec.")
-		if !ok || b.Unknown || f == "" || strings.ContainsAny(f, ".[") || !specProps[f] {
-			return ""
-		}
-		return f
-	}
+	// specField resolves a binding to the FULL spec path it reads, or "" when it reads none we can name.
+	// Shared with the 1192 detector; specFieldPath carries why the path is kept whole (issue 1261).
+	specField := func(b observeBinding) string { return specFieldPath(b, specProps) }
 
 	// The update's own address is excluded from the changed set (item 7).
 	ownAddress := map[string]bool{}
@@ -124,9 +111,18 @@ func (g *OASSchemaGenerator) warnObserveAddressedByUpdatedField(specSchemaJSON [
 		}
 	}
 
+	// PATHS, not top-level names (issue 1261). A wrapped body carries volumeAttachment.volumeId at depth
+	// 2 and a depth-1 walk reports only the wrapper, so the field an address reads was invisible on this
+	// side even once the address side could name it.
+	//
+	// MEASURED by reverting each half alone against TestANestedAddressCarriedByAWrappedUpdateBodyWarns:
+	// with this walk back to depth-1 names the kind goes silent although the address resolves, and with
+	// specFieldPath back to top-level-only it goes silent although the body carries the leaf. The two
+	// sides are independently load-bearing, so widening either one alone changes nothing -- which is why
+	// this issue could not be closed by the address resolver it looked like it was about.
 	changed := map[string]bool{}
-	for name := range bodyPropertyNames(body) {
-		changed[name] = true
+	for path := range bodyPropertyPaths(body) {
+		changed[path] = true
 	}
 	for _, m := range update.FieldMapping {
 		if m.InBody == "" {
@@ -134,7 +130,7 @@ func (g *OASSchemaGenerator) warnObserveAddressedByUpdatedField(specSchemaJSON [
 		}
 		delete(changed, boundParameterName(m.InBody))
 		if f, ok := strings.CutPrefix(m.InCustomResource, "spec."); ok && m.ResolverType == "" &&
-			m.ValueMappingType != "jq" && f != "" && !strings.ContainsAny(f, ".[") {
+			m.ValueMappingType != "jq" && f != "" && !strings.Contains(f, "[") {
 			changed[f] = true
 		}
 	}
@@ -216,8 +212,10 @@ func (g *OASSchemaGenerator) warnObserveAddressedByUpdatedField(specSchemaJSON [
 			len(routes), strings.Join(names, ", "), r.via, r.action))}
 }
 
-// bodyPropertyNames returns the top-level property names of a request body schema, following allOf (the
-// generated spec flattens it the same way).
+// bodyPropertyNames returns the TOP-LEVEL property names of a request body schema, following allOf (the
+// generated spec flattens it the same way). Kept for the one question that is genuinely about the top
+// level: issue 1213 asks which top-level SPEC fields the update has no destination for, and a spec field
+// is top-level by construction there. The address/carriage detectors use bodyPropertyPaths instead.
 func bodyPropertyNames(s *Schema) map[string]bool {
 	out := map[string]bool{}
 	var walk func(s *Schema, depth int)
@@ -233,5 +231,39 @@ func bodyPropertyNames(s *Schema) map[string]bool {
 		}
 	}
 	walk(s, 0)
+	return out
+}
+
+// bodyPropertyPaths returns the DOTTED PATHS of a request body's properties at every depth reachable
+// through object properties, following allOf -- "volumeAttachment" and "volumeAttachment.volumeId" both,
+// so a full-path address resolved by specFieldPath can be matched against the leaf it actually reads
+// rather than against the wrapper that contains it (issue 1261).
+//
+// allOf keeps the CURRENT prefix because the generated spec flattens it at the same level, while a
+// property descends one. The depth cap matches bodyPropertyNames.
+//
+// Array items are deliberately NOT descended into: specFieldPath excludes an indexed path, so no address
+// this is compared against can name a path through an array, and walking one could only add paths nothing
+// matches.
+func bodyPropertyPaths(s *Schema) map[string]bool {
+	out := map[string]bool{}
+	var walk func(s *Schema, prefix string, depth int)
+	walk = func(s *Schema, prefix string, depth int) {
+		if s == nil || depth > 8 {
+			return
+		}
+		for _, p := range s.Properties {
+			path := p.Name
+			if prefix != "" {
+				path = prefix + "." + p.Name
+			}
+			out[path] = true
+			walk(p.Schema, path, depth+1)
+		}
+		for _, a := range s.AllOf {
+			walk(a, prefix, depth+1)
+		}
+	}
+	walk(s, "", 0)
 	return out
 }
