@@ -26,6 +26,296 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-17 — 1.16.0
+
+
+Twenty-four commits. The consumer-visible items are below; the rest are docs, tests and
+internal renames. Both components ship from one tag at identical versions.
+
+### A read path never resolved its dependent lookups, so a declared findby filter went out missing (issue 1296, PR #1298)
+
+**This is the one to read before upgrading.** Five read paths built their call configuration with the
+resolver argument set to `nil`, so any field a kind declared through a dependent lookup --
+`dependentLookup`, and the `secretRef` and other resolver-backed forms -- was dropped from the request
+rather than resolved into it. The paths are the `get` and `findby` branches of Observe, the existence
+probe, the delete-identifier recovery path, and the partial read.
+
+**What a consumer sees change.** A kind whose `get` or `findby` declares a resolver-backed parameter now
+sends that parameter. Before this release the request went out without it, which for a `findby` means
+the filter was absent and the listing came back unfiltered -- so a lookup intended to select one object
+could match another, or match nothing, depending entirely on what else the vendor returned.
+
+**A resolution failure now fails the caller, where before it could not.** There was nothing to fail: the
+resolver was never invoked on these paths. A kind that declares a lookup which cannot be resolved -- a
+missing secret, an unreachable dependency -- will now surface that error from a read where previously
+the read proceeded with the field quietly absent. **This is the intended behaviour and it is also the
+upgrade risk**: a kind that has been silently reading unfiltered since it was written will begin
+reporting a real error it was always entitled to report.
+
+> `Note (2026-12-16)`: one consequence is code-derived and unmeasured. A kind exists in a shipped
+> connector whose `get` is resolver-only with no `inCustomResource` fallback, and which is enabled by
+> default. No run has ever enabled it, so what it does before this release is derived from the code and
+> not observed. It is named in PR #1298.
+
+A cross-connector census found the exposure small: of the RestDefinitions surveyed, the resolver-backed
+mappings sit almost entirely on `create` and `update`, which were never affected. Read-path mappings
+were found in one connector only.
+
+### A generated CRD gains status.conditions[].observedGeneration, and a mistyped observedGeneration is now refused (PR #1278)
+
+Two halves of one commit, inseparable by the author's own account: the plumbing bump
+v1.135.0 -> v1.138.0, and a drop of reserved names from `observeApiRef.statusSchema`.
+
+**Additive, for consumers of the generated CRD.** Generated CRDs gain
+`status.conditions[].observedGeneration` as `{type: integer, format: int64, minimum: 0}`. The golden
+diff is **6 insertions and 0 deletions** -- one property appearing once, nothing removed or retyped.
+
+**A refusal where there was a warning.** `status.observedGeneration` declared with a non-integer type is
+now rejected with a conflict error. v1.135.0 kept it as declared and warned `KindConventionConflict`.
+Measured on the same probe against both versions:
+
+```
+v1.135.0   err=<nil>, warning "it is kept as declared"
+v1.138.0   err="status.observedGeneration is declared as type \"string\", but it must be an integer"
+```
+
+**The bump alone would have been a regression** -- a RestDefinition that generated yesterday would
+generate nothing -- and the reserved-name drop is what keeps the release additive. Three channels let an
+author name a generator-owned status property; two were already handled, and `observeApiRef.statusSchema`
+was the one that passed every declared name through verbatim. It is now dropped and reported rather than
+refused, on the stated rule of treating by consequence: typing a generator-owned property is cosmetic,
+where a mistyped identifier is load-bearing.
+
+**A new warning kind, for anyone matching on them:** an untyped `status.observedGeneration` declaration
+is replaced with `{type: integer, format: int64}` and warns `KindConventionReplaced`.
+
+> `Note (2026-12-16)`: the audit behind "additive" was done **per package, across 18 plumbing packages**,
+> not from the release note -- 17 are byte-identical between the two versions, and all 13 that
+> rest-dynamic-controller imports are among them, so for that module this is a pure version move. The
+> three known channels are the ones audited; a fourth path reaching the refusal is not excluded by that
+> work, only unobserved.
+
+### provider-runtime v1.27.0 -> v1.34.0: behaviour inert, but the finalizer name changes and the rollback is one-way (issue 1285, PR #1292)
+
+Seven releases of `provider-runtime` in one move, in `go/oasgen-provider` only --
+`rest-dynamic-controller` does not depend on it at all, by either route.
+
+**All three changes a consumer gets without opting in were measured inert for this repo**, each with a
+control proving the zero was real rather than a failed query. The rest of the range is opt-in behind an
+interface that is not implemented here (`GenerationObserver`, `AnnotationsDigestObserver`,
+`GenerationNotObserved`, the judged `ReadyAssessed` Observe error, credential-use). No reason string
+constant changed, and the API is additive only.
+
+**Two things do reach a consumer, and neither is a behaviour change in this repo's code.**
+
+**1. The default finalizer is now `managedresource.krateo.io/finalizer`**, replacing the old name in
+place with one `Update` of `metadata.finalizers` per live object. Nothing here matches the old literal,
+but anything *outside* this repo that matches on a finalizer name does. A namespace stuck in
+`Terminating` will name the new finalizer in its `NamespaceFinalizersRemaining` message, **so that
+string changes for anyone matching on it.**
+
+**2. DO NOT ROLL BACK PAST provider-runtime v1.28.0 once this release is installed.** A build older
+than v1.28.0 cannot remove the new finalizer name, so **deletes hang in `Terminating` with no event** --
+the failure gives you nothing to search for. v1.27.0 itself understands both names, which is what makes
+the forward move safe and the backward move not. This outlives the release and is the single most
+important line in this section.
+
+> `Note (2026-12-16)`: plumbing does **not** move with this bump. v1.31.0 carries a transitive plumbing
+> v1.102.0 -> v1.134.0, and this repo pins v1.138.0 -- **MVS cannot lower a pin**, so those behaviours
+> have been in effect here since v1.138.0 was taken, not since this release.
+
+### A delegated update reports Updating, not Available, until the next observe (issue 1282, PR #1289)
+
+A resource whose update is delegated to a RESTAction (`updateApiRef`) was stamped
+`Ready=True` / `Available` **the moment the RESTAction was requested**, not when anything confirmed it.
+The post-write confirmation that actually decides runs about five seconds later, and the RESTAction
+layer answers 200 even when a stage failed. Measured on a real resource:
+
+```
+23:47:12.436Z  update requested                      -> Ready True  / Available
+23:47:17.481Z  post-write confirmation: not converged -> Ready False / Unavailable
+```
+
+**For five seconds the CR asserted a convergence nothing had checked.**
+
+**What changes for a consumer, and it is not cosmetic.** `kubectl wait --for=condition=Ready` and a
+parent composition's health rollup both read `Status`, not `Reason` -- so keeping `Status=True` with a
+different reason would have fixed nothing. **A wait that previously returned immediately will now block
+until the update actually converges.** If a pipeline depended on that fast answer, it was depending on
+an unchecked assertion, and it will now take as long as the convergence really takes.
+
+The native update path already wrote `Updating()` at the same point. **The two paths were answering the
+same question differently**, which is the defect one level up; this makes the delegated path say what
+the native one says. The status write itself is kept -- the RESTAction's composed result still has to
+persist.
+
+> `Note (2026-12-16)`: the branch had no test, which is how it survived. The new tests drive the real
+> update handler against a stub vendor, assert on the condition read back out of the client, and carry a
+> control that the RESTAction was actually invoked -- without which "not Available" would also be true of
+> a branch that never ran. Restoring the old write fails the subject test for its stated reason.
+
+### The offsetLimit findby pagination strategy (issue 1240, PR #1288)
+
+**Purely additive: a new declarable block, and nothing an existing kind does changes.** Until now an
+author whose API windows by offset had nothing to declare in response to the warning that their findby
+reads one page of a paged collection.
+
+**The window advances by the items RECEIVED, never by the declared limit**, and that is the whole point
+rather than an implementation detail. Advancing by the requested limit steps over everything a server's
+clamp withheld, and a findby that steps over the object it was looking for reports absence -- which is
+the duplicate create issue 1240 is about. Two consequences follow and are load-bearing: an empty page
+can never report more pages, and progress is measured in items rather than pages.
+
+Exactly one stop rule is declarable, `response.body.totalItemsPath` compared against items read, or
+`response.endsOnEmptyPage` for an API that reports no total. The total-based rule fires on
+`total <= received` at **any** window, not only the first -- keyed on the first window it has a hole
+against the very clamping server the strategy exists for.
+
+`NewPaginator` refuses ten unwalkable shapes before any request is made, and the two existing strategies
+now reject a stray `offsetLimit` block as they already reject each other's.
+
+### A findby declaring no pagination now warns when the operation's parameters say the collection is paged (issue 1240, PR #1284)
+
+**A findby with no pagination block reads exactly one page.** On a fresh account every object is on page
+one and the kind reconciles correctly for weeks; as the account fills, the target falls past the first
+page, the no-match is synthesised into a 404, and **the create path runs again on a resource that
+already exists.** Nothing errors at any layer -- which is why this needed a warning rather than a fix.
+
+The generator had computed the signal all along and it had exactly one reader, which ran only for a kind
+that had opted into `absenceIsAuthoritative`. **Every kind that had not opted in got no warning at all**,
+however plainly the vendor's document said the collection is paged.
+
+**What the check reads, because it bounds what it can catch.** OpenAPI has no keyword for "this
+operation is paged"; the convention lives entirely in parameter names, so naming is the only signal a
+generator has. The vocabulary is a documented map from a normalised parameter name to its family --
+offset+limit, page number, cursor, or continuation token -- so an author is told *which* block their
+vendor is asking for. Normalisation strips `$`, `_`, `-` and `.`, so `$top`, `page_size`, `page-size`
+and `pageSize` arrive as one key. **A vendor who paginates under names outside that vocabulary still
+gets no warning.**
+
+> `Note (2026-12-16)`: for the matcher promise in the 1.15.0 section -- this adds a new warning rather
+> than rewording an existing one, so a matcher anchored on any existing message is unaffected. A
+> consumer that counts warnings, or treats any warning as a failure, will newly see one on kinds that
+> previously produced none.
+
+### A nested address plus a wrapped body was invisible to every carriage detector (issue 1261, PR #1293)
+
+**A new warning appears on kinds that previously generated silently.** A kind whose observe is addressed
+by a **nested** spec field that a **wrapped** update body also carries produced no warning of any kind,
+while the identical shape flattened to one level warned. Measured on the generator rather than reasoned
+about.
+
+Two causes, each sufficient on its own, which is why the issue read as being about one of them:
+
+- **The address side.** Both carriage detectors kept a private copy of the same resolver, each rejecting
+  any nested source outright, so `spec.volumeAttachment.volumeId` resolved to nothing and the kind was
+  excluded before any other condition was reached.
+- **The body side.** Body property names were recorded at depth 1 only, so a body wrapping its content
+  reported just the wrapper and the addressed leaf was never in the carried set.
+
+Reverting either half alone leaves the kind silent, so neither change is redundant.
+
+> `Note (2026-12-16)`: the address exclusion was **documented as deliberate**, on the ground that whether
+> an edit to `a.b` is an edit the update body carries "is not shown". That was true while the body side
+> could not see past depth 1, and stopped being true once it records paths. The exclusion was removed
+> rather than left standing on a reason that had expired -- see the 1.15.0 convention that a comment
+> stating a reason is only as current as the code it describes.
+
+### A scope segment is not an address, so a status-addressed get stays exempt (issue 1286, PR #1294)
+
+**A warning disappears: this silences a false positive.** `ObserveAddressedWithoutRecoveryRoute` fired on
+a kind whose `get` takes its identity from status -- the shape its own documentation promises is exempt --
+whenever that get's path also carried scope segments such as an organization or a project that exist as
+spec properties. The condition credited a route as spec-addressed on **any** spec-resolving binding, so a
+single parameter carrying no identity, which no rename can change, denied the route its exemption.
+
+A `get` whose spec-resolving bindings are all uncarried now exits as the recovery route, exactly as a
+status-addressed get does -- it still finds the object after the carried field changes.
+
+**Not the direction the issue proposed.** Separating identity bindings from scope bindings is, in the
+issue's own words, a guess at intent, and this detector is too talkative to ship one on a guess.
+
+> `Note (2026-12-16)`: the alignment is **partial, by measurement, and deliberately so**. Applying the
+> same rule to a `findby` bypassed the clause that an uncarried findby key is a recovery route only with
+> positive evidence it can recognise the object, which turned every uncarried key into an automatic
+> escape hatch -- five arms of the test covering that lost their warning, an ordering-only findby among
+> them. A findby therefore still falls through to the stable-identity check.
+
+
+### unstructured-runtime v1.50.1 -> v1.51.1: a second create on recovery is no longer dispatched (upstream #191, PR #1303)
+
+Upstream could dispatch a second create when a resource recovered from an **interrupted** create. The
+path is reached by removing the `krateo.io/external-create-not-requested` annotation, or by an
+interrupted create recovering after its grace; removing `krateo.io/external-create-pending` by hand does
+**not** take this path. Observed live as 3 writes on runtime v1.43.1 and 1 on v1.50.1, and that
+difference is recorded upstream as unexplained -- so this is not stated here as a deterministic double
+create. **After v1.51.1 both paths give exactly one create.**
+
+For a PUT-by-name kind the vendor's 409 contained the second write. For a POST kind with a
+server-assigned id it could have been a duplicate object, which is why this is called out rather than
+listed as a dependency bump.
+
+The bump spans **two** upstream releases, not one: v1.51.0's only non-test change is an addition
+(`Report.Failed()`) that this controller does not call, so the intermediate release is inert here.
+
+### A note that is not a release change
+
+The kind node image and both builder bases are now pulled through mirror.gcr.io, pinned by digest. This
+is CI and build infrastructure only -- no shipped artifact changes -- and is recorded here because it
+changes how someone building the images locally reaches the base layer. `--build-arg BUILDER_IMAGE=`
+overrides it, and `KIND_NODE_IMAGE` overrides the test node image.
+
+### Known issue: a resource whose dependency was created after it can stall, reporting "up to date" (issue 1302)
+
+**Affects 1.11.0 and later, including this release. It is not introduced by this release.**
+
+**This release narrows it, but read the condition carefully.** Since 1.16.0 a read verb resolves its own
+dependent lookups, so when the referent is missing the observe fails instead of reporting absence, no
+create is dispatched, and the latch is never armed -- measured on a POST-created kind, which latches on
+published 1.11.0 and does not on this build. **That protection applies only where the READ verb's own
+`fieldMapping` references the dependent lookup.** `runDependentLookups` computes the needed set from the
+verb's mapping and skips every lookup outside it, so a kind that declares its `dependentLookup` resolver
+only on `create` resolves nothing during observe, reports absence, dispatches the create, and can still
+latch. **Being POST-created is not the condition; the read verb referencing the lookup is.**
+
+**A second condition can keep an individual resource out of it.** Where the resolver declares a `when`
+guard -- `customResourceFieldAbsent` on the field it would fill, for instance -- a custom resource that
+supplies that value directly never runs the lookup, so it cannot reach this at all. That depends on the
+RestDefinition declaring such a guard; it is not a property of every dependent lookup.
+
+**Symptom.** A resource whose dependent lookup had no referent when its create was attempted stays
+`Ready=False` with reason `Pending`, while the controller logs `External resource is up to date`
+indefinitely for a resource that was never created. `delete` on such a resource wedges, reporting
+`DeletionWaitsOnCreateOutcome`. No error is logged and health looks normal.
+
+**Cause.** The observe path treats the `Pending` condition as "a create is in flight at the vendor". A
+**declined** create leaves the same condition behind, so the two are indistinguishable and the branch
+that would report absence -- the one that leads to a new create -- becomes unreachable.
+
+**Clearing it.** Two routes, and they are not interchangeable:
+
+| route | effect |
+|---|---|
+| remove `krateo.io/external-create-pending` | does **not** enter create recovery, so it cannot dispatch a second create |
+| remove `krateo.io/external-create-not-requested` | enters create recovery; before runtime v1.51.1 that could dispatch a second create |
+
+**Confirm the external resource does not exist before clearing either.** On POST-created kinds a second
+create can attempt a duplicate. Against Keystone 29.1.0 every such duplicate was refused with 409,
+leaving one object -- but that refusal is **Keystone's own uniqueness rule, not a guarantee from this
+chart, which pins no Keystone version**. Verify the object count at the vendor after clearing rather than
+assuming either outcome.
+
+**If the create that follows the clearing fails at the vendor**, the resource has been observed to stay
+at `Ready=False` reason `Creating` with `krateo.io/external-create-failed` set, without retrying to
+success, and a `delete` did not complete. **Observed once, against a vendor that was overloaded and
+timing out** -- recorded so an operator who sees that state knows it has been seen before, not as a
+characterised behaviour. It sits next to the tracked limitation in **issue 1297**: a kind whose
+identifiers include a server-generated id cannot both adopt an existing object and retry a create that
+never landed. Whether this sample is an instance of 1297 is **not established**; the two are recorded
+together so a reader looking at one finds the other.
+
+**Not fixed in this release.** Tracked as issue 1302.
+
 ## 2026-12-08 — 1.15.0
 
 Four changes: a coded warning now names the field it is about, a parameter declared twice in one
