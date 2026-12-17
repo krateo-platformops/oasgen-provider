@@ -114,11 +114,28 @@ but anything *outside* this repo that matches on a finalizer name does. A namesp
 `Terminating` will name the new finalizer in its `NamespaceFinalizersRemaining` message, **so that
 string changes for anyone matching on it.**
 
-**2. DO NOT ROLL BACK PAST provider-runtime v1.28.0 once this release is installed.** A build older
-than v1.28.0 cannot remove the new finalizer name, so **deletes hang in `Terminating` with no event** --
-the failure gives you nothing to search for. v1.27.0 itself understands both names, which is what makes
-the forward move safe and the backward move not. This outlives the release and is the single most
-important line in this section.
+**2. DO NOT ROLL BACK PAST provider-runtime v1.27.0 once this release is installed.** v1.27.0 is the
+FIRST build that recognises and removes **both** finalizer names -- `FinalizerNames()` returns
+`{FinalizerName, QualifiedFinalizerName}` and `NewMultiNameAPIFinalizer` wires them. A build older than
+that cannot remove the new name, so **deletes hang in `Terminating` with no event** -- the failure gives
+you nothing to search for. At v1.26.0 and earlier the new name does not exist at all (measured: zero
+occurrences of any of the three symbols). This outlives the release and is the single most important
+line in this section.
+
+**What that means in practice, by oasgen version:**
+
+| rollback target | provider-runtime pin | safe? |
+|---|---|---|
+| 1.15.0 | v1.27.0 | **yes** |
+| 1.8.2 | v1.27.0 | **yes** |
+| 1.8.1 and older | v1.21.1 and older | **NO -- deletes hang** |
+
+**CORRECTION (2026-12-17).** This section first said v1.28.0, and the annotated tag message for 1.16.0
+carries that wrong number permanently. **v1.28.0 is the version that WRITES the new name; the rollback
+floor is set by the first version that can REMOVE it, which is v1.27.0.** Read literally, the original
+wording told an operator that rolling 1.16.0 back to 1.15.0 was unsafe. **It is safe.** Corrected after
+the provider-runtime maintainers checked it against their own tags and that repo's own log, which says
+"Don't skip v1.27.0, and don't roll back past it".
 
 > `Note (2026-12-16)`: plumbing does **not** move with this bump. v1.31.0 carries a transitive plumbing
 > v1.102.0 -> v1.134.0, and this repo pins v1.138.0 -- **MVS cannot lower a pin**, so those behaviours
