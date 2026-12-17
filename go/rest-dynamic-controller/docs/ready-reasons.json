@@ -226,7 +226,7 @@
   ],
   "_inheritedFrom": {
     "repo": "krateo-platformops/unstructured-runtime",
-    "tag": "v1.50.1",
+    "tag": "v1.51.1",
     "reasons": [
       "Unavailable",
       "Creating",
