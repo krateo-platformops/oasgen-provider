@@ -142,6 +142,10 @@ func (r *recordingClient) ListMapKeyPaths(httpMethod string, path string) (map[s
 	return nil, nil
 }
 
+func (r *recordingClient) ExactMapPaths(httpMethod string, path string) ([]string, error) {
+	return nil, nil
+}
+
 func (r *recordingClient) UpdatableBodyPaths(httpMethod, path string) ([]string, error) {
 	return nil, nil
 }

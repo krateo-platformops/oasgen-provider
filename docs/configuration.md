@@ -429,6 +429,53 @@ is still reported as drift. That is a different problem from reordering and need
 has not come up in a measured corpus (GitHub returns exactly the declared rules, Keycloak exactly the
 declared mappers).
 
+## Comparing a map the vendor adds keys to — `x-kubernetes-map-type`
+
+The drift comparison walks **the keys your custom resource names**. A key present on the remote and
+absent from the CR is therefore invisible to it, and that is the right default: most maps hold keys the
+vendor itself sets, and reporting those would make a correct resource drift for ever with no update able
+to retire it.
+
+Some maps are wholly the CR's, though. A governance tag policy that cannot see a stray tag is not a
+policy. Declare such a map **atomic** in your OAS document and an unmanaged remote key becomes drift:
+
+```yaml
+metadata:
+  type: object
+  x-kubernetes-map-type: atomic        # this map is owned exactly by the custom resource
+  additionalProperties: {type: string, maxLength: 255}
+```
+
+`granular` is the default and means the opposite — keys may be owned separately — so leaving the
+extension off keeps today's behaviour exactly.
+
+**It applies to the marked path only, never to the map that contains it or to the maps inside it.** A
+map of objects each holding their own `tags` marks `tags`, not the outer map.
+
+**It is ignored on an object with declared `properties`.** `x-kubernetes-map-type` is legal on a struct,
+where "a key the CR does not name" is just an optional field left unset — honouring it there would make
+every kind with an unset optional field drift for ever. Only an object whose keys are open
+(`additionalProperties`) is a map.
+
+### The three directions, and which declaration governs each
+
+| the remote… | verdict | declared by |
+|---|---|---|
+| holds a **different value** for a key the CR names | drift | always, no declaration needed |
+| **dropped** a key the CR names | ignored by default | `requirePresentFields` on the RestDefinition |
+| **added** a key the CR does not name | ignored by default | `x-kubernetes-map-type: atomic`, here |
+
+The middle row is a RestDefinition field rather than a document one because it is a statement about
+*your* resource, not about the vendor's schema. Marking a map atomic says what the remote may **not**
+hold; it does not say which keys it must.
+
+### What it does not change
+
+Nothing about how the update is built. If the vendor **replaces** the whole map on write, an update
+retires the stray key; if it **merges**, the declaration reports drift that no update can retire, and the
+non-convergence budget will say so. So check your vendor's write semantics before marking a map atomic —
+the declaration makes the stray key visible, it does not make it removable.
+
 ## Admission rules from your OAS document — `x-kubernetes-validations`
 
 A CEL rule written on a schema in your OAS document passes through to the generated CRD, so the

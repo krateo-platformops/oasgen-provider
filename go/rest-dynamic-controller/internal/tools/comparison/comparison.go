@@ -144,6 +144,10 @@ type Comparer struct {
 	// caseFoldPaths are the DECLARED IDENTIFIER paths whose string values are compared ignoring letter
 	// case, when the findby verb declares identifierComparison: caseFold (#1007). See WithCaseFoldPaths.
 	caseFoldPaths map[string]struct{}
+	// exactMapPaths are the paths of maps the document declares as wholly owned by the custom
+	// resource -- `x-kubernetes-map-type: atomic` -- where a remote key the CR does not name is drift
+	// (issue 1305). Opt-in, because the opposite default is right for a map with server-held keys.
+	exactMapPaths map[string]struct{}
 }
 
 // NewComparer returns a Comparer that treats the given dot-notation paths as sets.
@@ -313,6 +317,56 @@ func (c *Comparer) isStrippedPath(path []string) bool {
 // declaredValueIsEmpty: the vendor that motivated this issue drops empty collections, and an empty
 // list there is meaningful -- the only way to clear a restriction. That is why a listed path whose
 // value can legitimately be empty is still sound, and why neither refusing the empty value at
+
+// WithExactMapPaths declares maps that the custom resource owns EXACTLY: a key present on the remote
+// and absent from the CR is drift (issue 1305). The paths come from the OAS document via
+// UnstructuredClient.ExactMapPaths.
+//
+// OPT-IN, FOR THE SAME REASON THE ARRAY ARMS ARE. The default -- a remote key the CR does not name is
+// ignored -- is right for the common map, which holds keys the vendor itself sets; marking every map
+// exact would make those kinds drift for ever with no update able to retire it. But some maps are
+// wholly the CR's: a tag or label policy that cannot see an unmanaged key is not a policy. Only the
+// document can tell those apart, so only the document declares it.
+//
+// IT IS THE MISSING THIRD ARM. A changed value has always been drift; a key the CR NAMES and the
+// vendor dropped is drift under WithRequiredPaths (issue 886); a key the vendor ADDED had no opt-in at
+// all. Arrays already have both directions covered (uniqueItems set comparison, #617, and
+// x-kubernetes-list-type: map, #650) -- maps had only one.
+func (c *Comparer) WithExactMapPaths(paths []string) *Comparer {
+	if len(paths) == 0 {
+		return c
+	}
+	c.exactMapPaths = make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		c.exactMapPaths[path] = struct{}{}
+	}
+	if len(c.exactMapPaths) == 0 {
+		c.exactMapPaths = nil
+	}
+	return c
+}
+
+// isExactMapPath reports whether the map at this path is declared exactly owned.
+//
+// Array indices are stripped first, exactly as isSetPath does and for the same reason: the walk appends
+// an element index as its own segment, so a map inside an array of objects arrives as `rules.0.tags`
+// while the schema-derived path is `rules.tags`. A map KEY is never stripped -- it is data, and the
+// declaration is about the map, not about what is in it.
+func (c *Comparer) isExactMapPath(path []string) bool {
+	if len(c.exactMapPaths) == 0 || len(path) == 0 {
+		return false
+	}
+	joined, ok := normalisePath(path)
+	if !ok {
+		return false
+	}
+	_, found := c.exactMapPaths[joined]
+	return found
+}
+
 // admission nor leaving the path unlisted was the right fix.
 func (c *Comparer) WithRequiredPaths(paths []string) *Comparer {
 	if len(paths) == 0 {
@@ -470,12 +524,17 @@ type ListSemantics struct {
 	// MapListKeys: arrays declared `x-kubernetes-list-type: map`, keyed by the named properties and
 	// matched by key rather than by position (#650).
 	MapListKeys map[string][]string
+	// ExactMapPaths: maps declared `x-kubernetes-map-type: atomic`, where a remote key the CR does not
+	// name is drift (issue 1305). Carried here rather than beside the RestDefinition-derived options
+	// for the reason this type exists: it is derived from the SAME operation's request body as the two
+	// above, and deriving the three separately is how they come to describe different operations.
+	ExactMapPaths []string
 }
 
 // Comparer builds the comparer these semantics describe. The zero value yields one identical to the
 // historical behaviour, so a caller that derives nothing is unaffected.
 func (ls ListSemantics) Comparer() *Comparer {
-	return NewComparer(ls.SetPaths).WithMapListKeys(ls.MapListKeys)
+	return NewComparer(ls.SetPaths).WithMapListKeys(ls.MapListKeys).WithExactMapPaths(ls.ExactMapPaths)
 }
 
 // isSetPath reports whether the array at this path is a declared set.
@@ -581,6 +640,43 @@ func (c *Comparer) CompareExisting(mg map[string]interface{}, rm map[string]inte
 				Path:        path,
 			},
 		}, nil
+	}
+
+	// A DECLARED-EXACT MAP HOLDING A KEY THE CR DOES NOT NAME IS DRIFT (issue 1305).
+	//
+	// The loop below iterates the CR's keys, so a key present only on the remote is invisible to it --
+	// by design, and right for the common map, whose extra keys the vendor itself set. For a map the
+	// document marks `x-kubernetes-map-type: atomic` the CR owns the whole map, so an unmanaged key is
+	// the drift the marker exists to see. Measured need: a governance tag policy cannot enforce a tag
+	// set it cannot see a stray key in.
+	//
+	// AT THE FUNCTION ENTRY, for the reason the guard above is: there are three call sites, and a rule
+	// repeated at each would reproduce the asymmetry that caused the defect that guard fixes. Here the
+	// nested-map branch and the map-inside-a-slice branch get it for free.
+	//
+	// SORTED, so the key it names is a deterministic function of the two documents. The drift
+	// signature keys on the reported path and the non-convergence budget resets when that changes, so
+	// a verdict that named a different extra key per observe would turn a bound into a coin flip --
+	// the defect the sorted key loop below documents, in a branch that did not exist then.
+	if c.isExactMapPath(path) && len(rm) > 0 {
+		extra := make([]string, 0, len(rm))
+		for key := range rm {
+			if _, named := mg[key]; !named {
+				extra = append(extra, key)
+			}
+		}
+		if len(extra) > 0 {
+			sort.Strings(extra)
+			return ComparisonResult{
+				IsEqual: false,
+				Reason: &Reason{
+					Reason:      fmt.Sprintf("map is declared exactly owned by the custom resource but the remote holds unmanaged key %q", extra[0]),
+					FirstValue:  mg,
+					SecondValue: rm,
+					Path:        childPath(path, extra[0]),
+				},
+			}, nil
+		}
 	}
 
 	// Iterate over keys in the first map (mg, representing the CR on the cluster) in SORTED order.

@@ -1832,6 +1832,10 @@ func (m *mockUnstructuredClient) ListMapKeyPaths(httpMethod string, path string)
 	return nil, nil
 }
 
+func (m *mockUnstructuredClient) ExactMapPaths(httpMethod string, path string) ([]string, error) {
+	return nil, nil
+}
+
 func (m *mockUnstructuredClient) UpdatableBodyPaths(httpMethod, path string) ([]string, error) {
 	return nil, nil
 }
