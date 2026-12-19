@@ -6,7 +6,8 @@ import (
 )
 
 // The Kubernetes extensions this generator passes through from an OAS document into the generated CRD:
-// the two list-semantics keys (#650) and x-kubernetes-validations (issue 847).
+// the two list-semantics keys (#650), the map-semantics key (issue 1309) and x-kubernetes-validations
+// (issue 847).
 //
 // The list keys are what lets rest-dynamic-controller compare an array of OBJECTS by KEY rather than by
 // position. A vendor that stores such an array as a set returns it in an arbitrary order -- measured
@@ -15,6 +16,13 @@ import (
 const (
 	ExtListType    = "x-kubernetes-list-type"
 	ExtListMapKeys = "x-kubernetes-list-map-keys"
+
+	// ExtMapType is the MAP counterpart of ExtListType (issue 1309). rest-dynamic-controller reads it
+	// from the document to decide whether a remote key the custom resource does not name is drift
+	// (issue 1305), and it was reaching the comparison while being dropped here -- so the declaration
+	// worked and the generated CRD showed no sign of it, leaving server-side apply merging a map the
+	// drift comparison treats as owned outright.
+	ExtMapType = "x-kubernetes-map-type"
 
 	// ExtValidations is the CEL rule list. It is the one allowlisted key whose VALUE the apiserver can
 	// refuse for reasons no shape check sees: a rule that does not compile, or whose static cost exceeds
@@ -53,7 +61,7 @@ func allowedExtensions(ext *orderedmap.Map[string, *yaml.Node]) (map[string]inte
 	}
 	var out map[string]interface{}
 	var rejected []extensionRejection
-	for _, key := range []string{ExtListType, ExtListMapKeys, ExtValidations} {
+	for _, key := range []string{ExtListType, ExtListMapKeys, ExtMapType, ExtValidations} {
 		n := ext.GetOrZero(key)
 		if n == nil {
 			continue
@@ -105,6 +113,32 @@ func normaliseExtension(key string, decoded interface{}) (interface{}, []extensi
 	case ExtListMapKeys:
 		if l := normaliseStringList(decoded); l != nil {
 			return l, nil
+		}
+		return nil, nil
+	case ExtMapType:
+		// A string, and only the two values apiextensions accepts, for the same reason ExtListType is
+		// narrowed: an unrecognised value makes the apiserver refuse the whole CRD, taking down every
+		// kind in it rather than this field.
+		//
+		// `granular` is carried even though it is the DEFAULT. It is a legal value that says the default
+		// explicitly, and dropping a legal declaration would make the generated CRD disagree with the
+		// document an author can read.
+		//
+		// THE PLACEMENT IS NOT CHECKED HERE, and cannot be: this function sees the extensions map and
+		// not the schema, so it cannot tell an object from a string. apiextensions accepts
+		// x-kubernetes-map-type only on `type: object`, so a document that writes it on a scalar makes
+		// crdgen REFUSE the generation -- it runs ValidateCustomResourceDefinition before it emits --
+		// and the RestDefinition reports that error rather than serving a CRD the apiserver would
+		// reject at install. That is exactly the exposure ExtListType already carries on a non-array,
+		// and gating one of the two without the other is the "two mechanisms where one is decorative"
+		// shape this file warns about above.
+		s, ok := decoded.(string)
+		if !ok {
+			return nil, nil
+		}
+		switch s {
+		case "atomic", "granular":
+			return s, nil
 		}
 		return nil, nil
 	case ExtValidations:
