@@ -26,6 +26,83 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-19 — 1.17.0
+
+Five commits: one fix to read before upgrading, two features that together make a single OAS
+declaration work end to end, a runtime dependency bump, and one correction to this file that shipped
+in 1.16.0's own section. Both components ship from one tag at identical versions.
+
+### A declined create left a resource that was never created reported as converged, for ever (issue 1302, PR #1307)
+
+**This is the one to read before upgrading, and it closes the known issue recorded against 1.16.0
+below.**
+
+Observe asked "is a create still outstanding?" by testing `IsConditionSet(mg, Pending())`, and that
+condition cannot answer the question. A create declined because a dependent lookup's referent is
+missing sets `PendingReferent`, which is deliberately the same condition Type, Status and **Reason** --
+only the message differs -- and nothing clears it for a resource that was never created. So the guard
+matched for ever, the branch that reports absence became unreachable, and the resource sat at
+exists-and-up-to-date with no request ever issued. A consumer measured 29 observes over five minutes,
+every one reporting "up to date", for a resource that did not exist.
+
+**What a consumer sees change on upgrade.** A resource currently sitting in that state is now reported
+absent, so **the controller will dispatch the create it never made**. That is the intended repair and it
+is also the upgrade event: resources that have been quietly stalled will begin creating at the vendor on
+the first observe after the upgrade. Count them before upgrading if that matters for your rate limits.
+
+The same predicate was read inverted at a third site, so a resource the vendor reports as deleted was
+never recreated either -- the same defect through a second door.
+
+> `Note (2026-12-19)`: the fix deliberately does **not** key on `meta.ExternalCreateIncomplete`, which
+> the issue's own design note proposed. That predicate means "the create dispatch did not finish", which
+> is false for the ordinary way a create is outstanding -- an async create the vendor has accepted but
+> not yet provisioned. Keying on it would have the runtime issue a second create during the provisioning
+> window. The predicate subtracts the declined state instead of reconstructing "in flight".
+
+### One OAS declaration, now working end to end (issues 1305 and 1309, PRs #1308 and #1310)
+
+These two ship together and should be read together: one taught the controller to act on
+`x-kubernetes-map-type: atomic`, the other made the generated CRD say so.
+
+**The controller half.** Drift comparison walks the keys the custom resource names, so a key present at
+the vendor and absent from the CR was invisible to it. That default is correct for most maps -- they
+carry keys the vendor itself sets, and reporting those would make a correct resource drift for ever with
+no update able to retire it -- and wrong for a map the CR owns outright. A governance tag policy that
+cannot see a stray tag is not a policy. Declaring `x-kubernetes-map-type: atomic` on a map whose keys are
+open now makes an unmanaged remote key report as drift, naming the lexicographically first one so the
+drift signature stays stable across observes.
+
+It is **ignored on a struct**, which is the safety-critical half: there "a key the CR does not name" is
+an optional field left unset, and honouring it would make every kind with an unset optional field drift
+for ever. Only an object with open keys qualifies.
+
+**The CRD half.** The extension allowlist carried three keys and not this one, so the declaration was
+silently dropped on the way to the generated CRD -- an allowlist refuses nothing, so there was no error
+either. The result was that the comparison above worked while the CRD showed no sign of it: server-side
+apply kept merging a map the drift comparison treats as owned outright. Only `atomic` and `granular`
+pass, because an unrecognised value makes the apiserver refuse the **whole** CRD rather than the one
+field.
+
+**What a consumer sees change.** A document that already declares `x-kubernetes-map-type: atomic` on an
+open map -- for any reason, including having written it before either half existed -- begins reporting
+drift it did not report before, and its generated CRD begins carrying the declaration. A document that
+declares nothing gains nothing. `granular` is the default and remains the no-op.
+
+### Dependency: unstructured-runtime v1.51.2 (PR #1311)
+
+A deleting object whose external resource is observed absent is now dispatched a Delete at once and its
+finalizer released, instead of waiting for the next informer resync. Previously such an object was never
+dispatched a create -- creating infrastructure for an object being reaped would orphan it -- so the
+absent case fell through to a resync-length wait.
+
+The hold on an unanswered create outcome is unchanged: a deleting object with an outstanding
+`krateo.io/external-create-pending` still reports `DeletionWaitsOnCreateOutcome`.
+
+> `Known issue (2026-12-19, issue 1299)`: this narrows the stalled-deletion defect rather than closing
+> it. The new behaviour is reached only where the resource is observed **absent**. The other branch
+> reports the resource as existing and up to date, so no fix keyed on observed absence can see it, and a
+> deletion on that branch still wedges. Tracked as issue 1299.
+
 ## 2026-12-17 — 1.16.0
 
 
@@ -332,6 +409,10 @@ never landed. Whether this sample is an instance of 1297 is **not established**;
 together so a reader looking at one finds the other.
 
 **Not fixed in this release.** Tracked as issue 1302.
+
+> `Note (2026-12-19)`: fixed in **1.17.0** (PR #1307). The sentence above remains true of 1.16.0. See
+> 1.17.0's section for the upgrade event -- a resource stalled by this begins creating at the vendor on
+> the first observe after upgrading.
 
 ## 2026-12-08 — 1.15.0
 
