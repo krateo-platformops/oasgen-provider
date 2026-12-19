@@ -227,6 +227,10 @@ func (m *mockAsyncClient) ListMapKeyPaths(httpMethod string, path string) (map[s
 	return nil, nil
 }
 
+func (m *mockAsyncClient) ExactMapPaths(httpMethod string, path string) ([]string, error) {
+	return nil, nil
+}
+
 func (m *mockAsyncClient) UpdatableBodyPaths(httpMethod, path string) ([]string, error) {
 	return nil, nil
 }

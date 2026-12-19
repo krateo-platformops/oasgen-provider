@@ -114,6 +114,10 @@ type UnstructuredClientInterface interface {
 	// ListMapKeyPaths is here for the same reason: it answers a question about the DOCUMENT, and the
 	// comparison needs it at the same moment it needs the set-typed paths.
 	ListMapKeyPaths(httpMethod string, path string) (map[string][]string, error)
+	// ExactMapPaths is the third of this family and is read the same way: the dot-notation paths of
+	// maps the document declares as wholly owned by the custom resource, so a remote key the CR does
+	// not name is drift (issue 1305).
+	ExactMapPaths(httpMethod string, path string) ([]string, error)
 	FindBy(ctx context.Context, cli *http.Client, path string, conf *RequestConfiguration, findByAction *getter.VerbsDescription) (Response, error)
 	Call(ctx context.Context, cli *http.Client, path string, conf *RequestConfiguration) (Response, error)
 	// WalkPaginated is here because a caller holding the interface needs it: the dispatch correlation
@@ -802,6 +806,142 @@ func collectListMapKeyPaths(schema *base.Schema, prefix string, out map[string][
 			next = prefix + "." + prop.Key()
 		}
 		collectListMapKeyPaths(child, next, out, depth+1)
+	}
+}
+
+// ExactMapPaths returns the dot-notation paths, within the given operation's request body, of every
+// map the document declares as EXACTLY owned by the custom resource: one marked
+// `x-kubernetes-map-type: atomic` (issue 1305).
+//
+// THE THIRD SIBLING OF SetTypedArrayPaths AND ListMapKeyPaths, and a deliberate mirror of both: same
+// document resolution, same media-type handling, same "an operation with no request body schema is a
+// true empty answer rather than a dropped one". Those are the three things that must not drift between
+// them, because a sibling resolving operations its own way is how they come to disagree about which
+// operation they are even looking at.
+//
+// WHY x-kubernetes-map-type RATHER THAN A NEW VENDOR EXTENSION. It is the map counterpart of
+// `x-kubernetes-list-type`, which this file already reads, and it already means what this feature
+// needs: `atomic` is "one applier owns this whole map", `granular` (the default) is "keys may be owned
+// separately". A map whose keys may be owned separately is exactly the map whose extra remote keys must
+// NOT be drift, which is today's behaviour and stays the default. So the opt-in is a declaration the
+// ecosystem already defines rather than one this project invents.
+func (u *UnstructuredClient) ExactMapPaths(httpMethod string, path string) ([]string, error) {
+	if u.DocScheme == nil || u.DocScheme.Model.Paths == nil {
+		return nil, fmt.Errorf("document scheme or model is nil")
+	}
+	pathItem, ok := u.DocScheme.Model.Paths.PathItems.Get(path)
+	if !ok {
+		return nil, fmt.Errorf("path not found: %s", path)
+	}
+	op, ok := pathItem.GetOperations().Get(strings.ToLower(httpMethod))
+	if !ok {
+		return nil, fmt.Errorf("operation not found: %s", httpMethod)
+	}
+	if op.RequestBody == nil || op.RequestBody.Content == nil {
+		return nil, nil
+	}
+	bodySchema, _, mErr := resolveRequestBodyMedia(op.RequestBody)
+	if mErr != nil {
+		return nil, fmt.Errorf("resolving request body media type for %s %s: %w", httpMethod, path, mErr)
+	}
+	if bodySchema == nil {
+		return nil, nil
+	}
+	schema, err := bodySchema.Schema.BuildSchema()
+	if err != nil {
+		return nil, fmt.Errorf("building schema for %s: %w", path, err)
+	}
+	var out []string
+	collectExactMapPaths(schema, "", &out, 0)
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// isExactMapSchema reports whether this schema is a MAP declared atomic.
+//
+// BOTH HALVES ARE REQUIRED, and the map half is the safety-critical one. `x-kubernetes-map-type:
+// atomic` is legal on a STRUCT too -- an object with declared properties -- and there "a remote key the
+// CR does not name" means a field the vendor declares and the CR simply does not set. Treating those as
+// drift would make every kind with an optional field drift for ever. So only an object whose keys are
+// open (additionalProperties) and which declares no properties of its own qualifies: that is a map and
+// nothing else is.
+func isExactMapSchema(schema *base.Schema) bool {
+	if schema == nil || schema.Extensions == nil {
+		return false
+	}
+	node := schema.Extensions.GetOrZero("x-kubernetes-map-type")
+	if node == nil {
+		return false
+	}
+	var mapType string
+	if err := node.Decode(&mapType); err != nil || mapType != "atomic" {
+		return false
+	}
+	if schema.Properties != nil && schema.Properties.Len() > 0 {
+		return false
+	}
+	ap := schema.AdditionalProperties
+	if ap == nil {
+		return false
+	}
+	return ap.IsA() || (ap.IsB() && ap.B)
+}
+
+// collectExactMapPaths walks a request-body schema and appends the path of every atomic map.
+//
+// Shaped like its two siblings: allOf flattened at each level, depth bounded so a self-referential
+// schema cannot loop, descending into array items so a map inside an array of objects is found, and
+// emitting item paths with NO index segment because the comparison strips numeric segments from the
+// runtime path before looking one up.
+//
+// IT ALSO DESCENDS INTO additionalProperties, which neither sibling does, because a map is the one
+// place this feature can nest inside: a map of objects each holding their own atomic map. The value
+// schema is reached without an extra path segment for the same reason array items are -- the key is
+// data, not schema, so there is no segment a schema could name. A marked map therefore applies at its
+// OWN path only, never to its children, which is what makes the nested case decidable.
+func collectExactMapPaths(schema *base.Schema, prefix string, out *[]string, depth int) {
+	if schema == nil || depth > 20 {
+		return
+	}
+	populateFromAllOf(schema)
+
+	if len(schema.Type) > 0 && schema.Type[0] == "array" {
+		if schema.Items == nil || schema.Items.N != 0 {
+			return
+		}
+		items, err := schema.Items.A.BuildSchema()
+		if err != nil || items == nil {
+			return
+		}
+		collectExactMapPaths(items, prefix, out, depth+1)
+		return
+	}
+
+	if prefix != "" && isExactMapSchema(schema) {
+		*out = append(*out, prefix)
+	}
+
+	if ap := schema.AdditionalProperties; ap != nil && ap.IsA() {
+		if values, err := ap.A.BuildSchema(); err == nil && values != nil {
+			collectExactMapPaths(values, prefix, out, depth+1)
+		}
+	}
+
+	if schema.Properties == nil || schema.Properties.Len() == 0 {
+		return
+	}
+	for prop := schema.Properties.First(); prop != nil; prop = prop.Next() {
+		child, err := prop.Value().BuildSchema()
+		if err != nil {
+			continue
+		}
+		next := prop.Key()
+		if prefix != "" {
+			next = prefix + "." + prop.Key()
+		}
+		collectExactMapPaths(child, next, out, depth+1)
 	}
 }
 

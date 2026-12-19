@@ -896,6 +896,11 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 				log.Error(serr, "Deriving map-list keys for drift comparison; arrays of objects will be compared positionally")
 				listSemantics.MapListKeys = nil
 			}
+			listSemantics.ExactMapPaths, serr = ucli.ExactMapPaths(v.Method, v.Path)
+			if serr != nil {
+				log.Error(serr, "Deriving exactly-owned map paths for drift comparison; a remote key the custom resource does not name will not be drift")
+				listSemantics.ExactMapPaths = nil
+			}
 			break
 		}
 
