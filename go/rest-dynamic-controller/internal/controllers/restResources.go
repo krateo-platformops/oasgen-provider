@@ -429,10 +429,10 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		}
 		response, err = apiCall(ctx, &http.Client{}, callInfo.Path, reqConfiguration)
 		notfound := restclient.IsNotFoundError(err)
-		if notfound && unstructuredtools.IsConditionSet(mg, customcondition.Pending()) {
-			log.Debug("External resource exist but is in pending state", "kind", mg.GetKind())
-			// We can stop here if the resource is not found and it is in pending state
-			// because it means that the resource is being created.
+		if notfound && createInFlight(mg) {
+			log.Debug("External resource not found while a create is in flight", "kind", mg.GetKind())
+			// We can stop here: a create really is outstanding (see createInFlight), so the resource is
+			// being created and a not-found is expected rather than evidence of absence.
 			return controller.ExternalObservation{
 				ResourceExists:   true,
 				ResourceUpToDate: true,
@@ -604,8 +604,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		log.Debug("Performing FindBy API call", "path", callInfo.Path)
 		response, err = apiCall(ctx, &http.Client{}, callInfo.Path, reqConfiguration)
 		notfound := restclient.IsNotFoundError(err)
-		if notfound && unstructuredtools.IsConditionSet(mg, customcondition.Pending()) {
-			log.Debug("External resource exist but is in pending state", "kind", mg.GetKind())
+		if notfound && createInFlight(mg) {
+			log.Debug("External resource not found while a create is in flight", "kind", mg.GetKind())
 			// REPORT, DO NOT REFUSE (#485) -- the latched half.
 			//
 			// The verdict below is unchanged: during a genuine async create this IS the right answer. But the
@@ -713,11 +713,13 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 	//   - findby: the SINGLE matched item (a no-match already returned not-found above via the client's 404,
 	//             so this block is only reached on a match) — use it for a tombstone/soft-deleted match such
 	//             as .status == "deleted"; a list-shaped predicate is meaningless against a single item.
-	// It is skipped while the resource is Pending: during an async create the trigger has fired and the GET
-	// may return a transient provisioning body the predicate could read as absent, which would re-trigger
-	// Create in a loop — the same reason the notfound handlers above defer to the Pending condition.
+	// It is skipped while a create is in flight: the trigger has fired and the GET may return a transient
+	// provisioning body the predicate could read as absent, which would re-trigger Create in a loop -- the
+	// same reason the notfound handlers above defer to createInFlight. It keys on createInFlight and NOT on
+	// the Pending condition for issue 1302: a DECLINED create leaves that condition set for ever, which
+	// skipped this predicate for ever, so a genuinely tombstoned resource was never recreated either.
 	if prog := notFoundBodyForAction(clientInfo.Resource.VerbsDescription, observeAction); prog != nil &&
-		response.ResponseBody != nil && !unstructuredtools.IsConditionSet(mg, customcondition.Pending()) {
+		response.ResponseBody != nil && !createInFlight(mg) {
 		absent, perr := evalNotFoundBody(ctx, prog, response.ResponseBody)
 		if perr != nil {
 			log.Error(perr, "Evaluating notFoundBody predicate")
