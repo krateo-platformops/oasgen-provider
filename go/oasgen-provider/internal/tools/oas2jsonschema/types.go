@@ -332,10 +332,12 @@ type Schema struct {
 	// libopenapi_adapter.go started filling the field. It read as "do not bother" to the next person
 	// asking whether extensions are plumbed, which is exactly the question it was found by.
 	//
-	// WHAT REACHES A CRD IS A CLOSED THREE-KEY LIST, not anything an author writes:
-	// x-kubernetes-list-type, x-kubernetes-list-map-keys and x-kubernetes-validations. crdgen's
-	// passthroughExtensions has copied the last since v1.14.2, so the gate was here, not downstream
-	// (issue 847).
+	// WHAT REACHES A CRD IS A CLOSED FOUR-KEY LIST, not anything an author writes:
+	// x-kubernetes-list-type, x-kubernetes-list-map-keys, x-kubernetes-map-type and
+	// x-kubernetes-validations. crdgen's passthroughExtensions has copied the last since v1.14.2, so the
+	// gate was here, not downstream (issue 847). The map-semantics key was added last (issue 1309), after
+	// rest-dynamic-controller began reading it from the document directly (issue 1305) -- the declaration
+	// worked and the CRD showed no sign of it.
 	//
 	// A CEL rule is shape-normalised here and then PRE-VALIDATED at render time: a rule the apiserver
 	// rejects refuses the WHOLE CRD, so every Kind in that RestDefinition would stop being served, from a
