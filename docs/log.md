@@ -204,8 +204,17 @@ line in this section.
 | rollback target | provider-runtime pin | safe? |
 |---|---|---|
 | 1.15.0 | v1.27.0 | **yes** |
+| 1.11.0 | v1.27.0 | **yes** |
 | 1.8.2 | v1.27.0 | **yes** |
 | 1.8.1 and older | v1.21.1 and older | **NO -- deletes hang** |
+
+> `Note (2026-12-20)`: the 1.11.0 row was added because that pin is live and the table did not cover it.
+> A consumer rolling demo from 1.11.0 asked whether they could roll back, and the answer had to be
+> derived per tag rather than read here -- the rows present invited interpolating between 1.8.2 and
+> 1.15.0, which happens to give the right answer and is not a method. Measured, one `git show` per tag:
+> `1.8.1` v1.21.1, `1.8.2` v1.27.0, `1.11.0` v1.27.0, `1.15.0` v1.27.0, `1.16.0` v1.34.0, `1.17.0`
+> v1.34.0. **A rollback table is read by someone mid-incident**, so a pin it omits is a pin whose
+> operator guesses.
 
 **CORRECTION (2026-12-17).** This section first said v1.28.0, and the annotated tag message for 1.16.0
 carries that wrong number permanently. **v1.28.0 is the version that WRITES the new name; the rollback
