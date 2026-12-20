@@ -235,6 +235,9 @@ func StageOutcomes(h http.Header) string {
 
 // stripURL unwraps a *url.Error to its underlying cause, dropping the request URL (which carries the extras
 // query) so it cannot leak into logs. Non-url.Error values pass through unchanged.
+// DELIBERATELY A SECOND COPY of restclient.StripURL, which is identical. Importing internal/tools/client
+// here would pull a 545-dependency package into a deliberately small one to share six lines. If you
+// change the unwrapping rule, change BOTH -- that is the cost this duplication accepts (issue 543).
 func stripURL(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) && ue.Err != nil {

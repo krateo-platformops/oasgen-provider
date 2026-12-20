@@ -235,7 +235,7 @@ func (h *handler) emitAudit(ctx context.Context, mg *unstructured.Unstructured, 
 	msg := "external write succeeded"
 	if callErr != nil {
 		outcome = audit.OutcomeFailure
-		msg = "external write failed: " + callErr.Error()
+		msg = "external write failed: " + restclient.StripURL(callErr).Error()
 	}
 
 	gvk := mg.GroupVersionKind()
