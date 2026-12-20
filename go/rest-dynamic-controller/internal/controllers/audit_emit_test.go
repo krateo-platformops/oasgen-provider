@@ -2,9 +2,11 @@ package restResources
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/url"
 	"os"
 	"testing"
 
@@ -329,4 +331,48 @@ func TestEmitAuditCarriesTheSchemaVersion(t *testing.T) {
 		t.Fatal("the attribute map reports a key that cannot exist, so the presence assertions above " +
 			"are vacuous -- attrs() is not reading the record's attributes")
 	}
+}
+
+// TestEmitAuditStripsTheRequestURLFromAFailureMessage is the Message-side counterpart of
+// TestEmitAuditReducesServerAddressToHost, and the regression test for issue 543.
+//
+// WHY THE SIBLING TEST DID NOT COVER THIS. Emit reduces server.address centrally, so that field was safe
+// and tested. Message is free text and is NOT reduced -- the audit contract says so explicitly, and calls
+// the server.address reduction "defence in depth, not permission to put a secret in any other field". A
+// transport failure never becomes a StatusError, so it never passes through the #433 provenance split
+// either; it arrives as a bare *url.Error whose Error() embeds the whole request URL. The result was one
+// event carrying a reduced server.address beside a Message holding the path and query that reduction
+// exists to remove -- for 730 days.
+//
+// This asserts the CALL SITE, not the helper. restclient.StripURL has its own tests, and all of them pass
+// just as well when nothing calls it.
+func TestEmitAuditStripsTheRequestURLFromAFailureMessage(t *testing.T) {
+	lg := &recordingLogger{}
+	h := &handler{auditEmitter: audit.New(lg)}
+
+	// Exactly what http.Client.Do hands back on a transport failure.
+	callErr := &url.Error{
+		Op:  "Post",
+		URL: "https://user:s3cr3t@api.example.com:8443/v1/servers/tok_abc123?key=sensitive",
+		Err: errors.New("read tcp 10.0.0.2:51000->203.0.113.7:443: read: connection reset by peer"),
+	}
+
+	// The control that makes the assertions below mean something: unstripped, the URL IS in the render.
+	require.Contains(t, callErr.Error(), "tok_abc123",
+		"control: a *url.Error must embed the URL, or this test cannot detect the leak")
+
+	h.emitAudit(context.Background(), auditTestCR(), "https://api.example.com:8443/v1", "POST", 0, callErr)
+
+	require.Len(t, lg.records, 1)
+	body := lg.records[0].Body().AsString()
+	require.NotEmpty(t, body, "the message must reach the record body, or this reads nothing")
+
+	assert.NotContains(t, body, "s3cr3t", "userinfo must not reach the audit body")
+	assert.NotContains(t, body, "tok_abc123", "a path segment must not reach the audit body")
+	assert.NotContains(t, body, "sensitive", "a query value must not reach the audit body")
+	assert.NotContains(t, body, "/v1/servers", "the request path must not reach the audit body")
+
+	// The record must still be worth keeping.
+	assert.Contains(t, body, "external write failed", "the outcome must survive")
+	assert.Contains(t, body, "connection reset by peer", "the diagnosis must survive")
 }
