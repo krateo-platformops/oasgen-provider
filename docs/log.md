@@ -26,6 +26,59 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-21 — 1.18.0
+
+Two commits: one fix that every published release before this one carried, and one correction to this
+file. Both components ship from one tag at identical versions.
+
+### A transport failure carried the full request URL into the audit record (issue 543, PR #1313)
+
+**Read this one if you keep audit records.** `http.Client.Do` wraps every transport failure in a
+`*url.Error` whose `Error()` embeds the whole request URL -- path, query and userinfo included. Such an
+error has no status code, so it never becomes a `StatusError` and never passes through the provenance
+split that keeps vendor response text out of our own error text (issue 433). `emitAudit` rendered it
+straight into `Event.Message`.
+
+The audit library's contract on `Event.Message` names exactly this: a path, query or userinfo can carry
+a secret, and the central reduction of `ServerAddress` to `host[:port]` is "defence in depth, not
+permission to put a secret in any other field". `Message` is free text and is **not** reduced. So one
+event carried a reduced `server.address` beside a `Message` holding precisely the path and query that
+reduction removes -- into a record retained for **730 days**.
+
+`restclient.StripURL` unwraps a `*url.Error` to its `Op` and underlying cause **structurally**, rather
+than by matching the rendered text, and `emitAudit` applies it centrally so no call site has to
+remember. The transport cause keeps its addresses, which is `host[:port]` granularity and what the
+contract permits. Verified by mutation: removing `StripURL` from the call site fails the new call-site
+test on userinfo, path segment, query value and request path.
+
+**How far back it goes, and how to count what you have.** The rendered error text entered
+`Event.Message` with `10194b7` (PR #287, the C8 correlated audit event), whose first containing tag is
+**0.41.0**. So **every release from 0.41.0 through 1.17.0 writes these records**; 1.18.0 is the first
+that does not.
+
+Affected records can be counted **without reading any message text**: they are `action = rest.write`
+with a failure outcome and **`status_code = 0`** -- a transport failure has no status code, which is the
+same property that let it bypass the provenance split, while a vendor 4xx/5xx becomes a `StatusError`
+and was never affected. For the exact subset, Go renders `url.Error` as
+`fmt.Sprintf("%s %q: %s", Op, URL, Err)`, so the URL sits inside `%q` double quotes with any inner quote
+escaped; counting messages containing `"http` finds them and still prints nothing.
+
+> `Note (2026-12-21)`: `StripURL` cannot be reused to clean records already written. It unwraps an
+> error **value** structurally; a stored record holds only rendered text. A text cleaner is possible --
+> the `%q` quoting gives an unambiguous boundary -- but it is a weaker mechanism than the fix, and
+> should not be described as the same rule.
+
+Scope: the three direct-write `emitAudit` sites are the only ones that can reach this; the six delegated
+sites pass no error of ours. snowplow's identical unexported copy is left in place rather than rerouted,
+since importing `internal/tools/client` there would pull a 545-dependency package into a deliberately
+small one to share six lines; both copies now cross-reference each other.
+
+### The rollback table omitted 1.11.0 (PR #1315)
+
+A correction to this file's own finalizer rollback table, which listed 1.15.0 and 1.8.2 as safe rollback
+targets but not 1.11.0 -- a version that is a live pin. It needs no entry of its own beyond this line;
+the corrected table is in the 1.16.0 section below.
+
 ## 2026-12-19 — 1.17.0
 
 Five commits: one fix to read before upgrading, two features that together make a single OAS
