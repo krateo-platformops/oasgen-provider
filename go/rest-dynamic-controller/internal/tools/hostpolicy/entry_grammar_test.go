@@ -1,5 +1,15 @@
 package hostpolicy
 
+// THIS FILE IS THE ENTRY GRAMMAR, AND IT HAS A SECOND CONSUMER. helm/oasgen-provider/values.schema.json
+// constrains rdc.endpointAllowlist items with `"pattern": "^[^@]*$"`, so an entry carrying userinfo is
+// refused by helm at install time instead of stopping the controller at startup. That pattern was derived
+// from the cases below -- two earlier drafts of it were refuted here, one refusing the bare trailing slash
+// that `example.com/` deliberately accepts, one refusing the upper-case scheme of `HTTPS://Example.COM`.
+//
+// SO: IF YOU WIDEN THIS GRAMMAR, CHECK THAT PATTERN. A new accepted form containing "@" would be admitted
+// by Parse and refused by helm, and nothing in either repo's CI compares the two -- the chart schema is not
+// exercised by any Go test, and this package is not read by any chart check.
+
 import (
 	"net/url"
 	"strings"
