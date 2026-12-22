@@ -33,6 +33,8 @@ spec:
         conflictNotCreated:
           - path: .typeKey
             equals: [FeedNotReleasedException]
+        conflictNotCreatedBody:
+          inline: '.typeKey == "FeedNotReleasedException"'
       - action: get
         method: GET
         path: /feeds/{id}
@@ -60,5 +62,8 @@ spec:
 	require.Equal(t, "create", create.Action)
 	require.Equal(t, []ConflictNotCreatedMatcher{{Path: ".typeKey", Equals: []string{"FeedNotReleasedException"}}},
 		create.ConflictNotCreated, "the knob parsed on the API side and never arrived in the controller")
+	require.NotNil(t, create.ConflictNotCreatedBody, "the predicate parsed on the API side and never arrived in the controller")
+	require.Equal(t, `.typeKey == "FeedNotReleasedException"`, create.ConflictNotCreatedBody.Inline)
 	require.Nil(t, get.ConflictNotCreated, "absent stays nil, which is today's behaviour")
+	require.Nil(t, get.ConflictNotCreatedBody, "absent stays nil, which is today's behaviour")
 }

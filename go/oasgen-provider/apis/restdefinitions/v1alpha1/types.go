@@ -991,6 +991,25 @@ type VerbsDescription struct {
 	// +kubebuilder:validation:MaxItems=8
 	// +optional
 	ConflictNotCreated []ConflictNotCreatedMatcher `json:"conflictNotCreated,omitempty"`
+	// ConflictNotCreatedBody is the pattern-capable counterpart of ConflictNotCreated: a gojq predicate
+	// evaluated against the BODY of a 409 answer to this verb. When it yields true, the 409 means "nothing
+	// was created" and the create is retried. Use it when no single exact string names the answer: a fault
+	// encoded as JSON inside a string property (decode it with `fromjson`), or a message that embeds an
+	// identifier (match it with `test` or `startswith`). For example, for a fault nested as a JSON string:
+	//   .error_message | fromjson? | .faultstring // "" | test("^Node \\S+ is locked by host \\S+, please retry")
+	// Only create (and dispatch) read it, and only when the vendor answered 409; the 409 gate is in the
+	// controller and cannot be widened from here. The program's input '.' is the 409 body parsed as ONE
+	// JSON document; a body that is not JSON, or was cut at 2048 bytes, matches nothing and the program is
+	// not run. It must return a boolean. Anything but true -- false, an error, a non-boolean -- leaves the
+	// 409 unclassified, so the controller confirms with an existence check as it does when the field is
+	// absent. It may be set together with ConflictNotCreated; either one matching is enough.
+	// WARNING: this brings back the pattern power ConflictNotCreated leaves out on purpose. Accept only
+	// answers the vendor documents as "nothing was created", and anchor the pattern: a predicate loose
+	// enough to also accept a 409 that means "it already exists" retries a create that landed, and a
+	// duplicate can result.
+	// NOT COVERED: a create delegated through createApiRef, for the same reason as ConflictNotCreated.
+	// +optional
+	ConflictNotCreatedBody *JQProgram `json:"conflictNotCreatedBody,omitempty"`
 	// Async declares long-running-operation (async) handling for this mutating verb: after the trigger call
 	// returns an operation handle, the controller polls an operations endpoint until it reaches a terminal
 	// status, turning an asynchronous API into a synchronous reconcile. Set only on create/update/delete.

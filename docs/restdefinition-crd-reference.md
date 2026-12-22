@@ -680,6 +680,31 @@ the vendor's, so this field has no effect on it.<br/>
         </td>
         <td>false</td>
       </tr><tr>
+        <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexconflictnotcreatedbody">conflictNotCreatedBody</a></b></td>
+        <td>object</td>
+        <td>
+          ConflictNotCreatedBody is the pattern-capable counterpart of ConflictNotCreated: a gojq predicate
+evaluated against the BODY of a 409 answer to this verb. When it yields true, the 409 means "nothing
+was created" and the create is retried. Use it when no single exact string names the answer: a fault
+encoded as JSON inside a string property (decode it with `fromjson`), or a message that embeds an
+identifier (match it with `test` or `startswith`). For example, for a fault nested as a JSON string:
+  .error_message | fromjson? | .faultstring // "" | test("^Node \\S+ is locked by host \\S+, please retry")
+Only create (and dispatch) read it, and only when the vendor answered 409; the 409 gate is in the
+controller and cannot be widened from here. The program's input '.' is the 409 body parsed as ONE
+JSON document; a body that is not JSON, or was cut at 2048 bytes, matches nothing and the program is
+not run. It must return a boolean. Anything but true -- false, an error, a non-boolean -- leaves the
+409 unclassified, so the controller confirms with an existence check as it does when the field is
+absent. It may be set together with ConflictNotCreated; either one matching is enough.
+WARNING: this brings back the pattern power ConflictNotCreated leaves out on purpose. Accept only
+answers the vendor documents as "nothing was created", and anchor the pattern: a predicate loose
+enough to also accept a 409 that means "it already exists" retries a create that landed, and a
+duplicate can result.
+NOT COVERED: a create delegated through createApiRef, for the same reason as ConflictNotCreated.<br/>
+          <br/>
+            <i>Validations</i>:<li>has(self.inline) != has(self.ref): exactly one of inline or ref must be set</li><li>!has(self.entrypoint) || has(self.ref): entrypoint is only valid together with ref</li>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b><a href="#restdefinitionspecresourceverbsdescriptionindexcorrelation">correlation</a></b></td>
         <td>object</td>
         <td>
@@ -1273,6 +1298,65 @@ string equality, case-sensitively: no prefix, substring or regex.<br/>
 Property names only: no indexes, wildcards or expressions.<br/>
         </td>
         <td>true</td>
+      </tr></tbody>
+</table>
+
+
+### RestDefinition.spec.resource.verbsDescription[index].conflictNotCreatedBody
+<sup><sup>[↩ Parent](#restdefinitionspecresourceverbsdescriptionindex)</sup></sup>
+
+
+
+ConflictNotCreatedBody is the pattern-capable counterpart of ConflictNotCreated: a gojq predicate
+evaluated against the BODY of a 409 answer to this verb. When it yields true, the 409 means "nothing
+was created" and the create is retried. Use it when no single exact string names the answer: a fault
+encoded as JSON inside a string property (decode it with `fromjson`), or a message that embeds an
+identifier (match it with `test` or `startswith`). For example, for a fault nested as a JSON string:
+  .error_message | fromjson? | .faultstring // "" | test("^Node \\S+ is locked by host \\S+, please retry")
+Only create (and dispatch) read it, and only when the vendor answered 409; the 409 gate is in the
+controller and cannot be widened from here. The program's input '.' is the 409 body parsed as ONE
+JSON document; a body that is not JSON, or was cut at 2048 bytes, matches nothing and the program is
+not run. It must return a boolean. Anything but true -- false, an error, a non-boolean -- leaves the
+409 unclassified, so the controller confirms with an existence check as it does when the field is
+absent. It may be set together with ConflictNotCreated; either one matching is enough.
+WARNING: this brings back the pattern power ConflictNotCreated leaves out on purpose. Accept only
+answers the vendor documents as "nothing was created", and anchor the pattern: a predicate loose
+enough to also accept a 409 that means "it already exists" retries a create that landed, and a
+duplicate can result.
+NOT COVERED: a create delegated through createApiRef, for the same reason as ConflictNotCreated.
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Description</th>
+            <th>Required</th>
+        </tr>
+    </thead>
+    <tbody><tr>
+        <td><b>entrypoint</b></td>
+        <td>string</td>
+        <td>
+          Entrypoint is the jq function defined in the referenced module to invoke, e.g. "normalize".
+If empty, the whole module body is executed as the program. Only meaningful together with ref.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>inline</b></td>
+        <td>string</td>
+        <td>
+          Inline is a gojq source literal. Best for short, single-use expressions.<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
+        <td><b>ref</b></td>
+        <td>string</td>
+        <td>
+          Ref references a self-contained .jq module asset, using the SAME URI scheme as spec.oasPath:
+  configmap://<namespace>/<name>/<key>   |   http(s)://<url><br/>
+        </td>
+        <td>false</td>
       </tr></tbody>
 </table>
 

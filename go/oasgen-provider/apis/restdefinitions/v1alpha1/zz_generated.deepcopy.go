@@ -1085,6 +1085,11 @@ func (in *VerbsDescription) DeepCopyInto(out *VerbsDescription) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
+	if in.ConflictNotCreatedBody != nil {
+		in, out := &in.ConflictNotCreatedBody, &out.ConflictNotCreatedBody
+		*out = new(JQProgram)
+		**out = **in
+	}
 	if in.Async != nil {
 		in, out := &in.Async, &out.Async
 		*out = new(AsyncConfig)
