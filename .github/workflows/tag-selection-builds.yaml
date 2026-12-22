@@ -47,8 +47,16 @@ jobs:
         working-directory: ${{ matrix.module }}
         run: go vet -tags=unit ./...
       - name: integration alone
+        # Runs even when an earlier selection failed: a failing step aborts those after it,
+        # which would let a second, independent breakage under another tag stay invisible
+        # until the first was fixed. A tag selection nobody runs is how issue 1321 survived.
+        if: ${{ !cancelled() }}
         working-directory: ${{ matrix.module }}
         run: go vet -tags=integration ./...
       - name: no tags at all
+        # Runs even when an earlier selection failed: a failing step aborts those after it,
+        # which would let a second, independent breakage under another tag stay invisible
+        # until the first was fixed. A tag selection nobody runs is how issue 1321 survived.
+        if: ${{ !cancelled() }}
         working-directory: ${{ matrix.module }}
         run: go vet ./...
