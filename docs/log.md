@@ -26,6 +26,118 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-22 — 1.19.0
+
+Three commits: a credential leak in operator-facing output, a dependency bump, and a CI pin. Both
+components ship from one tag at identical versions.
+
+### A credential in a server URL's userinfo reached the audit record, the controller log and the resource's events (issue 1323, PR #1325)
+
+**Read this one if any OpenAPI document or endpoint allowlist entry has ever carried
+`https://user:password@host`.** The password appeared in clear in operator-facing output. Affected:
+**0.50.0 through 1.18.0 inclusive.** The lower edge is sharp — 0.47.0, 0.48.0 and 0.49.0 were each
+checked and contain none of it, and the endpoint-policy package only arrived in 0.50.0.
+
+**BEFORE YOU UPGRADE: check `rdc.endpointAllowlist` for an entry containing `@`.** On 1.18.0 such an
+entry is accepted *silently* and the rest of the allowlist keeps working, so a cluster carrying one
+looks healthy. From 1.19.0 it is refused, and because a bad operator entry is fatal to policy
+construction, **that controller refuses every request until the entry is corrected** — not just
+requests to the host the entry named. Remove the credential from the entry and leave the bare host;
+the credential belongs in the authentication Secret, which is the only place it was ever read from.
+Measured on 1.18.0 by azuredevops-provider-kog: with such an entry present, POST, GET and DELETE all
+still reached the host a second, valid entry permitted.
+
+The root cause is that `net.SplitHostPort` does not validate the port: it returns whatever follows the
+last colon. `user:password@host` splits into host `user` and port `password@host`, and `describe()`
+rebuilds every entry as `scheme://host:port` — reconstituting the original string byte for byte in the
+refusal message of every request the policy declines.
+
+**Four channels carried it, not the three the issue first named.** The fourth appeared only when the
+test ran: `parseEntry`'s own "a path plays no part in matching a host" advice quotes the host it
+computed, twice, once with `*.` prepended, so it rebuilt the credential inside the advice on how to fix
+the entry. Redacting the callers does not reach it, and redacting `parseEntry`'s messages does not reach
+`Parse` re-echoing the raw entry around them.
+
+| # | site | reaches |
+|---|---|---|
+| 1 | `describe()` via `e.port` | the refusal message of every non-permitted request, and the audit record |
+| 2 | `Discarded.URL` | `clientset.go`, the controller log |
+| 3 | `Parse`, `"endpoint allowlist entry %q"` | the fatal error at startup, **and the custom resource's Kubernetes events** |
+| 4 | `parseEntry`'s path advice | the same, independently |
+
+**The events are the part to act on if you are deciding whether to rotate.** The operator-entry
+error does not stay in the controller log: it reaches the `Event` objects of the custom resource,
+measured on a cluster against the published 1.18.0 chart. Events are readable by anyone with `get`
+on events in that namespace, which is a much wider set than those who can read a controller's logs,
+and they are collected by every event pipeline. "Check your audit records" understates this
+considerably, and the first two versions of this entry did.
+
+The fix rejects userinfo in `parseEntry` **before the path step**, so no entry carrying one is built and
+the advice is never reached, and rejects a port that is not a number — which closes the class rather than
+this one shape, because with the port constrained to digits every field `describe()` prints is
+constrained. `Parse` redacts userinfo in the two values it returns verbatim, at the **producer** rather
+than at each caller, because two other projects are porting that package and a field documented as safe
+to log has to be safe to log in all of them.
+
+**Rejected rather than stripped. That costs no destination that ever worked — but it is not free, and
+an earlier draft of this entry said "regresses nothing", which was too strong.** No *destination* is
+lost: every shape of userinfo was already unreachable: `user:pass@host` mis-splits into a port no request can match, and `user@host` and
+`user:pass@host:443` both already failed the IDNA conversion. A non-numeric port is equally dead, since
+a destination's port comes from `url.Port()` and is always numeric. So this refuses nothing that ever
+carried a request — it replaces a silent mis-parse with a message. Stripping instead would have left the
+author believing the credential was in use; nothing in the package or the client reads it.
+
+What it does cost is the rest of the allowlist, on upgrade, for anyone holding such an entry: policy
+construction is all-or-nothing, so one bad operator entry now stops the controller rather than quietly
+becoming an entry that matches nothing. That is deliberate and consistent with this package's existing
+contract — a path, a bare `*` and an unsupported scheme in an operator entry are *already* fatal, and
+userinfo was the anomaly that slipped past. Failing closed on a credential sitting in clear in a values
+file is also the behaviour worth having. But it is a visible change, which is why the upgrade check is
+at the top of this entry rather than in a footnote.
+
+The host survives redaction: `https://user:p@ss@api.example.com:8443/v1` becomes
+`https://REDACTED@api.example.com:8443/v1`, so an operator can still tell which entry was refused, which
+is the whole reason the value was echoed. A test asserts the host is still named — a redaction that
+dropped the whole value would satisfy every leak assertion and destroy that.
+
+> `Runtime verification (2026-12-22)` — **a broken operator entry fails closed, it does not fail open.**
+> Three arms on 1.18.0 — a token alone, a token with a path, a token with a wildcard and a path — each
+> paired with a second entry that permitted the test server, with the resource's own server set to that
+> permitted one, so an unstopped write would have arrived. Result: 0 requests at the server and 0
+> `rest.write` records, for all three. Measured by azuredevops-provider-kog.
+
+> `Known issue (2026-12-22, issue 1323)` — redaction covers the **authority only**. A server URL carrying
+> a secret in its *query* still reaches `Discarded.URL`. That is the class issue 543 addressed for the
+> audit path; an OAS server URL legitimately carries a query, so it was kept deliberately rather than
+> dropped unmeasured.
+
+> `Runtime verification (2026-12-22)` — **the request is sent; the credential is not.** The one arm this
+> fix does not touch is an allowed host with userinfo in the server address, where the operator's own
+> allowlist entry permits the host and the request goes out. azuredevops-provider-kog measured it on a
+> kind cluster with the published 1.18.0 chart and images, against a server that logged only whether an
+> `Authorization` header arrived: all four arms — `spec.serverURL` and `servers[0]`, each with a password
+> and with a token alone — arrived as POST with `auth=no`, and the later GETs carried no header either.
+> Controlled both ways: a request with a made-up Basic header logged `auth=yes scheme=Basic len=42`, one
+> without logged `auth=no`. The mechanism is that `buildPath` re-parses through `URL.String()`, which
+> omits userinfo when `Opaque` is set, so `net/http` finds no `req.URL.User` to send. Measured over http
+> only; https is expected to behave the same because the userinfo is lost before the scheme matters, but
+> that part is reasoning rather than measurement.
+
+### The audit dependency moved v0.13.0 -> v0.22.0 (PR #1319)
+
+Nine minor versions in one step, with no transitive churn — four lines of go.sum. Verified before merging
+that `test / rest-dynamic-controller / test` compiled and ran the suite against v0.22.0, and that the
+vulnerability scan ran on the new dependency, rather than reading the numbers as compatibility.
+
+### Release notes are written with OVHcloud AI Endpoints (PR #1320)
+
+The shared CI pin moves 3.5.1 -> 3.11.0. Nothing in this repository changes but the pinned SHA.
+
+> `Note (2026-12-22)` — 1.18.0's own notes were produced under 3.5.1 and say nothing about this path. A
+> `workflow_dispatch` runs the caller as it is on main, not as it was at the tag, so an old release can
+> be regenerated under the new pin; the reclaim step only rewrites **fallback** bodies, so re-dispatching
+> a tag that already has a curated body changes nothing.
+
 ## 2026-12-21 — 1.18.0
 
 Two commits: one fix that every published release before this one carried, and one correction to this
