@@ -1,4 +1,9 @@
-//go:build unit
+//go:build unit || integration
+
+// The tag is the UNION because this file defines fzDefinition and fzLive, used from finalizer_during_deletion_test.go,
+// which is tagged `unit || integration`. Built with `integration` alone the definition would be
+// excluded while the consumer is not, and the package fails to BUILD (issue 1321). CI passes
+// `unit,integration` together, so no gate saw it: the unit file was always compiled.
 
 package restdefinition
 
