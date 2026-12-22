@@ -63,7 +63,18 @@ spec:
         # admission-time failure class as issue 843, invisible to any YAML-level check. trimSuffix
         # removes one occurrence; a cut can land on a run ("a..b"), so the trailing class is stripped.
         #
-        # Not a concern for the labels above: .name, .resource and .apiVersion carry no dots.
+        # ABOUT THE LABELS ABOVE, corrected by core-provider's review: "they carry no dots" was the
+        # wrong reason. A DASH at the cut is refused exactly as a dot is. The real reason they are safe
+        # is LENGTH: .resource and .apiVersion are at most 63 characters, so they are never cut.
+        #
+        # .name IS NOT SAFE, and that is not this block's doing -- it is composed, can exceed 63, and is
+        # also the value of the IMMUTABLE spec.selector.matchLabels above, so a cut there either gets the
+        # Deployment refused or lets two generated controllers share one selector. Pre-existing, filed
+        # separately as issue 1328; deliberately not fixed here, because fixing it means refusing an
+        # over-long name at generation time rather than cutting it at render time.
+        #
+        # And this key is for FINDING pods, never for keying on: two long groups can cut to the same 63
+        # characters. Anything needing the full value wants an annotation, which has no such limit.
         ogen.krateo.io/api-group: {{ "{{" }} regexReplaceAll "[^a-zA-Z0-9]+$" (trunc 63 .apiGroup) "" {{ "}}" }}
     spec:
       serviceAccountName: {{ "{{" }} .serviceAccountName {{ "}}" }}
