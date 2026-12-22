@@ -26,6 +26,66 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-22 — 1.20.0
+
+Four changes: a new way to describe a 409 that created nothing, an install-time check that refuses a
+credential in an endpoint allowlist entry, a pod-label fix, and a chart comment. Both components ship
+from one tag at identical versions.
+
+### The upgrade check is on the chart, not the controller (PR #1332)
+
+`helm/oasgen-provider/values.schema.json` now constrains every `rdc.endpointAllowlist` entry with
+`"pattern": "^[^@]*$"`, so **an entry carrying userinfo is refused by helm at install time**. An install
+or upgrade that passed on 1.19.0 and earlier can now be rejected, and it is rejected by the schema
+before anything reaches the cluster. If any values file in your pipeline carries
+`https://user:password@host` in that list, the upgrade fails until you move the credential into the
+authentication Secret and write the host alone.
+
+This is the install-time half of the credential fix whose runtime half shipped in 1.19.0. The runtime
+half stops the credential reaching the audit record, the log, the resource's events, the condition
+message and the status; this half stops the value being accepted at all. A credential plays no part in
+reaching a host and is never sent, so there was never a reason to accept one here.
+
+The pattern was derived from `go/rest-dynamic-controller/internal/.../hostpolicy/entry_grammar_test.go`,
+which is also where two earlier and stricter drafts were refuted within a minute of being written: one
+refused the bare trailing slash that `example.com/` deliberately accepts, the other refused the
+upper-case scheme of `HTTPS://Example.COM`. That test file now carries a pointer saying the schema is
+its second consumer, because widening the grammar without widening the pattern would refuse an entry
+the controller accepts.
+
+### conflictNotCreatedBody, a jq predicate that can mark a 409 as "nothing was created" (issue 1317, PR #1330)
+
+A `409 Conflict` can mean two incompatible things: the resource already exists, or the request was
+refused and nothing was created. Treating the second as the first makes the controller adopt an object
+it did not create. `conflictNotCreatedBody` lets a RestDefinition name a jq predicate over the 409
+response body that decides which happened.
+
+The validation for it runs at **generation time**, not as a CEL rule on the CRD, and that was
+deliberate: `crd_cost_budget_test.go` states the policy in the repo's own words — *"if this test fails
+on a rule you just added, move the check to generation time rather than bounding a user-facing list to
+fit"* — with `validateDependentLookups` as the precedent it follows.
+
+> `Note (2026-12-22)`: the new `ConflictNotCreatedProgram` is a faithful clone of `JQProgram` rather
+> than a reuse of it, and nothing in the build, the tests or a drift guard will say so if the two fall
+> out of step: the apiserver prunes an unknown field silently. `JQProgram`'s doc comment now names the
+> exception and says a field added there must be added here too. That comment is the only mechanism.
+
+### A generated controller's pods carried only one label, and none naming its API group (issue 1324, PR #1326)
+
+### OTEL_TRACING_ENABLED is what makes audit rows correlatable (PR #1331)
+
+A comment-only change to `values.yaml`. The three OTEL switches are independent, and the file already
+said so emphatically; what it did not say is that independence is about whether each *exports*, not
+about what a row *contains*. With tracing off the audit trail still exports, and every row carries no
+trace, so nothing joins a row to the action that caused it — not even when the reconciled object
+carries a `traceparent` annotation.
+
+> `Correction (2026-12-22)`: an earlier draft of that comment, and of this entry, cited "81 of 150
+> controller rows" as the measured share of untraced rows. That number was not mine and did not mean
+> what I made it mean: the 150 was every row on one platform's audit page in 24 hours, portal writes
+> included. It was removed from the chart comment, the commit message and the pull request before the
+> change merged.
+
 ## 2026-12-22 — 1.19.0
 
 Three commits: a credential leak in operator-facing output, a dependency bump, and a CI pin. Both
