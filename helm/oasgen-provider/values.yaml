@@ -255,6 +255,16 @@ rdc:
   # OTEL_LOGS_ENABLED=false with OTEL_ENABLED=true and OTEL_TRACING_ENABLED=true. So setting
   # OTEL_ENABLED=true expecting "all telemetry" gets metrics and traces and NO audit trail.
   #
+  # INDEPENDENT IS ABOUT WHETHER EACH EXPORTS, NOT ABOUT WHAT A ROW CONTAINS, and the audit
+  # trail is the one that loses. With OTEL_TRACING_ENABLED off it still exports -- and every
+  # row carries NO trace, so nothing links a row to the action that caused it, not even when
+  # the reconciled object carries a traceparent annotation. The runtime keeps the inbound
+  # context under a private key and returns a no-op span while tracing is off (plumbing
+  # tracecontext.StartReconcile), so a row has no current span to reference. With tracing off
+  # this holds for EVERY row, not for some of them.
+  # So OTEL_TRACING_ENABLED is what makes audit rows CORRELATABLE -- enabling the audit trail
+  # alone gives rows that record what happened and cannot be joined to why.
+  #
   # All three travel through rdc.env, which is FLEET-WIDE: one map here becomes one ConfigMap per
   # generated controller, re-applied every reconcile, so a change restarts every generated controller.
   # There is no per-kind setting.
