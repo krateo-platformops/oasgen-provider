@@ -92,10 +92,14 @@ const (
 // each instantiated at BOTH pagination paths -- that doubling is the thing to check first when a number
 // here moves more than the prose explains, and it is also what put the first attempt over the CEL cost
 // budget; see the rule ledger).
+// -> 247,813 (issue 1317's verbsDescription[].conflictNotCreatedBody: one object at ONE path, almost all
+// of it the field's doc comment, which carries the example and the warning. It is a JQProgram without the
+// type's two CEL rules -- with them the schema measured 1.001x over the CEL cost budget -- so the rule
+// ledger does not move and the two checks run at generation, in validateConflictNotCreatedBody.)
 var wantCRDBytes = map[string]int{
-	crdHelm:    244506,
-	crdOasgen:  244506,
-	crdFixture: 244506,
+	crdHelm:    247813,
+	crdOasgen:  247813,
+	crdFixture: 247813,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.

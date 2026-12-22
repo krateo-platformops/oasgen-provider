@@ -711,11 +711,37 @@ type ValueAlias struct {
 }
 
 // JQProgram is a gojq program supplied EITHER inline OR as a reference to a self-contained .jq module
-// asset. Exactly one of Inline or Ref is set. It is the single type used everywhere jq is accepted:
-// per-field (ValueMapping.JQ) and document-level (VerbsDescription.RequestTransform/ResponseTransform).
+// asset. Exactly one of Inline or Ref is set. It is the type used everywhere jq is accepted -- per-field
+// (ValueMapping.JQ) and document-level (VerbsDescription.RequestTransform/ResponseTransform) -- with ONE
+// exception: VerbsDescription.ConflictNotCreatedBody is a ConflictNotCreatedProgram, a copy of this type
+// without its two CEL rules, which would take the CRD over the apiserver's CEL cost budget.
+// A FIELD ADDED HERE MUST ALSO BE ADDED TO ConflictNotCreatedProgram. The controller decodes that field AS
+// a JQProgram, so a field missing from the copy is silently absent there: the apiserver prunes it, and no
+// compile error, test or drift guard reports it.
 // +kubebuilder:validation:XValidation:rule="has(self.inline) != has(self.ref)",message="exactly one of inline or ref must be set"
 // +kubebuilder:validation:XValidation:rule="!has(self.entrypoint) || has(self.ref)",message="entrypoint is only valid together with ref"
 type JQProgram struct {
+	// Inline is a gojq source literal. Best for short, single-use expressions.
+	// +optional
+	Inline string `json:"inline,omitempty"`
+	// Ref references a self-contained .jq module asset, using the SAME URI scheme as spec.oasPath:
+	//   configmap://<namespace>/<name>/<key>   |   http(s)://<url>
+	// +optional
+	// +kubebuilder:validation:Pattern=`^(configmap:\/\/([a-z0-9-]+)\/([a-z0-9-]+)\/([a-zA-Z0-9._-]+)|https?:\/\/\S+)$`
+	Ref string `json:"ref,omitempty"`
+	// Entrypoint is the jq function defined in the referenced module to invoke, e.g. "normalize".
+	// If empty, the whole module body is executed as the program. Only meaningful together with ref.
+	// +optional
+	Entrypoint string `json:"entrypoint,omitempty"`
+}
+
+// ConflictNotCreatedProgram is a JQProgram -- the same three fields, the same JSON, and the controller decodes it
+// as one -- WITHOUT the type's two CEL rules. Carrying them here measured the generated CRD at 1.001x the
+// apiserver's total CEL cost budget for the schema, so the apiserver would refuse to install it (see
+// TestGeneratedCRDIsWithinCELCostBudget). As that test asks, the two invariants are enforced at generation
+// instead, by validateConflictNotCreatedBody: exactly one of inline or ref, and entrypoint only with ref.
+// Keep its fields identical to JQProgram's: see the warning there.
+type ConflictNotCreatedProgram struct {
 	// Inline is a gojq source literal. Best for short, single-use expressions.
 	// +optional
 	Inline string `json:"inline,omitempty"`
@@ -991,6 +1017,25 @@ type VerbsDescription struct {
 	// +kubebuilder:validation:MaxItems=8
 	// +optional
 	ConflictNotCreated []ConflictNotCreatedMatcher `json:"conflictNotCreated,omitempty"`
+	// ConflictNotCreatedBody is the pattern-capable counterpart of ConflictNotCreated: a gojq predicate
+	// evaluated against the BODY of a 409 answer to this verb. When it yields true, the 409 means "nothing
+	// was created" and the create is retried. Use it when no single exact string names the answer: a fault
+	// encoded as JSON inside a string property (decode it with `fromjson`), or a message that embeds an
+	// identifier (match it with `test` or `startswith`). For example, for a fault nested as a JSON string:
+	//   .error_message | fromjson? | .faultstring // "" | test("^Node \\S+ is locked by host \\S+, please retry")
+	// Only create (and dispatch) read it, and only when the vendor answered 409; the 409 gate is in the
+	// controller and cannot be widened from here. The program's input '.' is the 409 body parsed as ONE
+	// JSON document; a body that is not JSON, or was cut at 2048 bytes, matches nothing and the program is
+	// not run. It must return a boolean. Anything but true -- false, an error, a non-boolean -- leaves the
+	// 409 unclassified, so the controller confirms with an existence check as it does when the field is
+	// absent. It may be set together with ConflictNotCreated; either one matching is enough.
+	// WARNING: this brings back the pattern power ConflictNotCreated leaves out on purpose. Accept only
+	// answers the vendor documents as "nothing was created", and anchor the pattern: a predicate loose
+	// enough to also accept a 409 that means "it already exists" retries a create that landed, and a
+	// duplicate can result.
+	// NOT COVERED: a create delegated through createApiRef, for the same reason as ConflictNotCreated.
+	// +optional
+	ConflictNotCreatedBody *ConflictNotCreatedProgram `json:"conflictNotCreatedBody,omitempty"`
 	// Async declares long-running-operation (async) handling for this mutating verb: after the trigger call
 	// returns an operation handle, the controller polls an operations endpoint until it reaches a terminal
 	// status, turning an asynchronous API into a synchronous reconcile. Set only on create/update/delete.

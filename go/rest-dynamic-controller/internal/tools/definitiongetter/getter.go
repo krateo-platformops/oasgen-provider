@@ -525,6 +525,12 @@ type VerbsDescription struct {
 	// CRD and does nothing -- with no test failing. TestConflictNotCreatedSurvivesTheMirror decodes a
 	// real RestDefinition through Get to hold that line.
 	ConflictNotCreated []ConflictNotCreatedMatcher `json:"conflictNotCreated,omitempty"`
+	// ConflictNotCreatedBody is a gojq boolean predicate against a 409 response body that, when true,
+	// means "nothing was created" (issue 1317): the pattern-capable counterpart of ConflictNotCreated, for
+	// a fault encoded as JSON inside a string or a message that embeds an identifier. Consulted only on a
+	// 409 answered to create or dispatch; nil is today's behaviour. MIRRORS the API type for the same
+	// reason as ConflictNotCreated; TestConflictNotCreatedSurvivesTheMirror holds it too.
+	ConflictNotCreatedBody *JQProgram `json:"conflictNotCreatedBody,omitempty"`
 	// Async declares long-running-operation handling for this mutating verb.
 	Async *AsyncConfig `json:"async,omitempty"`
 	// PartialFields names top-level spec fields this verb's body carries as a PARTIAL VIEW of what the
@@ -883,7 +889,7 @@ func (g *dynamicGetter) resolveJQRefs(ctx context.Context, info *Info, ownNamesp
 	}
 	for i := range info.Resource.VerbsDescription {
 		v := &info.Resource.VerbsDescription[i]
-		for _, p := range []*JQProgram{v.RequestTransform, v.ResponseTransform, v.NotFoundBody} {
+		for _, p := range []*JQProgram{v.RequestTransform, v.ResponseTransform, v.NotFoundBody, v.ConflictNotCreatedBody} {
 			if err := g.materializeJQ(ctx, p, ownNamespace); err != nil {
 				return err
 			}

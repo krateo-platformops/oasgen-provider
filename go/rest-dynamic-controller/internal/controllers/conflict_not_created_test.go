@@ -3,6 +3,7 @@
 package restResources
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -133,11 +134,11 @@ func TestCreateNotCommittedDefaultsAndVerbSelection(t *testing.T) {
 	}
 	log := logging.NewNopLogger()
 
-	assert.True(t, createNotCommitted(verbs, "create", 409, body, mg, log), "declared on create")
-	assert.False(t, createNotCommitted(verbs, "dispatch", 409, body, mg, log), "dispatch declares nothing")
-	assert.False(t, createNotCommitted([]getter.VerbsDescription{{Action: "create"}}, "create", 409, body, mg, log),
+	assert.True(t, createNotCommitted(context.Background(), verbs, "create", 409, body, mg, log), "declared on create")
+	assert.False(t, createNotCommitted(context.Background(), verbs, "dispatch", 409, body, mg, log), "dispatch declares nothing")
+	assert.False(t, createNotCommitted(context.Background(), []getter.VerbsDescription{{Action: "create"}}, "create", 409, body, mg, log),
 		"a 409 is never classified by default")
-	assert.False(t, createNotCommitted(nil, "create", 409, body, mg, log), "no verbs at all")
+	assert.False(t, createNotCommitted(context.Background(), nil, "create", 409, body, mg, log), "no verbs at all")
 
 	// The pre-existing set is untouched, with or without a declaration, and nothing else becomes true.
 	for code := 100; code < 600; code++ {
@@ -145,7 +146,7 @@ func TestCreateNotCommittedDefaultsAndVerbSelection(t *testing.T) {
 			continue // the one status a declaration may narrow; asserted above
 		}
 		want := createRefusedWithoutCreating(code)
-		assert.Equal(t, want, createNotCommitted(verbs, "create", code, body, mg, log), "status %d", code)
+		assert.Equal(t, want, createNotCommitted(context.Background(), verbs, "create", code, body, mg, log), "status %d", code)
 	}
 }
 
@@ -170,7 +171,7 @@ func TestBothCreateSeamsConsultTheDeclaredMatchers(t *testing.T) {
 	require.NoError(t, err)
 	src := string(b)
 	require.Contains(t, src, "func NewHandler(", "control: this is restResources.go")
-	assert.Equal(t, 1, strings.Count(src, `createNotCommitted(clientInfo.Resource.VerbsDescription, string(apiaction.Create), code, err, mg, log)`))
-	assert.Equal(t, 1, strings.Count(src, `createNotCommitted(clientInfo.Resource.VerbsDescription, string(apiaction.Dispatch), code, derr, mg, log)`))
+	assert.Equal(t, 1, strings.Count(src, `createNotCommitted(ctx, clientInfo.Resource.VerbsDescription, string(apiaction.Create), code, err, mg, log)`))
+	assert.Equal(t, 1, strings.Count(src, `createNotCommitted(ctx, clientInfo.Resource.VerbsDescription, string(apiaction.Dispatch), code, derr, mg, log)`))
 	assert.NotContains(t, src, "; createRefusedWithoutCreating(code)", "a seam went back to classifying by status alone")
 }

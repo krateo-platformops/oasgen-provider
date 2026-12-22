@@ -340,6 +340,32 @@ func validateDispatchCorrelation(cr *definitionv1alpha1.RestDefinition, docs *oa
 	return nil
 }
 
+// validateConflictNotCreatedBody enforces, at generation, the two rules every other JQProgram carries as CEL:
+// exactly one of inline or ref, and entrypoint only together with ref. conflictNotCreatedBody is declared
+// as a ConflictNotCreatedProgram without them because the CEL measured the CRD 1.001x over the apiserver's
+// total cost budget for the schema -- the apiserver would have refused the whole CRD. Without this check a
+// RestDefinition setting neither inline nor ref would be accepted, and the controller would read a program
+// with nothing to run.
+func validateConflictNotCreatedBody(cr *definitionv1alpha1.RestDefinition) error {
+	if cr == nil {
+		return nil
+	}
+	for i, v := range cr.Spec.Resource.VerbsDescription {
+		p := v.ConflictNotCreatedBody
+		if p == nil {
+			continue
+		}
+		field := fmt.Sprintf("spec.resource.verbsDescription[%d].conflictNotCreatedBody", i)
+		if (p.Inline != "") == (p.Ref != "") {
+			return fieldErrorf(field, "exactly one of inline or ref must be set")
+		}
+		if p.Entrypoint != "" && p.Ref == "" {
+			return fieldErrorf(field+".entrypoint", "entrypoint is only valid together with ref")
+		}
+	}
+	return nil
+}
+
 // validateCorrelationTokenInSpec refuses a dispatch whose correlation token names nothing in the
 // generated spec.
 //

@@ -107,6 +107,11 @@ func CRDs(ctx context.Context, cr *definitionv1alpha1.RestDefinition, gvk schema
 	if verr := validateDispatchCorrelation(cr, docs); verr != nil {
 		return nil, verr
 	}
+	// The two JQProgram invariants that conflictNotCreatedBody cannot carry as CEL without taking the CRD
+	// over the apiserver's cost budget (see ConflictNotCreatedProgram).
+	if verr := validateConflictNotCreatedBody(cr); verr != nil {
+		return nil, verr
+	}
 
 	verbs := toDomainVerbs(cr.Spec.Resource.VerbsDescription)
 
