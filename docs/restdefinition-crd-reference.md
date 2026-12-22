@@ -700,8 +700,6 @@ answers the vendor documents as "nothing was created", and anchor the pattern: a
 enough to also accept a 409 that means "it already exists" retries a create that landed, and a
 duplicate can result.
 NOT COVERED: a create delegated through createApiRef, for the same reason as ConflictNotCreated.<br/>
-          <br/>
-            <i>Validations</i>:<li>has(self.inline) != has(self.ref): exactly one of inline or ref must be set</li><li>!has(self.entrypoint) || has(self.ref): entrypoint is only valid together with ref</li>
         </td>
         <td>false</td>
       </tr><tr>

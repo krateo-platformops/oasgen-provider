@@ -1502,11 +1502,6 @@ spec:
                               pattern: ^(configmap:\/\/([a-z0-9-]+)\/([a-z0-9-]+)\/([a-zA-Z0-9._-]+)|https?:\/\/\S+)$
                               type: string
                           type: object
-                          x-kubernetes-validations:
-                          - message: exactly one of inline or ref must be set
-                            rule: has(self.inline) != has(self.ref)
-                          - message: entrypoint is only valid together with ref
-                            rule: '!has(self.entrypoint) || has(self.ref)'
                         correlation:
                           description: Correlation is REQUIRED for, and permitted
                             only on, a 'dispatch' action. See the Correlation type.

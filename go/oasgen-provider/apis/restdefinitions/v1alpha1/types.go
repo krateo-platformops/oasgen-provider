@@ -730,6 +730,26 @@ type JQProgram struct {
 	Entrypoint string `json:"entrypoint,omitempty"`
 }
 
+// ConflictNotCreatedProgram is a JQProgram -- the same three fields, the same JSON, and the controller decodes it
+// as one -- WITHOUT the type's two CEL rules. Carrying them here measured the generated CRD at 1.001x the
+// apiserver's total CEL cost budget for the schema, so the apiserver would refuse to install it (see
+// TestGeneratedCRDIsWithinCELCostBudget). As that test asks, the two invariants are enforced at generation
+// instead, by validateConflictNotCreatedBody: exactly one of inline or ref, and entrypoint only with ref.
+type ConflictNotCreatedProgram struct {
+	// Inline is a gojq source literal. Best for short, single-use expressions.
+	// +optional
+	Inline string `json:"inline,omitempty"`
+	// Ref references a self-contained .jq module asset, using the SAME URI scheme as spec.oasPath:
+	//   configmap://<namespace>/<name>/<key>   |   http(s)://<url>
+	// +optional
+	// +kubebuilder:validation:Pattern=`^(configmap:\/\/([a-z0-9-]+)\/([a-z0-9-]+)\/([a-zA-Z0-9._-]+)|https?:\/\/\S+)$`
+	Ref string `json:"ref,omitempty"`
+	// Entrypoint is the jq function defined in the referenced module to invoke, e.g. "normalize".
+	// If empty, the whole module body is executed as the program. Only meaningful together with ref.
+	// +optional
+	Entrypoint string `json:"entrypoint,omitempty"`
+}
+
 // +kubebuilder:validation:XValidation:rule="self.action == 'findby' || !has(self.identifiersMatchPolicy)",message="identifiersMatchPolicy can only be set for 'findby' actions"
 // +kubebuilder:validation:XValidation:rule="self.action == 'findby' || !has(self.pagination)",message="pagination can only be set for 'findby' actions"
 // +kubebuilder:validation:XValidation:rule="self.action == 'dispatch' || !has(self.correlation)",message="correlation can only be set for 'dispatch' actions"
@@ -1009,7 +1029,7 @@ type VerbsDescription struct {
 	// duplicate can result.
 	// NOT COVERED: a create delegated through createApiRef, for the same reason as ConflictNotCreated.
 	// +optional
-	ConflictNotCreatedBody *JQProgram `json:"conflictNotCreatedBody,omitempty"`
+	ConflictNotCreatedBody *ConflictNotCreatedProgram `json:"conflictNotCreatedBody,omitempty"`
 	// Async declares long-running-operation (async) handling for this mutating verb: after the trigger call
 	// returns an operation handle, the controller polls an operations endpoint until it reaches a terminal
 	// status, turning an asynchronous API into a synchronous reconcile. Set only on create/update/delete.
