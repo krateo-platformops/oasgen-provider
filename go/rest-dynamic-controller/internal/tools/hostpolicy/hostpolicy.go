@@ -37,6 +37,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -146,7 +147,10 @@ func Parse(allowlist, documentHosts []string, allowAny bool) (*Policy, []Discard
 	for _, raw := range allowlist {
 		e, err := parseEntry(raw, originOperator)
 		if err != nil {
-			return nil, nil, fmt.Errorf("endpoint allowlist entry %q: %w", raw, err)
+			// redactUserinfo, because this wraps the operator's entry VERBATIM and an entry can carry a
+			// credential. Redacting only parseEntry's own messages would not close this: the caller
+			// re-echoes the raw entry around them (#1323).
+			return nil, nil, fmt.Errorf("endpoint allowlist entry %q: %w", redactUserinfo(raw), err)
 		}
 		p.entries = append(p.entries, e)
 	}
@@ -169,7 +173,7 @@ func Parse(allowlist, documentHosts []string, allowAny bool) (*Policy, []Discard
 			// Returned rather than logged here, so this package keeps no logging dependency -- two other
 			// projects are porting it as a reference implementation -- and so the caller can decide
 			// whether a discard is worth a log line or a condition on the object.
-			discarded = append(discarded, Discarded{URL: raw, Reason: err})
+			discarded = append(discarded, Discarded{URL: redactUserinfo(raw), Reason: err})
 			continue
 		}
 		p.entries = append(p.entries, e)
@@ -186,7 +190,16 @@ func Parse(allowlist, documentHosts []string, allowAny bool) (*Policy, []Discard
 // narrowing in this package with no signal of its own -- a bad OPERATOR entry is fatal to Parse, and the
 // entry forms in #402 either fail at startup or refuse a request with a message.
 type Discarded struct {
-	// URL is the raw string from the document, verbatim, so the operator can find it.
+	// URL is the string from the document with any userinfo replaced by a marker, so the operator can
+	// find the server it came from without the credential reaching a log.
+	//
+	// IT USED TO BE VERBATIM, and that is what leaked. A server URL carrying `user:password@` is a
+	// document the operator wrote, so the value is theirs to see -- but a Discarded is DESIGNED to be
+	// logged, and a log is read by more people than the document is, kept longer, and shipped off the
+	// cluster. The host is what identifies the entry; the credential never helped identify it (#1323).
+	//
+	// Redacted HERE, at the producer, rather than at each caller: this package is being ported by two
+	// other projects, so a field documented as safe to log has to BE safe to log in all of them.
 	URL string
 	// Reason is parseEntry's error, so the message says WHY rather than only that it happened.
 	Reason error
@@ -245,6 +258,32 @@ func parseEntry(raw string, origin entryOrigin) (entry, error) {
 	// Rejecting rather than reinterpreting, because the error can say what to write instead and a silent
 	// reinterpretation cannot. The cost is real and accepted: an operator can no longer paste a document's
 	// servers[0] verbatim into the allowlist, which worked before.
+	// USERINFO IS REJECTED, and it is rejected HERE -- before the path step -- for two reasons.
+	//
+	// Rejected rather than stripped, because a credential written into a server URL is already sitting in
+	// clear in whatever holds the document, and silently honouring the host would leave the author
+	// believing the credential is in use and doing something. It is not: nothing in this package or the
+	// client reads it. RDC takes its credential from the authentication Secret, so the one in the URL is
+	// dead weight that only ever leaks.
+	//
+	// NO FUNCTIONAL REGRESSION, which is the whole reason this can be a rejection rather than a flag.
+	// Every shape of userinfo was ALREADY unreachable: `user:pass@host` splits at the last colon into
+	// host "user" and "port" "pass@host", which no request can ever match, and `user@host` and
+	// `user:pass@host:443` both fail normaliseHost's IDNA conversion. So this refuses nothing that has
+	// ever carried a request; it only replaces a silent mis-parse with a message.
+	//
+	// Before the path step, because that step's advice message quotes the host it computed -- twice, once
+	// with "*." prepended -- and would otherwise rebuild the credential inside advice on how to fix it.
+	// Ordering is the fix there; there is nothing to redact once we never get that far (#1323).
+	authority := raw
+	if i := strings.IndexByte(authority, '/'); i >= 0 {
+		authority = authority[:i]
+	}
+	if strings.IndexByte(authority, '@') >= 0 {
+		// Says nothing about the value, not even its length: this message reaches a log.
+		return entry{}, fmt.Errorf("carries credentials in its userinfo, which play no part in reaching a " +
+			"host and are never sent: write the host alone and put the credential in the authentication Secret")
+	}
 	if i := strings.IndexByte(raw, '/'); i >= 0 {
 		path := raw[i:]
 		if origin == originOperator && path != "/" {
@@ -261,6 +300,23 @@ func parseEntry(raw string, origin entryOrigin) (entry, error) {
 	host, port := raw, ""
 	if h, pp, err := net.SplitHostPort(raw); err == nil {
 		host, port = h, pp
+	}
+	// net.SplitHostPort DOES NOT VALIDATE THE PORT: it returns whatever follows the last colon, so
+	// "example.com:not-a-port" splits without error and stores that string as the port.
+	//
+	// THIS IS THE CLASS THE USERINFO CHECK ABOVE IS ONE INSTANCE OF. describe() reconstructs an entry as
+	// scheme://host:port, so any string that reaches e.port is echoed back verbatim in the refusal
+	// message of every non-permitted request -- which is how a document's `user:password@host` reached an
+	// audit record (#1323). Closing only the userinfo shape would leave describe() able to reconstitute
+	// arbitrary document bytes; validating the port means e.port is digits and nothing else, so the whole
+	// of describe()'s output is now built from constrained fields.
+	//
+	// Costs nothing that worked: a non-numeric port cannot match a destination, because a destination's
+	// port comes from url.Port() and is always numeric. The entry was dead before this check rejected it.
+	if port != "" {
+		if !isNumericPort(port) {
+			return entry{}, fmt.Errorf("has a port that is not a number between 1 and 65535")
+		}
 	}
 
 	wildcard := false
@@ -285,6 +341,63 @@ func parseEntry(raw string, origin entryOrigin) (entry, error) {
 		}
 	}
 	return entry{host: norm, wildcard: wildcard, port: port, scheme: scheme}, nil
+}
+
+// redactedUserinfo replaces a URL's userinfo in anything this package hands to a caller to log. Spelled
+// as a constant so a test can assert on it and a reader greps one name.
+//
+// It is deliberately not a fixed-width mask: a mask whose length tracks the secret's leaks the length.
+const redactedUserinfo = "REDACTED"
+
+// redactUserinfo replaces the userinfo of a URL-shaped string, keeping everything else.
+//
+// WHY STRING WORK AND NOT url.Parse: this runs on values that have ALREADY failed to parse as an entry,
+// and url.Parse either fails on them too or normalises them into something the operator did not write.
+// The whole point of echoing the value is that the operator recognises it, so it must come back as close
+// to what they wrote as redaction allows.
+//
+// Keeps the host, port, path, query and fragment. Only the bytes between the scheme and the last "@" of
+// the authority are replaced, so `https://u:p@api.example.com:8443/v1` becomes
+// `https://REDACTED@api.example.com:8443/v1` -- still identifiable as that entry, no longer a credential.
+func redactUserinfo(raw string) string {
+	// The authority is what can hold userinfo. A scheme cannot, and neither can anything from the first
+	// "/", "?" or "#" onward -- an "@" there is an ordinary path or query byte and must survive, or a
+	// document's own URLs would come back mangled.
+	start := 0
+	if i := strings.Index(raw, "://"); i >= 0 {
+		start = i + len("://")
+	}
+	end := len(raw)
+	for _, sep := range []byte{'/', '?', '#'} {
+		if i := strings.IndexByte(raw[start:end], sep); i >= 0 {
+			end = start + i
+		}
+	}
+	authority := raw[start:end]
+	// LastIndexByte, not IndexByte: a password may itself contain an "@", and splitting at the first one
+	// would leave the tail of the password in the output.
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return raw
+	}
+	return raw[:start] + redactedUserinfo + raw[start+at:]
+}
+
+// isNumericPort reports whether s is a decimal port in 1-65535.
+//
+// Hand-rolled rather than strconv.Atoi alone because Atoi accepts a sign: "+443" and "-443" both parse,
+// and a signed port is not a port. Every byte has to be a digit.
+func isNumericPort(s string) bool {
+	if s == "" || len(s) > 5 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 // normaliseHost lowercases, strips one trailing dot, and converts to an IDNA A-label.
