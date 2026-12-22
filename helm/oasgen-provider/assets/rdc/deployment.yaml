@@ -10,6 +10,8 @@ metadata:
     app.kubernetes.io/component: controller
     app.kubernetes.io/part-of: krateo
     app.kubernetes.io/managed-by: krateo
+    # Same key and same guard as on the pod template below, so a selector written once matches both.
+    ogen.krateo.io/api-group: {{ "{{" }} regexReplaceAll "[^a-zA-Z0-9]+$" (trunc 63 .apiGroup) "" {{ "}}" }}
 spec:
   # UNCONDITIONAL, and it used to be guarded by `if not .Values.rdc.autoscaling.enabled` (issue 821).
   # That guard DROPPED this line when autoscaling was enabled -- and nothing under assets/rdc/ renders
@@ -32,8 +34,48 @@ spec:
     metadata:
       name: {{ "{{" }} .name {{ "}}" }}
       namespace: {{ "{{" }} .namespace {{ "}}" }}
+      # THE POD CARRIED ONLY app.kubernetes.io/name (issue 1324). Everything that selects, groups or
+      # reports on workloads -- kubectl -l, a Prometheus relabel, a cost report, a log pipeline -- reads
+      # POD labels, not the Deployment's, so a generated controller's pods were indistinguishable from
+      # one another beyond their name and carried no version, instance, component or owner at all.
+      #
+      # THE SELECTOR IS DELIBERATELY NOT TOUCHED. spec.selector.matchLabels is immutable on a Deployment,
+      # so widening it would make every existing generated controller un-upgradeable: the apiserver
+      # refuses the change and helm reports a failed release. A template that is a SUPERSET of the
+      # selector is always valid, which is why these can be added and the selector cannot.
+      #
+      # Every generated controller restarts ONCE when this lands, because a pod-template change rolls the
+      # ReplicaSet. That is the cost and it is accepted: it is one rollout, it is not per-reconcile, and
+      # the Lease from issue 771 makes a restart a handover rather than a gap.
       labels:
         app.kubernetes.io/name: {{ "{{" }} trunc 63 .name {{ "}}" }}
+        app.kubernetes.io/instance: {{ "{{" }} trunc 63 .resource {{ "}}" }}
+        app.kubernetes.io/version: {{ "{{" }} trunc 63 .apiVersion {{ "}}" }}
+        app.kubernetes.io/component: controller
+        app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
+        # WHICH API GROUP THIS CONTROLLER SERVES, the one thing the app.kubernetes.io set cannot say.
+        # It is what lets an operator go from "this group is misbehaving" to its pods in one selector.
+        #
+        # regexReplaceAll, NOT trunc alone, and NOT trimSuffix. An API group is DOTTED, so a cut at 63
+        # can land on a "." or a "-" -- and a label value must begin and end alphanumeric. The apiserver
+        # then refuses the WHOLE Deployment, so the generated controller is never created: the same
+        # admission-time failure class as issue 843, invisible to any YAML-level check. trimSuffix
+        # removes one occurrence; a cut can land on a run ("a..b"), so the trailing class is stripped.
+        #
+        # ABOUT THE LABELS ABOVE, corrected by core-provider's review: "they carry no dots" was the
+        # wrong reason. A DASH at the cut is refused exactly as a dot is. The real reason they are safe
+        # is LENGTH: .resource and .apiVersion are at most 63 characters, so they are never cut.
+        #
+        # .name IS NOT SAFE, and that is not this block's doing -- it is composed, can exceed 63, and is
+        # also the value of the IMMUTABLE spec.selector.matchLabels above, so a cut there either gets the
+        # Deployment refused or lets two generated controllers share one selector. Pre-existing, filed
+        # separately as issue 1328; deliberately not fixed here, because fixing it means refusing an
+        # over-long name at generation time rather than cutting it at render time.
+        #
+        # And this key is for FINDING pods, never for keying on: two long groups can cut to the same 63
+        # characters. Anything needing the full value wants an annotation, which has no such limit.
+        ogen.krateo.io/api-group: {{ "{{" }} regexReplaceAll "[^a-zA-Z0-9]+$" (trunc 63 .apiGroup) "" {{ "}}" }}
     spec:
       serviceAccountName: {{ "{{" }} .serviceAccountName {{ "}}" }}
       securityContext:
