@@ -711,8 +711,13 @@ type ValueAlias struct {
 }
 
 // JQProgram is a gojq program supplied EITHER inline OR as a reference to a self-contained .jq module
-// asset. Exactly one of Inline or Ref is set. It is the single type used everywhere jq is accepted:
-// per-field (ValueMapping.JQ) and document-level (VerbsDescription.RequestTransform/ResponseTransform).
+// asset. Exactly one of Inline or Ref is set. It is the type used everywhere jq is accepted -- per-field
+// (ValueMapping.JQ) and document-level (VerbsDescription.RequestTransform/ResponseTransform) -- with ONE
+// exception: VerbsDescription.ConflictNotCreatedBody is a ConflictNotCreatedProgram, a copy of this type
+// without its two CEL rules, which would take the CRD over the apiserver's CEL cost budget.
+// A FIELD ADDED HERE MUST ALSO BE ADDED TO ConflictNotCreatedProgram. The controller decodes that field AS
+// a JQProgram, so a field missing from the copy is silently absent there: the apiserver prunes it, and no
+// compile error, test or drift guard reports it.
 // +kubebuilder:validation:XValidation:rule="has(self.inline) != has(self.ref)",message="exactly one of inline or ref must be set"
 // +kubebuilder:validation:XValidation:rule="!has(self.entrypoint) || has(self.ref)",message="entrypoint is only valid together with ref"
 type JQProgram struct {
@@ -735,6 +740,7 @@ type JQProgram struct {
 // apiserver's total CEL cost budget for the schema, so the apiserver would refuse to install it (see
 // TestGeneratedCRDIsWithinCELCostBudget). As that test asks, the two invariants are enforced at generation
 // instead, by validateConflictNotCreatedBody: exactly one of inline or ref, and entrypoint only with ref.
+// Keep its fields identical to JQProgram's: see the warning there.
 type ConflictNotCreatedProgram struct {
 	// Inline is a gojq source literal. Best for short, single-use expressions.
 	// +optional
