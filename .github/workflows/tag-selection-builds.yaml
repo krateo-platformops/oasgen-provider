@@ -1,0 +1,62 @@
+# Builds every package with each build tag SELECTED ALONE.
+#
+# Issue 1321: three packages failed to build under `-tags=integration` because a helper was defined in a
+# file tagged `unit` and used from one tagged `unit || integration`. With the tag selected alone the
+# definition is excluded while the consumer is not.
+#
+# NOTHING ELSE IN CI CAN SEE THIS. test.yaml passes `-tags=unit,integration` together, which compiles the
+# `unit` file and resolves the symbol; `go build` ignores _test.go entirely; and the unit suite is green by
+# construction. Four gates reported clean on a package that does not build.
+#
+# `go vet` and not `go build`, because the breakage is in test files and only vet type-checks those. It is
+# a BUILD gate, not a lint gate: a non-zero exit here usually means a missing symbol, not a vet finding.
+#
+# Each tag gets its own step so the log names which selection broke. Any condition belongs INSIDE a step:
+# a job-level `if:` that skips a job also skips its `needs` dependents.
+name: tag-selection-builds
+
+on:
+  pull_request:
+    paths:
+      - "go/**"
+      - ".github/workflows/tag-selection-builds.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "go/**"
+      - ".github/workflows/tag-selection-builds.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  tag-selection:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [go/oasgen-provider, go/rest-dynamic-controller]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # The module's own go.mod, so this never drifts from the toolchain the suite uses.
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - name: unit alone
+        working-directory: ${{ matrix.module }}
+        run: go vet -tags=unit ./...
+      - name: integration alone
+        # Runs even when an earlier selection failed: a failing step aborts those after it,
+        # which would let a second, independent breakage under another tag stay invisible
+        # until the first was fixed. A tag selection nobody runs is how issue 1321 survived.
+        if: ${{ !cancelled() }}
+        working-directory: ${{ matrix.module }}
+        run: go vet -tags=integration ./...
+      - name: no tags at all
+        # Runs even when an earlier selection failed: a failing step aborts those after it,
+        # which would let a second, independent breakage under another tag stay invisible
+        # until the first was fixed. A tag selection nobody runs is how issue 1321 survived.
+        if: ${{ !cancelled() }}
+        working-directory: ${{ matrix.module }}
+        run: go vet ./...
