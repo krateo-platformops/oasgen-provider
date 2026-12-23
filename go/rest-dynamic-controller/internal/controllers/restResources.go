@@ -247,7 +247,30 @@ func externalStatusCode(resp *restclient.Response, callErr error) int {
 func (h *handler) emitAudit(ctx context.Context, mg *unstructured.Unstructured, serverURL, httpMethod string, statusCode int, callErr error) {
 	outcome := audit.OutcomeSuccess
 	msg := "external write succeeded"
-	if callErr != nil {
+	switch {
+	case errors.Is(callErr, hostpolicy.ErrEndpointNotPermitted):
+		// DENIED, NOT FAILED. The #379 endpoint policy refuses the request before it leaves this process:
+		// nobody answered, nothing was sent, and no retry can change it until an operator edits the
+		// allowlist or the document. Reporting that as a failure put it in the same bucket as a vendor
+		// having a bad minute -- the two call for opposite responses, and a dashboard counting failures
+		// could not tell them apart.
+		//
+		// CLASSIFIED HERE RATHER THAN AT THE GUARDS, and that is the whole value of it. Only the create
+		// and update paths have a stopOnEndpointRefusal guard; the dispatch and delete paths have none,
+		// so a refusal on those would still have been recorded as a vendor failure. One case in the one
+		// function every site goes through covers all of them, and a path added later inherits it.
+		//
+		// NO STATUS CODE, AND IT NEEDS NO ZEROING: on any send error the client returns an empty
+		// Response and an error that is not a *StatusError, so externalStatusCode is already 0 and Emit
+		// omits the key. That includes a redirect refused by CheckRedirect, where net/http hands back
+		// the 3xx response -- restclient discards it. Asserted, not assumed, in
+		// TestEndpointRefusalIsDeniedWithNoStatusCode.
+		//
+		// NO DENIAL REASON YET. audit v0.29.0 adds DenialReasonEndpointNotAllowed for this writer; until
+		// that final version is pinned, the record is denied with no reason, which the schema permits.
+		outcome = audit.OutcomeDenied
+		msg = "external write denied by the endpoint policy: " + restclient.StripURL(callErr).Error()
+	case callErr != nil:
 		outcome = audit.OutcomeFailure
 		msg = "external write failed: " + restclient.StripURL(callErr).Error()
 	}

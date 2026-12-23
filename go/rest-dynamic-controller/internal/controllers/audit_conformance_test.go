@@ -24,16 +24,26 @@ const (
 	auditTestSA           = "rdc-vcloud-aruba"
 )
 
-// auditSite is one emitAudit call, as the SOURCE has it. file and line locate it; methodLiteral and
-// errIsNilLiteral are the two argument forms the AST can establish, and they are what decide which
-// shapes a site must be exercised under.
+// auditSite is one emitAudit call, as the SOURCE has it.
+//
+// KEYED ON THE ENCLOSING FUNCTION AND AN ORDINAL WITHIN IT, not on a line number. The first version
+// used line numbers and they went stale the moment emitAudit itself grew by a few lines: every site
+// shifted, the table was wrong in ten places at once, and the failure said nothing about what had
+// actually changed. A function plus an ordinal survives edits anywhere in the file and still fails on
+// the thing that should fail -- a call MOVING between functions, or a new one appearing.
+//
+// It also reads better than the lines did: each verb has exactly the same three sites, which the line
+// numbers hid completely.
 type auditSite struct {
 	file            string
-	line            int
-	methodLiteral   bool // argument 4 is the literal "" -> a delegated write, which has no method
-	errIsNilLiteral bool // argument 6 is the literal nil -> this site can only ever report success
+	fn              string // enclosing function
+	ordinal         int    // which emitAudit call within that function, in source order
+	methodLiteral   bool   // argument 4 is the literal "" -> a delegated write, which has no method
+	errIsNilLiteral bool   // argument 6 is the literal nil -> this site can only ever report success
 	errIdent        string
 }
+
+func (s auditSite) key() string { return fmt.Sprintf("%s:%s#%d", s.file, s.fn, s.ordinal) }
 
 // auditCallSiteShapes maps every emitAudit call site to the argument shape it passes.
 //
@@ -63,9 +73,9 @@ var auditCallSiteShapes = []struct {
 		// TestEveryEmitAuditCallSiteIsCovered verifies against the AST rather than taking on trust.
 		name: "delegated write failed",
 		sites: []auditSite{
-			{file: "restResources.go", line: 1922, methodLiteral: true, errIdent: "err"},
-			{file: "restResources.go", line: 2401, methodLiteral: true, errIdent: "err"},
-			{file: "restResources.go", line: 2755, methodLiteral: true, errIdent: "err"},
+			{file: "restResources.go", fn: "CreateWithResult", ordinal: 0, methodLiteral: true, errIdent: "err"},
+			{file: "restResources.go", fn: "Update", ordinal: 0, methodLiteral: true, errIdent: "err"},
+			{file: "restResources.go", fn: "Delete", ordinal: 0, methodLiteral: true, errIdent: "err"},
 		},
 		method:     "",
 		statusCode: 0,
@@ -77,9 +87,9 @@ var auditCallSiteShapes = []struct {
 	{
 		name: "delegated write succeeded",
 		sites: []auditSite{
-			{file: "restResources.go", line: 1925, methodLiteral: true, errIsNilLiteral: true},
-			{file: "restResources.go", line: 2404, methodLiteral: true, errIsNilLiteral: true},
-			{file: "restResources.go", line: 2758, methodLiteral: true, errIsNilLiteral: true},
+			{file: "restResources.go", fn: "CreateWithResult", ordinal: 1, methodLiteral: true, errIsNilLiteral: true},
+			{file: "restResources.go", fn: "Update", ordinal: 1, methodLiteral: true, errIsNilLiteral: true},
+			{file: "restResources.go", fn: "Delete", ordinal: 1, methodLiteral: true, errIsNilLiteral: true},
 		},
 		method:          "",
 		statusCode:      0,
@@ -92,10 +102,10 @@ var auditCallSiteShapes = []struct {
 		// the previous table broke.
 		name: "native write succeeded",
 		sites: []auditSite{
-			{file: "restResources.go", line: 2171, errIdent: "err"},
-			{file: "restResources.go", line: 2555, errIdent: "err"},
-			{file: "restResources.go", line: 2944, errIdent: "err"},
-			{file: "dispatch.go", line: 458, errIdent: "cerr"},
+			{file: "restResources.go", fn: "CreateWithResult", ordinal: 2, errIdent: "err"},
+			{file: "restResources.go", fn: "Update", ordinal: 2, errIdent: "err"},
+			{file: "restResources.go", fn: "Delete", ordinal: 2, errIdent: "err"},
+			{file: "dispatch.go", fn: "createDispatch", ordinal: 0, errIdent: "cerr"},
 		},
 		method:     "POST",
 		statusCode: 201,
@@ -108,10 +118,10 @@ var auditCallSiteShapes = []struct {
 	{
 		name: "native write failed",
 		sites: []auditSite{
-			{file: "restResources.go", line: 2171, errIdent: "err"},
-			{file: "restResources.go", line: 2555, errIdent: "err"},
-			{file: "restResources.go", line: 2944, errIdent: "err"},
-			{file: "dispatch.go", line: 458, errIdent: "cerr"},
+			{file: "restResources.go", fn: "CreateWithResult", ordinal: 2, errIdent: "err"},
+			{file: "restResources.go", fn: "Update", ordinal: 2, errIdent: "err"},
+			{file: "restResources.go", fn: "Delete", ordinal: 2, errIdent: "err"},
+			{file: "dispatch.go", fn: "createDispatch", ordinal: 0, errIdent: "cerr"},
 		},
 		method:          "PUT",
 		statusCode:      409,
@@ -249,7 +259,7 @@ func TestEveryEmitAuditCallSiteIsCovered(t *testing.T) {
 	variableShapes := map[string][]string{}
 	for _, shape := range auditCallSiteShapes {
 		for _, s := range shape.sites {
-			key := fmt.Sprintf("%s:%d", s.file, s.line)
+			key := s.key()
 			declared[key] = s
 			if s.errIsNilLiteral {
 				nilLiteralShapes[key] = append(nilLiteralShapes[key], shape.name)
@@ -284,7 +294,7 @@ func TestEveryEmitAuditCallSiteIsCovered(t *testing.T) {
 
 	for key := range declared {
 		assert.Contains(t, found, key,
-			"auditCallSiteShapes claims a call site at %s that no longer exists; the line numbers moved", key)
+			"auditCallSiteShapes claims a call site at %s that no longer exists. The key is file:function#ordinal, so this is NOT a line shift: the call was removed, renamed, or moved to another function -- check where it went before deleting the entry", key)
 	}
 	t.Logf("emitAudit call sites found in source: %d", len(found))
 }
@@ -338,39 +348,48 @@ func emitAuditCallSites(t *testing.T) map[string]scannedSite {
 			return true
 		})
 
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
+		// Per FUNCTION, so each call carries its enclosing name and its ordinal within that function.
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
 			if !ok {
-				return true
+				continue
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "emitAudit" || len(call.Args) < 6 {
-				return true
-			}
-
-			s := scannedSite{}
-			if lit, ok := call.Args[3].(*ast.BasicLit); ok && lit.Value == `""` {
-				s.methodLiteral = true
-			}
-			switch a := call.Args[5].(type) {
-			case *ast.Ident:
-				if a.Name == "nil" {
-					s.errIsNilLiteral = true
-				} else {
-					s.errIdent = a.Name
+			ordinal := 0
+			ast.Inspect(fd, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
 				}
-			}
-			if s.errIdent != "" {
-				for _, g := range guards {
-					if g.ident == s.errIdent && call.Pos() > g.start && call.Pos() < g.end {
-						s.guardedNonNil = true
-						break
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "emitAudit" || len(call.Args) < 6 {
+					return true
+				}
+
+				s := scannedSite{}
+				if lit, ok := call.Args[3].(*ast.BasicLit); ok && lit.Value == `""` {
+					s.methodLiteral = true
+				}
+				switch a := call.Args[5].(type) {
+				case *ast.Ident:
+					if a.Name == "nil" {
+						s.errIsNilLiteral = true
+					} else {
+						s.errIdent = a.Name
 					}
 				}
-			}
-			out[fmt.Sprintf("%s:%d", name, fset.Position(call.Pos()).Line)] = s
-			return true
-		})
+				if s.errIdent != "" {
+					for _, g := range guards {
+						if g.ident == s.errIdent && call.Pos() > g.start && call.Pos() < g.end {
+							s.guardedNonNil = true
+							break
+						}
+					}
+				}
+				out[fmt.Sprintf("%s:%s#%d", name, fd.Name.Name, ordinal)] = s
+				ordinal++
+				return true
+			})
+		}
 	}
 	return out
 }
