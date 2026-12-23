@@ -110,9 +110,17 @@ var auditCallSiteShapes = []struct {
 		method:     "POST",
 		statusCode: 201,
 		callErr:    nil,
-		// The preview flag must be read from the Namespace's label and the generated ClusterRole has no
-		// right to read Namespaces, so the value is unknown and the record is marked; to be revisited in
-		// the audit schema (observability). Never write false instead.
+		// A KNOWN GAP, AGREED WITH OBSERVABILITY ON 2026-12-23, and not a defect to be revisited: the
+		// preview flag must be read from the Namespace's label, the generated ClusterRole has no right to
+		// read Namespaces, so the value is unknown, the record is marked krateo.audit.incomplete=preview,
+		// and this test allows exactly that one gap. Never write false instead.
+		//
+		// A MARKED FIELD IS STILL INCOMPLETE TO CheckRecord -- marking is honesty about the gap, not a
+		// permitted form, so AllowIncomplete is the only way to say "known and agreed" and the exemption
+		// below is load-bearing rather than vestigial. Measured: removing it fails all four shapes with
+		// `krateo.audit.preview: incomplete`. A cluster-wide right to read Namespaces purely to fill this
+		// field would be more access than the field is worth, so the mark is the permanent answer and the
+		// count of incomplete records should go on reflecting it.
 		allowIncomplete: []string{"krateo.audit.preview"},
 	},
 	{
