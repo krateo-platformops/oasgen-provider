@@ -9,17 +9,24 @@ import (
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
 	restclient "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client"
-	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/hostpolicy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// refusalError is shaped like the ones hostpolicy issues: a wrapped sentinel, several layers down,
-// because that is how it reaches emitAudit -- through restclient's "making request: %w".
-func refusalError() error {
-	return fmt.Errorf("making request: %w",
-		fmt.Errorf("refusing to send a credentialed request to %q: not in the operator's endpoint allowlist: %w",
-			"api.arubacloud.com:443", hostpolicy.ErrEndpointNotPermitted))
+// auditRefusal returns a refusal as emitAudit really receives it: one produced by the ACTUAL policy
+// code, wrapped the way restclient wraps it on the way out.
+//
+// IT REUSES realRefusal FROM endpoint_refusal_reason_test.go RATHER THAN BUILDING ONE. My first version
+// was a hand-written fmt.Errorf chain around the sentinel, which proves only that errors.Is works on my
+// own construction -- if hostpolicy stopped wrapping the sentinel, or wrapped a different one, that test
+// would keep passing while production stopped being classified. realRefusal calls hostpolicy.Parse and
+// PermitsURL and asserts those premises, so it fails when the real thing changes.
+//
+// The "making request" layer is restclient's, added on any u.do error, and it is here because a
+// classifier that only worked on the unwrapped error would pass a test built without it.
+func auditRefusal(t *testing.T) error {
+	t.Helper()
+	return fmt.Errorf("making request: %w", realRefusal(t))
 }
 
 // TestEndpointRefusalIsDeniedWithNoStatusCode is the correction observability asked for: the #379
@@ -30,7 +37,7 @@ func TestEndpointRefusalIsDeniedWithNoStatusCode(t *testing.T) {
 	h, rec := newAuditTestHandler(t)
 
 	h.emitAudit(context.Background(), auditTestCR(),
-		"https://api.arubacloud.com/v1/servers/srv-1", "POST", 0, refusalError())
+		"https://api.arubacloud.com/v1/servers/srv-1", "POST", 0, auditRefusal(t))
 
 	got := rec.Only(t)
 	attrs := attrMap(audittest.Attributes(got))
@@ -82,7 +89,7 @@ func TestAnOrdinaryFailureIsStillAFailure(t *testing.T) {
 // that is a property of restclient rather than of this package. Asserted here because emitAudit's
 // comment asserts it.
 func TestTheClientReportsNoStatusForARefusal(t *testing.T) {
-	require.Equal(t, 0, externalStatusCode(&restclient.Response{}, refusalError()),
+	require.Equal(t, 0, externalStatusCode(&restclient.Response{}, auditRefusal(t)),
 		"a refusal is not a *StatusError and the client returns an empty Response, so there is no status")
 
 	// Control: the same function DOES report a status when one was really received, so the zero above is
