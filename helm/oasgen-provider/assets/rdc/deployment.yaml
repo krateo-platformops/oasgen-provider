@@ -101,6 +101,20 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # The ServiceAccount this pod runs as, which is the PRINCIPAL the controller names in its
+            # audit records: audit.ControllerActor builds system:serviceaccount:<POD_NAMESPACE>:<this>.
+            # Without it the actor cannot be established and every record is marked
+            # krateo.audit.incomplete=actor -- correct, but an audit trail that cannot say who performed
+            # the write.
+            #
+            # The DOWNWARD API field, not the template's .serviceAccountName value: the downward API
+            # reports what the pod IS RUNNING AS. A pod whose ServiceAccount was defaulted by a webhook,
+            # or changed after the template rendered, would otherwise name an account it does not use --
+            # and a principal that is WRONG is worse in an audit record than one that is absent.
+            - name: POD_SERVICE_ACCOUNT
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.serviceAccountName
           {{- if .Values.rdc.otel.nodeLocalEndpoint }}
           # Node-local OTLP endpoint for the C8 audit trail (#253).
           #

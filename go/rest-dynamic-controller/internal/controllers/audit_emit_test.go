@@ -234,43 +234,52 @@ func TestAuditOmitsMethodWhenNotIssuedByUs(t *testing.T) {
 // its method). An http.Method* constant at a call site is always a guess, because a site that KNOWS the
 // method has callInfo to read it from.
 func TestNoAuditCallSiteInventsAnHTTPMethod(t *testing.T) {
-	src, err := os.ReadFile("restResources.go")
-	require.NoError(t, err, "the file under test must be readable; a skipped check here is not a pass")
-
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "restResources.go", src, 0)
-	require.NoError(t, err)
-
 	var sites int
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "emitAudit" {
-			return true
-		}
-		sites++
+	// BOTH FILES. This read restResources.go alone, and its floor of 10 encoded an inventory that lived
+	// entirely in that file. When the dispatch audit moved into dispatch.go -- because the caller could
+	// not see the method or the status, and was auditing writes that had never been sent -- this test
+	// failed on the floor while the moved site went unchecked. The floor was right to fail: it is the
+	// only thing standing between this check and covering nothing. Widening the scan keeps the floor
+	// true AND brings the moved site back under the method rule, where lowering it to 9 would have
+	// weakened the guard to accommodate a change it correctly detected.
+	for _, fileName := range []string{"restResources.go", "dispatch.go"} {
+		src, err := os.ReadFile(fileName)
+		require.NoError(t, err, "%s must be readable; a skipped check here is not a pass", fileName)
 
-		// emitAudit(ctx, mg, serverURL, httpMethod, statusCode, callErr) -- the method is argument 4.
-		require.GreaterOrEqual(t, len(call.Args), 4, "emitAudit signature changed; this test must be updated rather than deleted")
-		methodArg := call.Args[3]
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, fileName, src, 0)
+		require.NoError(t, err)
 
-		pos := fset.Position(call.Pos())
-		switch a := methodArg.(type) {
-		case *ast.BasicLit:
-			assert.Equal(t, `""`, a.Value,
-				"%s: a literal method at an emitAudit site is a guess; pass \"\" for a delegated write", pos)
-		case *ast.SelectorExpr:
-			// callInfo.Method is the only acceptable selector: it comes from the OAS operation being issued.
-			if ident, ok := a.X.(*ast.Ident); ok && ident.Name == "http" {
-				t.Errorf("%s: emitAudit is passed http.%s, which is a GUESS -- a delegated write must pass \"\" so the field is omitted (#318)",
-					pos, a.Sel.Name)
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
 			}
-		}
-		return true
-	})
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "emitAudit" {
+				return true
+			}
+			sites++
+
+			// emitAudit(ctx, mg, serverURL, httpMethod, statusCode, callErr) -- the method is argument 4.
+			require.GreaterOrEqual(t, len(call.Args), 4, "emitAudit signature changed; this test must be updated rather than deleted")
+			methodArg := call.Args[3]
+
+			pos := fset.Position(call.Pos())
+			switch a := methodArg.(type) {
+			case *ast.BasicLit:
+				assert.Equal(t, `""`, a.Value,
+					"%s: a literal method at an emitAudit site is a guess; pass \"\" for a delegated write", pos)
+			case *ast.SelectorExpr:
+				// callInfo.Method is the only acceptable selector: it comes from the OAS operation being issued.
+				if ident, ok := a.X.(*ast.Ident); ok && ident.Name == "http" {
+					t.Errorf("%s: emitAudit is passed http.%s, which is a GUESS -- a delegated write must pass \"\" so the field is omitted (#318)",
+						pos, a.Sel.Name)
+				}
+			}
+			return true
+		})
+	}
 
 	// Guard against the check silently covering nothing: if emitAudit is renamed or the calls move, zero
 	// sites would pass vacuously. The count is deliberately a floor, not an equality, so adding a legitimate

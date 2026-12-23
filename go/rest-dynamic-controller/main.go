@@ -462,7 +462,7 @@ func main() {
 			"sent to any host except loopback, link-local, multicast and unspecified")
 	}
 
-	handler = restResources.NewHandler(cfg, log, swg, *pluralizer, *prettyJSONDebug, hostPolicyCfg)
+	handler = restResources.NewHandler(cfg, log, swg, *pluralizer, *prettyJSONDebug, hostPolicyCfg, *resourceName)
 	if handler == nil {
 		log.Error(fmt.Errorf("handler is nil"), "Creating handler for controller.")
 		os.Exit(1)
@@ -521,7 +521,15 @@ func main() {
 		// So the lesson is not that the clause was wrong. It is that an unattributed, undated claim in a
 		// comment cannot be defended or refuted when something disagrees with it -- and the fix is a run
 		// anyone can re-check, not stronger wording.
-		h.SetAuditEmitter(audit.New(logglobal.GetLoggerProvider().Logger(auditScopeName)))
+		// DECLARE THE WRITER. Without it e.writer is the zero Writer (""), which matches no case in the
+		// schema: ErrorTypesFor returns nil for any writer it does not know, so Emit DELETES error.type
+		// from every record -- silently, with no error and no marker. observability's v0.28.0 class
+		// instruction cannot land at all until this is set, and the symptom would have been a dashboard
+		// with no data three weeks later rather than a failure here.
+		//
+		// It also makes the schema's Check meaningful for this process: with a writer declared, Check
+		// knows which keys a controller MUST write, which is what audit_conformance_test.go asserts.
+		h.SetAuditEmitter(audit.New(logglobal.GetLoggerProvider().Logger(auditScopeName), restResources.AuditEmitterOptions()...))
 	}
 
 	// Wire the snowplow client used to resolve observeApiRef RESTActions under the controller's own authn
