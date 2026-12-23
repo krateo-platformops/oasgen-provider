@@ -34,16 +34,16 @@ import (
 //
 //	3 MiB (3,145,728)  the apiserver's default request-body limit, Config.MaxRequestBodyBytes in
 //	                   k8s.io/apiserver pkg/server/config.go (read at v0.37.2). It governs EVERY install
-//	                   path, so it is the BINDING ceiling on the path this chart takes. The CRD is 219,152
-//	                   bytes as YAML (141,269 as the compact JSON the request body carries, about 4.5% of it, ~22x headroom): this ledger is a long-horizon guard
+//	                   path, so it is the BINDING ceiling on the path this chart takes. The CRD is 251,239
+//	                   bytes as YAML (160,646 as the compact JSON the request body carries, about 5.1% of it, ~19.6x headroom): this ledger is a long-horizon guard
 //	                   against silent drift, not a guard against an imminent install failure.
 //	256 KiB (262,144)  TotalAnnotationSizeLimitB, k8s.io/apimachinery pkg/api/validation/objectmeta.go
 //	                   (read at v0.30.0 and v0.37.2, same value): the cap on ALL of an object's annotations
 //	                   together. It binds only a path that writes the whole object into an annotation, i.e.
 //	                   CLIENT-SIDE `kubectl apply` (its last-applied-configuration annotation; kubectl's
 //	                   documented behaviour, not checkable from this repo's dependencies). That means a human
-//	                   running `kubectl apply -f` on the CRD by hand: the compact JSON is 141,269 bytes,
-//	                   53.9% of the cap, and the YAML this test counts is larger. A user-facing docs warning
+//	                   running `kubectl apply -f` on the CRD by hand: the compact JSON is 160,646 bytes,
+//	                   61.3% of the cap, and the YAML this test counts is larger. A user-facing docs warning
 //	                   about hand-applying the CRD is wanted (not done here: this change is test-only).
 //
 // Our own install path does NOT go through client-side apply. Measured by the sessions owning it: the
@@ -96,10 +96,13 @@ const (
 // of it the field's doc comment, which carries the example and the warning. It is a JQProgram without the
 // type's two CEL rules -- with them the schema measured 1.001x over the CEL cost budget -- so the rule
 // ledger does not move and the two checks run at generation, in validateConflictNotCreatedBody.)
+// -> 251,239 (issue 1314's verbsDescription[].omitUnchanged: a []string at ONE path, so all but ~40 bytes
+// of the +3,426 is the field's doc comment, which carries the three-condition rule. Measured on the JSON
+// that the caps actually govern the move is +2,564 bytes, 60.3% -> 61.3% of the annotation cap.)
 var wantCRDBytes = map[string]int{
-	crdHelm:    247813,
-	crdOasgen:  247813,
-	crdFixture: 247813,
+	crdHelm:    251239,
+	crdOasgen:  251239,
+	crdFixture: 251239,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.
