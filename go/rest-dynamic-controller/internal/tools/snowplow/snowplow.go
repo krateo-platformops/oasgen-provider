@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // ApiRef identifies the RESTAction to resolve.
@@ -44,9 +46,32 @@ type Client struct {
 // for an unauthenticated snowplow, e.g. in tests).
 func New(server string, token TokenFunc) *Client {
 	return &Client{
-		server:     server,
-		httpClient: &http.Client{Timeout: 60 * time.Second, CheckRedirect: refuseRedirects},
-		token:      token,
+		server: server,
+		httpClient: &http.Client{
+			Timeout:       60 * time.Second,
+			CheckRedirect: refuseRedirects,
+			// A W3C traceparent on the /call request, so a reconcile and snowplow's part of it are one
+			// trace. Same mechanism the vendor REST client already uses (internal/tools/client's
+			// instrumentTransport); a nil base falls back to http.DefaultTransport inside otelhttp, so
+			// this keeps the transport that was in force before.
+			//
+			// WRAPPING THE TRANSPORT IS NOT LINKING THE RECORDS, and the distinction is the point. The
+			// header only carries a usable context when tracing is ENABLED: RDC starts no spans of its
+			// own, the reconcile span comes from unstructured-runtime's TracerProvider, and that is the
+			// OTel no-op while tracing is off -- a non-recording span has an invalid SpanContext and the
+			// propagator injects nothing. Joining the two audit records on ids is a separate design that
+			// observability and snowplow own; it does not rest on traces.
+			//
+			// SAMPLING IS THE OPERATOR'S, DELIBERATELY. snowplow's sampler follows this flag, so
+			// OTEL_TRACES_SAMPLER below 1.0 drops snowplow's span for the call along with ours. Forcing
+			// AlwaysSample here would guarantee their span and silently void a standard OTel environment
+			// variable, which observability and snowplow both ruled against: someone who asks for fewer
+			// traces means it, and consistency across both programs is what the variable is for. It is
+			// documented in the release note instead. Audit records are unaffected either way -- they are
+			// written regardless of sampling.
+			Transport: otelhttp.NewTransport(nil),
+		},
+		token: token,
 	}
 }
 
