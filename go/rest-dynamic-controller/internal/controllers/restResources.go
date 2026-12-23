@@ -245,8 +245,17 @@ func externalStatusCode(resp *restclient.Response, callErr error) int {
 // was filed as a vendor defect before the method was checked. We encoded the same assumption; we only
 // reported it rather than sending it.
 func (h *handler) emitAudit(ctx context.Context, mg *unstructured.Unstructured, serverURL, httpMethod string, statusCode int, callErr error) {
+	h.auditEmitter.Emit(ctx, h.auditEvent(mg, serverURL, httpMethod, statusCode, callErr))
+}
+
+// auditEvent builds the record emitAudit sends. It is split out so a test can assert the EVENT rather
+// than rebuild it: audittest.AssertNothingLeftOut compares the keys an Event's fields ask for against
+// the record, and it needs the Event. A test that constructed its own copy of this literal would assert
+// the shape of that copy -- the same reason AuditEmitterOptions() exists for the emitter's construction.
+func (h *handler) auditEvent(mg *unstructured.Unstructured, serverURL, httpMethod string, statusCode int, callErr error) audit.Event {
 	outcome := audit.OutcomeSuccess
 	msg := "external write succeeded"
+	denialReason := ""
 	switch {
 	case errors.Is(callErr, hostpolicy.ErrEndpointNotPermitted):
 		// DENIED, NOT FAILED. The #379 endpoint policy refuses the request before it leaves this process:
@@ -266,9 +275,18 @@ func (h *handler) emitAudit(ctx context.Context, mg *unstructured.Unstructured, 
 		// the 3xx response -- restclient discards it. Asserted, not assumed, in
 		// TestEndpointRefusalIsDeniedWithNoStatusCode.
 		//
-		// NO DENIAL REASON YET. audit v0.29.0 adds DenialReasonEndpointNotAllowed for this writer; until
-		// that final version is pinned, the record is denied with no reason, which the schema permits.
+		// THE REASON SAYS WHICH RULE. "denied" alone tells an operator a rule of ours refused the call but
+		// not which one, and the remedies are in different files: endpoint_not_allowed means the host is
+		// not on the operator's permitted list, so the fix is the allowlist or the document, not a
+		// credential and not the vendor. v0.29.0 declares this value for the controller writer precisely
+		// so a consumer can route on it without parsing the message.
+		//
+		// AND DELIBERATELY NO error.type. A refusal by this process is not an error class: v0.28.0's
+		// table gives the "a rule of ours forbids it and nothing was sent" row no class at all, and Check
+		// reports error.type on a denied record as unexpected. TestEndpointRefusalIsDeniedWithNoStatusCode
+		// asserts its absence, so the error-class work cannot quietly attach one here.
 		outcome = audit.OutcomeDenied
+		denialReason = audit.DenialReasonEndpointNotAllowed
 		msg = "external write denied by the endpoint policy: " + restclient.StripURL(callErr).Error()
 	case callErr != nil:
 		outcome = audit.OutcomeFailure
@@ -276,7 +294,7 @@ func (h *handler) emitAudit(ctx context.Context, mg *unstructured.Unstructured, 
 	}
 
 	gvk := mg.GroupVersionKind()
-	h.auditEmitter.Emit(ctx, audit.Event{
+	return audit.Event{
 		Message: msg,
 		// Option B's join key: uid plus the generation the reconcile acted on. snowplow audits the
 		// apiserver write that created the CR; these two fields are what let that record and this one be
@@ -328,7 +346,10 @@ func (h *handler) emitAudit(ctx context.Context, mg *unstructured.Unstructured, 
 		Verb:       strings.ToLower(httpMethod),
 		StatusCode: statusCode,
 		Outcome:    outcome,
-	})
+		// Empty on every outcome but denied, and Emit omits an empty value. A reason on a success or a
+		// failure is reported `unexpected`, so this must stay keyed to the outcome and not to the error.
+		DenialReason: denialReason,
+	}
 }
 
 // SetAuditEmitter wires the C8 audit emitter. A nil emitter is kept as nil rather than replaced with a

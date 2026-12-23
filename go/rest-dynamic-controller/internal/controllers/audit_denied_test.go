@@ -35,9 +35,9 @@ func auditRefusal(t *testing.T) error {
 // consumer counting failures could not previously tell them apart.
 func TestEndpointRefusalIsDeniedWithNoStatusCode(t *testing.T) {
 	h, rec := newAuditTestHandler(t)
+	mg, serverURL, refusal := auditTestCR(), "https://api.arubacloud.com/v1/servers/srv-1", auditRefusal(t)
 
-	h.emitAudit(context.Background(), auditTestCR(),
-		"https://api.arubacloud.com/v1/servers/srv-1", "POST", 0, auditRefusal(t))
+	h.emitAudit(context.Background(), mg, serverURL, "POST", 0, refusal)
 
 	got := rec.Only(t)
 	attrs := attrMap(audittest.Attributes(got))
@@ -54,15 +54,25 @@ func TestEndpointRefusalIsDeniedWithNoStatusCode(t *testing.T) {
 	assert.NotContains(t, attrs, "error.type",
 		"denied is not an error class; the request was refused by policy")
 
-	// No reason until audit v0.29.0's DenialReasonEndpointNotAllowed is pinned.
-	assert.NotContains(t, attrs, "krateo.audit.denial_reason")
+	// WHICH RULE REFUSED IT. "denied" alone does not tell an operator where to go; this value does, and
+	// a consumer routes on it without parsing the message.
+	assert.Equal(t, audit.DenialReasonEndpointNotAllowed, attrs["krateo.audit.denial_reason"],
+		"the endpoint policy's refusal must name itself, or denied is indistinguishable from any other "+
+			"rule of ours")
 
-	// THE CHECK I OWED OBSERVABILITY RATHER THAN TAKING ON TRUST. The schema's docstring says
-	// denial_reason "may" say why, which reads as optional -- but a reading is not a verification, and
-	// if a denied controller record required a reason, every refusal would be emitting a non-conformant
-	// record. This answers it the authoritative way.
 	audittest.AssertConformant(t, audit.WriterController, got,
 		audittest.AllowIncomplete("krateo.audit.preview"))
+
+	// NOTHING THE EVENT ASKED FOR WAS DROPPED. AssertConformant cannot see a key that was never
+	// written: it checks what IS in the record, so a field we set that Emit silently refused -- wrong
+	// writer, wrong action, a value the outcome does not allow -- passes it. v0.29.0 added this check
+	// for exactly that blind spot, and a denial is where it earns its place, because the keys allowed
+	// on a denied record are a narrower set than on a failure.
+	//
+	// preview is the one deliberate omission, for the reason recorded in the shape table: a generated
+	// controller gets no cluster-wide right to read the objects it would need to build one.
+	audittest.AssertNothingLeftOut(t, h.auditEvent(mg, serverURL, "POST", 0, refusal), got,
+		audittest.AllowOmitted("krateo.audit.preview"))
 }
 
 // TestAnOrdinaryFailureIsStillAFailure is the control. Without it the denied case cannot be read: a
