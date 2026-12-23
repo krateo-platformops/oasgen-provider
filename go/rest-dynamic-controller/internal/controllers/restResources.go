@@ -245,14 +245,40 @@ func externalStatusCode(resp *restclient.Response, callErr error) int {
 // was filed as a vendor defect before the method was checked. We encoded the same assumption; we only
 // reported it rather than sending it.
 func (h *handler) emitAudit(ctx context.Context, mg *unstructured.Unstructured, serverURL, httpMethod string, statusCode int, callErr error) {
-	h.auditEmitter.Emit(ctx, h.auditEvent(mg, serverURL, httpMethod, statusCode, callErr))
+	h.auditEmitter.Emit(ctx, h.auditEvent(mg, serverURL, httpMethod, statusCode, callErr, nil))
+}
+
+// emitDelegatedAudit records a write this controller DELEGATED to a snowplow RESTAction.
+//
+// IT TAKES NO METHOD AND NO STATUS CODE, AND THAT IS THE POINT. The six delegated sites used to call
+// emitAudit with the literal "" and the literal 0, which encoded "we do not know these" as a pair of
+// zero values a reader had to recognise -- and which #318 had to repair once already, when they passed
+// an INVENTED http.MethodPost/Put/Delete beside the honest 0. A separate function makes the ignorance
+// structural: there is no parameter to fill in wrongly, so no census, comment or reviewer has to
+// notice that a delegated site started claiming a verb. The compiler refuses it.
+//
+// THE RESTACTION NAME IS WHAT MAKES THE RECORD COMPLETE, not a decoration. For WriterController the
+// audit schema declares krateo.audit.verb as {Level: LevelRequired, Markable: true, NotWhen:
+// CondRESTActionCalled}, and CondRESTActionCalled is simply krateo.restaction.name being present
+// (schema_gen.go:3337 and 2100-2105 at audit 3fbe398). So naming the RESTAction is literally what
+// retires the verb requirement for these records -- which is why setting the name and dropping the
+// allowIncomplete exemption for krateo.audit.verb belong in ONE change: either alone leaves the
+// records either incomplete or unverifiable.
+//
+// THE STAGE IS DELIBERATELY NOT SET. krateo.restaction.stage is not_applicable for this writer, so
+// Check would refuse it outright (agreed with observability, 2026-12-23), and the only stage-shaped
+// value this controller holds is snowplow.Resolve's failedStages -- the stages that FAILED, possibly
+// several, and only on a failure. That is not "the stage that performed the action", and writing it
+// there would repeat #318's mistake in a new field.
+func (h *handler) emitDelegatedAudit(ctx context.Context, mg *unstructured.Unstructured, serverURL string, ref *getter.ApiRef, callErr error) {
+	h.auditEmitter.Emit(ctx, h.auditEvent(mg, serverURL, "", 0, callErr, ref))
 }
 
 // auditEvent builds the record emitAudit sends. It is split out so a test can assert the EVENT rather
 // than rebuild it: audittest.AssertNothingLeftOut compares the keys an Event's fields ask for against
 // the record, and it needs the Event. A test that constructed its own copy of this literal would assert
 // the shape of that copy -- the same reason AuditEmitterOptions() exists for the emitter's construction.
-func (h *handler) auditEvent(mg *unstructured.Unstructured, serverURL, httpMethod string, statusCode int, callErr error) audit.Event {
+func (h *handler) auditEvent(mg *unstructured.Unstructured, serverURL, httpMethod string, statusCode int, callErr error, ref *getter.ApiRef) audit.Event {
 	outcome := audit.OutcomeSuccess
 	msg := "external write succeeded"
 	denialReason := ""
@@ -294,7 +320,7 @@ func (h *handler) auditEvent(mg *unstructured.Unstructured, serverURL, httpMetho
 	}
 
 	gvk := mg.GroupVersionKind()
-	return audit.Event{
+	ev := audit.Event{
 		Message: msg,
 		// Option B's join key: uid plus the generation the reconcile acted on. snowplow audits the
 		// apiserver write that created the CR; these two fields are what let that record and this one be
@@ -350,6 +376,16 @@ func (h *handler) auditEvent(mg *unstructured.Unstructured, serverURL, httpMetho
 		// failure is reported `unexpected`, so this must stay keyed to the outcome and not to the error.
 		DenialReason: denialReason,
 	}
+
+	// WHICH RESTACTION THIS WRITE WAS DELEGATED TO. Set only for a delegated write, where it is the
+	// field that retires the verb requirement (see emitDelegatedAudit). A native write leaves it unset:
+	// no RESTAction was involved, and Emit omits an empty value.
+	if ref != nil {
+		ev.RESTActionNamespace = ref.Namespace
+		ev.RESTActionName = ref.Name
+	}
+
+	return ev
 }
 
 // SetAuditEmitter wires the C8 audit emitter. A nil emitter is kept as nil rather than replaced with a
@@ -1994,10 +2030,10 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 			log.Error(err, "Creating via RESTAction")
 			h.eventRecorder.Event(mg, event.Warning(reasonCreated, "Create", err))
 			// statusCode 0: delegated, so the vendor's status is snowplow's to report, not ours.
-			h.emitAudit(ctx, mg, cli.ServerURL(), "", 0, err)
+			h.emitDelegatedAudit(ctx, mg, cli.ServerURL(), ref, err)
 			return controller.CreateResult{Requested: true}, err
 		}
-		h.emitAudit(ctx, mg, cli.ServerURL(), "", 0, nil)
+		h.emitDelegatedAudit(ctx, mg, cli.ServerURL(), ref, nil)
 		if err := unstructuredtools.SetConditions(mg, condition.Creating()); err != nil {
 			return controller.CreateResult{Requested: true}, err
 		}
@@ -2473,10 +2509,10 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		if err := h.mutateViaRestAction(ctx, mg, ref, clientInfo.Resource.Identifiers, "update", log); err != nil {
 			log.Error(err, "Updating via RESTAction")
 			h.eventRecorder.Event(mg, event.Warning(reasonUpdated, "Update", err))
-			h.emitAudit(ctx, mg, cli.ServerURL(), "", 0, err)
+			h.emitDelegatedAudit(ctx, mg, cli.ServerURL(), ref, err)
 			return err
 		}
-		h.emitAudit(ctx, mg, cli.ServerURL(), "", 0, nil)
+		h.emitDelegatedAudit(ctx, mg, cli.ServerURL(), ref, nil)
 		// UPDATING, NOT AVAILABLE (#1282). The RESTAction was REQUESTED, not confirmed. snowplow answers
 		// 200 even when a stage failed -- which is why mutateViaRestAction only WARNS on failedStages and
 		// leaves the outcome to the next observe -- and the post-write confirmation that actually decides
@@ -2921,10 +2957,10 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 		if err := h.mutateViaRestAction(ctx, mg, ref, clientInfo.Resource.Identifiers, "delete", log); err != nil {
 			log.Error(err, "Deleting via RESTAction")
 			h.eventRecorder.Event(mg, event.Warning(reasonDeleted, "Delete", err))
-			h.emitAudit(ctx, mg, cli.ServerURL(), "", 0, err)
+			h.emitDelegatedAudit(ctx, mg, cli.ServerURL(), ref, err)
 			return err
 		}
-		h.emitAudit(ctx, mg, cli.ServerURL(), "", 0, nil)
+		h.emitDelegatedAudit(ctx, mg, cli.ServerURL(), ref, nil)
 		// One arbiter for every delete path (see resolveDeleteOutcome). The RESTAction reported success,
 		// so deleteErr is nil: an unverifiable resource falls back to trusting that result, as before.
 		if outcome := h.resolveDeleteOutcome(ctx, cs, clientInfo, mg, nil, log); outcome != nil {

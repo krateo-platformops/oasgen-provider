@@ -12,6 +12,7 @@ import (
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
+	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
@@ -38,8 +39,8 @@ type auditSite struct {
 	file            string
 	fn              string // enclosing function
 	ordinal         int    // which emitAudit call within that function, in source order
-	methodLiteral   bool   // argument 4 is the literal "" -> a delegated write, which has no method
-	errIsNilLiteral bool   // argument 6 is the literal nil -> this site can only ever report success
+	delegated       bool   // the site calls emitDelegatedAudit, whose signature HAS no method or status
+	errIsNilLiteral bool   // the error argument is the literal nil -> this site can only ever report success
 	errIdent        string
 }
 
@@ -55,14 +56,25 @@ func (s auditSite) key() string { return fmt.Sprintf("%s:%s#%d", s.file, s.fn, s
 // nothing exercised. It turned out to be emitting records for writes that had never been sent at all.
 //
 // So the table now declares the two argument forms, and TestEveryEmitAuditCallSiteIsCovered reads them
-// back out of the AST. A site whose method argument stops being "" moves from delegated to native and
-// fails here until the table says so.
+// back out of the AST. A site that changes between emitDelegatedAudit and emitAudit has moved from
+// delegated to native and fails here until the table says so.
+//
+// ONE HALF OF THIS IS NOW THE COMPILER'S. observability asked whether the census also fails when a site
+// passes other arguments than its shape declares. It checked the method argument and the error argument
+// and NOT the status code, so a delegated site that kept "" while starting to pass a real status code
+// would have passed. Rather than pin a third argument, the delegated sites now call emitDelegatedAudit,
+// which takes neither a method nor a status code -- so the wrong value cannot be written at all, and
+// what is left for the census is WHICH emitter each site calls.
 var auditCallSiteShapes = []struct {
 	name       string
 	sites      []auditSite
 	method     string
 	statusCode int
 	callErr    error
+	// ref is set exactly on the delegated shapes and is what the record's krateo.restaction.name comes
+	// from. It is also what retires the verb requirement, so a delegated shape with a nil ref would fail
+	// on krateo.audit.verb rather than silently losing the field.
+	ref *getter.ApiRef
 	// allowIncomplete are the keys this shape cannot establish, each with the reason recorded next to
 	// it. An exemption without its reason is the thing that rots.
 	allowIncomplete []string
@@ -73,28 +85,34 @@ var auditCallSiteShapes = []struct {
 		// TestEveryEmitAuditCallSiteIsCovered verifies against the AST rather than taking on trust.
 		name: "delegated write failed",
 		sites: []auditSite{
-			{file: "restResources.go", fn: "CreateWithResult", ordinal: 0, methodLiteral: true, errIdent: "err"},
-			{file: "restResources.go", fn: "Update", ordinal: 0, methodLiteral: true, errIdent: "err"},
-			{file: "restResources.go", fn: "Delete", ordinal: 0, methodLiteral: true, errIdent: "err"},
+			{file: "restResources.go", fn: "CreateWithResult", ordinal: 0, delegated: true, errIdent: "err"},
+			{file: "restResources.go", fn: "Update", ordinal: 0, delegated: true, errIdent: "err"},
+			{file: "restResources.go", fn: "Delete", ordinal: 0, delegated: true, errIdent: "err"},
 		},
 		method:     "",
 		statusCode: 0,
 		callErr:    errors.New("resolving update RESTAction demo-system/ra-1: snowplow returned 422: {}"),
-		// The write is sent by snowplow, possibly as several requests with different methods; this
-		// controller does not know them, and snowplow records each one itself.
-		allowIncomplete: []string{"krateo.audit.verb", "krateo.audit.preview"},
+		ref:        &getter.ApiRef{Namespace: auditTestNamespace, Name: "ra-1"},
+		// NO krateo.audit.verb EXEMPTION ANY MORE, and that is the point of naming the RESTAction: the
+		// schema requires the verb for this writer NotWhen krateo.restaction.name is present, so a record
+		// naming the RESTAction is complete without one. The write is still sent by snowplow, possibly as
+		// several requests with different methods this controller never sees, and snowplow records each
+		// itself -- what changed is that the record now says WHICH RESTAction, instead of being marked
+		// incomplete and exempted.
+		allowIncomplete: []string{"krateo.audit.preview"},
 	},
 	{
 		name: "delegated write succeeded",
 		sites: []auditSite{
-			{file: "restResources.go", fn: "CreateWithResult", ordinal: 1, methodLiteral: true, errIsNilLiteral: true},
-			{file: "restResources.go", fn: "Update", ordinal: 1, methodLiteral: true, errIsNilLiteral: true},
-			{file: "restResources.go", fn: "Delete", ordinal: 1, methodLiteral: true, errIsNilLiteral: true},
+			{file: "restResources.go", fn: "CreateWithResult", ordinal: 1, delegated: true, errIsNilLiteral: true},
+			{file: "restResources.go", fn: "Update", ordinal: 1, delegated: true, errIsNilLiteral: true},
+			{file: "restResources.go", fn: "Delete", ordinal: 1, delegated: true, errIsNilLiteral: true},
 		},
 		method:          "",
 		statusCode:      0,
 		callErr:         nil,
-		allowIncomplete: []string{"krateo.audit.verb", "krateo.audit.preview"},
+		ref:             &getter.ApiRef{Namespace: auditTestNamespace, Name: "ra-1"},
+		allowIncomplete: []string{"krateo.audit.preview"},
 	},
 	{
 		// Calls this controller issues itself, including the dispatch: a real method and a real status.
@@ -160,9 +178,17 @@ func TestEveryAuditRecordConformsToTheControllerSchema(t *testing.T) {
 		t.Run(shape.name, func(t *testing.T) {
 			h, rec := newAuditTestHandler(t)
 
-			h.emitAudit(context.Background(), auditTestCR(),
-				"https://api.arubacloud.com/v1/servers/srv-1",
-				shape.method, shape.statusCode, shape.callErr)
+			// THROUGH THE REAL EMITTER FOR THIS SHAPE. A delegated shape must go through
+			// emitDelegatedAudit or its record would carry no krateo.restaction.name -- and the verb
+			// exemption has just been removed, so it would fail, for the wrong reason.
+			if shape.ref != nil {
+				h.emitDelegatedAudit(context.Background(), auditTestCR(),
+					"https://api.arubacloud.com/v1/servers/srv-1", shape.ref, shape.callErr)
+			} else {
+				h.emitAudit(context.Background(), auditTestCR(),
+					"https://api.arubacloud.com/v1/servers/srv-1",
+					shape.method, shape.statusCode, shape.callErr)
+			}
 
 			got := rec.Only(t)
 
@@ -282,12 +308,12 @@ func TestEveryEmitAuditCallSiteIsCovered(t *testing.T) {
 		if !assert.True(t, ok, "emitAudit call site at %s is in no shape in auditCallSiteShapes", key) {
 			continue
 		}
-		assert.Equal(t, want.methodLiteral, actual.methodLiteral,
-			`%s: argument 4 changed between the literal "" (a delegated write) and an expression (a native one); `+
-				"the site has moved between shapes and the table must say so", key)
+		assert.Equal(t, want.delegated, actual.delegated,
+			"%s: the site changed between emitDelegatedAudit (a delegated write) and emitAudit (a native "+
+				"one); it has moved between shapes and the table must say so", key)
 		assert.Equal(t, want.errIsNilLiteral, actual.errIsNilLiteral,
-			"%s: argument 6 changed between the literal nil and a variable; a variable can be nil, so the "+
-				"site emits SUCCESS records too and needs a success shape", key)
+			"%s: the error argument changed between the literal nil and a variable; a variable can be nil, "+
+				"so the site emits SUCCESS records too and needs a success shape", key)
 
 		// A site passing a VARIABLE error reports whichever outcome the variable holds. It may be filed
 		// under one outcome only when the variable cannot be nil there, which is true exactly when the
@@ -309,7 +335,7 @@ func TestEveryEmitAuditCallSiteIsCovered(t *testing.T) {
 
 // scannedSite is what the AST establishes about one call.
 type scannedSite struct {
-	methodLiteral   bool
+	delegated       bool
 	errIsNilLiteral bool
 	errIdent        string
 	guardedNonNil   bool
@@ -369,15 +395,33 @@ func emitAuditCallSites(t *testing.T) map[string]scannedSite {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "emitAudit" || len(call.Args) < 6 {
+				if !ok {
 					return true
 				}
 
-				s := scannedSite{}
-				if lit, ok := call.Args[3].(*ast.BasicLit); ok && lit.Value == `""` {
-					s.methodLiteral = true
+				// THE TWO EMITTERS, and where the error sits in each. emitDelegatedAudit takes no method
+				// and no status code, so its signature is shorter -- which is why the census no longer has
+				// to check those arguments at all: a delegated site cannot pass them.
+				//
+				// THE ORDINAL COUNTS BOTH, in source order, so the keys in the table are unchanged by the
+				// split: Create's sites stay #0 and #1 delegated and #2 native.
+				var errArg int
+				switch sel.Sel.Name {
+				case "emitAudit":
+					errArg = 5
+				case "emitDelegatedAudit":
+					errArg = 4
+				default:
+					return true
 				}
-				switch a := call.Args[5].(type) {
+				// EXACTLY, not "at least": a changed arity means the signature moved and every index
+				// below is a guess. Failing the census is the right answer, not scanning on regardless.
+				if len(call.Args) != errArg+1 {
+					return true
+				}
+
+				s := scannedSite{delegated: sel.Sel.Name == "emitDelegatedAudit"}
+				switch a := call.Args[errArg].(type) {
 				case *ast.Ident:
 					if a.Name == "nil" {
 						s.errIsNilLiteral = true
