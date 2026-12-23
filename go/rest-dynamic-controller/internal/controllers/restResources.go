@@ -2635,11 +2635,56 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		}
 	}
 
+	// A PENDING UPDATE HAS NOT LANDED, SO ITS BODY IS NOT THE RESOURCE (#506). The trigger response of
+	// an accepted-but-unfinished update describes the OPERATION -- typically {id, status, url}, where
+	// `id` is the operation's, not the resource's. Clearing status and repopulating from it therefore
+	// replaces the resource's identity with a description of the work being done to it.
+	//
+	// WHY THAT ENDS IN A DUPLICATE, measured on a stub vendor at 1.20.0, 4 of 4 accepted-then-failed
+	// renames: status.id is dropped here and nothing puts it back (a responseTransform that keeps the
+	// operation's id out of status.id leaves it absent; one that maps it in is worse, since `get` then
+	// 404s against a well-formed operation id). The operation reports failure, Observe has no id, and
+	// falls back to findby -- on the NEW name, while the vendor still holds the OLD one, because the
+	// rename never landed. The findby is thus structurally guaranteed to miss: it keys on exactly the
+	// field the update was changing. "Not found" is read as "does not exist" and a SECOND resource is
+	// created, leaving the original at the vendor, unmanaged, with nothing on the CR saying so.
+	//
+	// THE SAME BRANCH WAS ALREADY FIXED ONCE, for a different field. #667 kept
+	// status.resolvedResolversDigest out of what clearStatusFields touches, and wrote down why:
+	// "the branch that was missed is the one that only occurs when an update is SLOW -- so the rotation
+	// was retired by the act of being slow, and slowness is a vendor property, not a code path anyone
+	// here controls". The identifier sits next to that digest and never got the same treatment. Hence
+	// the guard here rather than another entry in controllerOwnedStatusKeys: this is not about which
+	// keys are the controller's own, it is that a pending response is not a description of the resource
+	// at all, so NOTHING should be projected from it.
+	//
+	// MODEL A (BLOCKING) IS COVERED TOO, and not in the way a first reading suggests. driveAsync returns
+	// the TRIGGER response unchanged (async_handler.go: `return triggerResp, nil`) unless postGet is set,
+	// in which case it returns the re-read resource. So:
+	//
+	//   - blocking, postGet false -> `response` is still the 202 and still the operation's body, so
+	//     projecting it was wrong here in exactly the way it is wrong for requeue. The guard now keeps
+	//     the known identity instead of overwriting it with an operation id. This is a FIX for blocking
+	//     kinds, not merely a carve-out for requeue ones.
+	//   - blocking, postGet true -> the response is the GET's, status 200, IsPending false: projection
+	//     happens as before, which is right, because that body really is the resource.
+	//
+	// A test arm covers each, because the difference is invisible in the call here and lives two files
+	// away in a branch of driveAsync.
+	pendingUpdate := asyncRequeued || response.IsPending()
+
 	// Clear status before populating with new values, unless the response has empty body.
 	// If response body is empty (e.g., 204 responses), we keep the existing status
 	// since the API indicates success without returning data (edge case).
 	var statusBody map[string]interface{}
-	if response.ResponseBody != nil {
+	if pendingUpdate {
+		// Keeping the existing status is what the empty-body branch below already does; a pending
+		// update wants the same treatment, not new machinery. The operation handle itself is safe
+		// either way -- recordAsyncOperation persists it in ANNOTATIONS, which status writes never
+		// touch -- so polling still finds it and Observe still settles the operation.
+		log.Debug("Update is pending, keeping existing status until the operation settles",
+			"kind", mg.GetKind(), "asyncRequeued", asyncRequeued)
+	} else if response.ResponseBody != nil {
 		clearStatusFields(mg)
 		log.Debug("Cleared status before populating with update response", "kind", mg.GetKind())
 
@@ -2668,7 +2713,11 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 
 	// Set condition for pending responses to indicate async update operation in progress. A Model B
 	// (requeue) operation is always pending on update — its handle was recorded and Observe will poll it.
-	if response.IsPending() || asyncRequeued {
+	//
+	// The SAME `pendingUpdate` the status guard above uses, deliberately: these two sites must agree on
+	// what "pending" means, and when the rule lived twice in the source they could be changed apart.
+	// That is the defect one level up that controllerOwnedStatusKeys was also written to settle.
+	if pendingUpdate {
 		log.Debug("External resource update is pending", "kind", mg.GetKind())
 		err = unstructuredtools.SetConditions(mg, customcondition.Pending())
 		if err != nil {
