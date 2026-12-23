@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -27,6 +28,15 @@ type MockServer struct {
 	pending   map[string]*Resource // Resources in pending state for async operations
 	mutex     sync.RWMutex
 	port      int
+	// advertiseBase is the base URL this server puts in headers that point back at itself, such as
+	// Operation-Location. It is NOT cosmetic, and it is not the listen address.
+	//
+	// It used to be a hardcoded localhost URL carrying the fixed port. In a cluster that header names
+	// the CALLER's own localhost, so a controller that follows Operation-Location rather than a poll
+	// path declared in its RestDefinition polls itself and sees an operation that never progresses --
+	// which is indistinguishable from the async bug this fixture exists to reproduce. A fixture whose
+	// failure mode mimics its subject is worse than no fixture.
+	advertiseBase string
 
 	// Test configuration flags
 	simulateErrors  bool
@@ -111,13 +121,20 @@ type WorkflowRun struct {
 	Outputs map[string]string `json:"outputs,omitempty"`
 }
 
-func NewMockServer(port int) *MockServer {
+// NewMockServer builds the fixture. advertiseBase may be empty, in which case it falls back to
+// http://localhost:<port> -- the previous hardcoded behaviour, which is right for a run on the same
+// host as the controller and wrong everywhere else.
+func NewMockServer(port int, advertiseBase string) *MockServer {
+	if advertiseBase == "" {
+		advertiseBase = fmt.Sprintf("http://localhost:%d", port)
+	}
 	return &MockServer{
 		resources:               make(map[string]*Resource),
 		pending:                 make(map[string]*Resource),
 		operationPolls:          make(map[string]int),
 		asyncPollsBeforeSuccess: 2,
 		port:                    port,
+		advertiseBase:           strings.TrimSuffix(advertiseBase, "/"),
 	}
 }
 
@@ -528,7 +545,7 @@ func (ms *MockServer) asyncCreateResource(w http.ResponseWriter, r *http.Request
 	log.Printf("ASYNC create: id=%s operation=%s (202, no resource body)", resource.ID, opID)
 	w.Header().Set("Content-Type", "application/json")
 	// Operation-Location as well as the body handle, so a definition can read the handle from either.
-	w.Header().Set("Operation-Location", "http://localhost:30007/operations/"+opID)
+	w.Header().Set("Operation-Location", ms.advertiseBase+"/operations/"+opID)
 	w.WriteHeader(http.StatusAccepted)
 	// The handle AND the resource's id. Real async APIs do this -- the create knows what it allocated even
 	// though it has not finished provisioning it -- and it is what makes a postGet keyed by a
@@ -1090,8 +1107,17 @@ func (ms *MockServer) Start() error {
 }
 
 func main() {
-	port := 30007
-	server := NewMockServer(port)
+	// PARAMETERISED, because a fixture pinned to one port and one hostname can only be used where it was
+	// written. Both default to what was previously hardcoded, so an existing invocation is unchanged.
+	port := flag.Int("port", 30007, "TCP port to listen on.")
+	advertiseBase := flag.String("advertise-base", "",
+		"Base URL this server names in headers that point back at itself (Operation-Location). "+
+			"Defaults to http://localhost:<port>. Set it to the address CLIENTS reach the server at -- in "+
+			"a cluster that is the Service name, not localhost, or a client following Operation-Location "+
+			"will poll itself.")
+	flag.Parse()
+
+	server := NewMockServer(*port, *advertiseBase)
 
 	log.Fatal(server.Start())
 }
