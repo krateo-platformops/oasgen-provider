@@ -22,9 +22,9 @@ default), which pins both charts. Standalone:
 ```sh
 # The RestDefinition CRD first, then the provider:
 helm install oasgen-provider-crds oci://ghcr.io/krateo-platformops/charts/oasgen-provider-crds \
-  --version 1.20.0
+  --version 1.21.0
 helm install oasgen-provider oci://ghcr.io/krateo-platformops/charts/oasgen-provider \
-  --version 1.20.0 --namespace krateo-system --create-namespace
+  --version 1.21.0 --namespace krateo-system --create-namespace
 ```
 
 <!-- THE PIN ABOVE IS BUMPED IN THE `docs(log): cut the X.Y.Z section` PR, which is the last one merged
@@ -58,7 +58,7 @@ See [docs/configuration.md](docs/configuration.md). Most used:
 
 | Setting | Default | Effect |
 |---|---|---|
-| `rdc.image.tag` | `0.19.0` | The rest-dynamic-controller image every generated controller runs — a hand-maintained joint-contract pin, not auto-tracked. |
+| `rdc.image.tag` | `""` | The rest-dynamic-controller image every generated controller runs. Empty means the chart's `appVersion`, so it tracks the release automatically; set it only to run a different RDC on purpose. |
 | `env.OASGEN_PROVIDER_MAX_RECONCILE_RATE` | `1` | Concurrent RestDefinition reconciles (chart ConfigMap; binary default is 3). |
 | `global.imageRegistry` | `""` | One registry override for both the provider and RDC images (mirror / air-gapped installs). |
 
