@@ -71,7 +71,7 @@ func TestEndpointRefusalIsDeniedWithNoStatusCode(t *testing.T) {
 	//
 	// preview is the one deliberate omission, for the reason recorded in the shape table: a generated
 	// controller gets no cluster-wide right to read the objects it would need to build one.
-	audittest.AssertNothingLeftOut(t, h.auditEvent(mg, serverURL, "POST", 0, refusal), got,
+	audittest.AssertNothingLeftOut(t, h.auditEvent(mg, serverURL, "POST", 0, refusal, nil), got,
 		audittest.AllowOmitted("krateo.audit.preview"))
 }
 
