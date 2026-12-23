@@ -36,6 +36,25 @@
 // ones the vendor never reports. So agreement requires the key to be PRESENT in the remote, tested
 // separately from the comparison. An explicit null is correctly a difference, not an absence.
 //
+// HOW STALE THE RECORD CAN GET, measured by reading the paths rather than assumed. Observe refreshes the
+// set only when it reaches the drift comparison, and it does NOT reach it while a Model B (requeue) async
+// operation is in flight: driveAsyncRequeue returns handled and Observe returns with it, by design, to stay
+// pending until the operation terminates. So the recorded set can describe the resource as it was BEFORE an
+// operation that is still running.
+//
+// THE BOUND IS THE PENDING WINDOW PLUS ONE OBSERVE, and it is self-correcting in the direction that matters.
+// Both terminal outcomes clear the handle -- success at async.OutcomeSucceeded, failure at
+// async.OutcomeFailed -- so the next observe falls through to the comparison and recomputes the set against
+// a fresh body. A field the vendor stopped agreeing with during a failed operation is therefore dropped from
+// the set at that observe and carried by the next update.
+//
+// WHAT THAT COSTS IN THE WORST CASE: an update issued inside the pending window (a spec edit reaches Update
+// without an Observe) may omit a field whose agreement predates an operation that then failed, delaying
+// that field's repair by one poll. It does not hide the divergence -- the comparison that refreshes the set
+// is the same one that reports the drift, so the resource is not Ready with the field named. Nothing here
+// can make the window shorter: the alternative is re-reading the vendor from Update, which is the per-update
+// request this design exists to avoid.
+//
 // NO VALUES ARE RECORDED, only field names -- names a reader can already see in the CRD and in the spec.
 // The same rule the drift signature and the applied-spec digests follow, for the same reason (#598).
 package restResources
