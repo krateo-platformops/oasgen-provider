@@ -71,8 +71,21 @@ ARG BUILD_VERSION
 # which would pass every check here and ship an amd64 binary inside the arm64 manifest entry.
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build -a \
-      -ldflags="-s -w -X 'main.Build=${BUILD_VERSION}'" -o /bin/controller ./main.go
+# TWO ASSERTIONS AROUND THE BUILD, because the failure they catch SHIPS instead of failing.
+# If TARGETARCH is empty -- the ARG declared outside this stage, or above its FROM -- go build falls
+# back to the BUILDER's architecture and SUCCEEDS, putting an amd64 binary inside the arm64 entry of
+# the manifest list with every CI check green. `strip` failing was loud; this is silent.
+#   1. ${TARGETARCH:?...} stops the build when the ARG never arrived.
+#   2. `go version -m` reads GOARCH back out of the FINISHED binary. It only parses the file, so it
+#      works on a foreign-architecture one, and -s -w does not remove the build-info section it reads
+#      (unlike an external `strip`, which is one more reason that is gone).
+# The expansions are the SHELL's, not Docker's: RUN is not on the Dockerfile reference's
+# environment-replacement list, and the `$((i*5))` in the retry loop above already relies on this.
+# Suggested by aruba-provider-kog.
+RUN : "${TARGETARCH:?empty -- ARG TARGETARCH must be declared INSIDE this stage, after its FROM}" && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build -a \
+      -ldflags="-s -w -X 'main.Build=${BUILD_VERSION}'" -o /bin/controller ./main.go && \
+    go version -m /bin/controller | grep -q "GOARCH=${TARGETARCH}$"
 
 # Deployment environment
 # ----------------------
