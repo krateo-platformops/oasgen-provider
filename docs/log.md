@@ -26,6 +26,145 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-23 — 1.21.0
+
+Eight changes. Most of them are one piece of work: the C8 audit trail stops being a stream of records
+and becomes something a consumer can join to the action that caused it. Alongside that, a correctness
+fix on the async update path, the second stage of `omitUnchanged`, and a CI gate that had been
+reporting clean on three packages that did not build. Both components ship from one tag at identical
+versions.
+
+### The emitter had no writer, so error.type was being deleted from every record (PR #1340)
+
+`audit.New` was called with no options, leaving `e.writer` the zero `Writer` (`""`). That matches no
+case in the schema: `ErrorTypesFor` returns nil for a writer it does not know, and `Emit` then
+**deletes error.type from the record** — silently, with no error and no marker. observability's
+error-class work could not have landed at all until this was set, and the symptom would have been a
+dashboard with no data weeks later rather than a failure anyone could see.
+
+The same PR closes the five gaps that declaring the writer surfaced, so every record now names the
+actor, the verb, the resource and the cause. The actor is the principal performing the action and not
+a person — for this controller its own ServiceAccount — with the human reached through `cause_ref`.
+It is guarded: an unset `POD_NAMESPACE` / `POD_SERVICE_ACCOUNT` pair yields no actor and `Emit` marks
+the record incomplete, because a **wrong** principal in an audit record is worse than an absent one.
+`POD_SERVICE_ACCOUNT` now comes from the downward API's `spec.serviceAccountName`, so it reports what
+the pod is running as rather than what the template asked for.
+
+> `Note (2026-12-23)`: the writer-declaring commit was expected to go red, and the failure was the
+> deliverable — observability asked for the list of gaps before anything was changed to close them.
+> The ten call sites are covered as four argument shapes, because `emitAudit` reads nothing but its
+> arguments and two sites passing the same shape emit identical records. A second test parses
+> `restResources.go` and counts the real call sites, because the previous census of them said four
+> and was wrong by six.
+
+### A W3C traceparent now goes out on the call to snowplow (PR #1341)
+
+The snowplow client was built with no Transport, so it used `http.DefaultTransport` and injected
+nothing: a reconcile and snowplow's part of it were two unrelated traces. The vendor REST client has
+had `otelhttp` since #253; the snowplow client now has the same.
+
+**Wrapping the transport is not linking the records.** The header carries a usable context only when
+tracing is enabled — RDC starts no spans of its own, the reconcile span comes from
+unstructured-runtime's TracerProvider, and that is the OTel no-op while tracing is off, where a
+non-recording span has an invalid SpanContext and the propagator injects nothing. Joining the audit
+records on ids is a separate design, and it does not rest on traces. Sampling stays the operator's:
+`OTEL_TRACES_SAMPLER` below 1.0 drops snowplow's span along with ours, and forcing `AlwaysSample`
+here would silently void a standard OTel variable.
+
+### An endpoint-policy refusal is denied, not failed (PR #1342)
+
+The #379 endpoint policy refuses a request before it leaves the process: nobody answered, nothing was
+sent, and no retry can change it until an operator edits the allowlist or the document. That was
+being recorded as a **failure**, which put it in the same bucket as a vendor having a bad minute —
+two situations calling for opposite responses, which a dashboard counting failures could not tell
+apart. It is now `denied`.
+
+It is classified in `auditEvent` rather than at the guards, and that is the value of it: only the
+create and update paths have a `stopOnEndpointRefusal` guard, so a refusal on the dispatch or delete
+path would still have been recorded as a vendor failure. One case in the one function every site goes
+through covers all of them, and a path added later inherits it.
+
+### The record now names which rule refused the call (PR #1343)
+
+Bumps `github.com/krateo-platformops/audit` to v0.29.0 and sets `krateo.audit.denial_reason` to
+`endpoint_not_allowed`. `denied` alone tells an operator that a rule of ours refused the call but not
+which one, and the remedies live in different files: `endpoint_not_allowed` means the host is not on
+the operator's permitted list, so the fix is the allowlist or the document — not a credential, and
+not the vendor. v0.29.0 declares the value precisely so a consumer can route on it without parsing a
+message. A denied record deliberately carries **no** `error.type`: a refusal by this process is not an
+error class.
+
+### omitUnchanged is declared, and guarded against arriving nowhere (PR #1344)
+
+A new `omitUnchanged` field on a verb's description in the RestDefinition CRD, naming top-level spec
+fields that may be left out of an update body. This release declares it and guards the declaration;
+PR #1346 below makes it act.
+
+### A pending update must not project its trigger response onto status (PR #1345)
+
+On the Model B async path the trigger response was being projected onto status while the operation
+was still in flight, so a field the vendor had not yet settled was published as though it had. The
+defect is not confined to the failure path: azuredevops-provider-kog measured `status.id` absent for
+the whole of **every** pending window, including updates that go on to succeed.
+
+### An agreed, unchanged field is left out of the update body (issue #1314, PR #1346)
+
+`omitUnchanged` now acts. A declared field is omitted from the update body only when three conditions
+hold together: the field is present in the vendor's body and **agrees** with the spec under the
+comparer's own semantics, the field is unchanged since the spec Krateo last applied, and the verb
+itself declares it. Agreement is recorded on the drift verdict in Observe, under
+`krateo.io/update-agreed-fields`.
+
+Two of the three conditions were reused rather than built: #1224's per-field applied-spec digests, and
+`projectSpecFields`. The staleness check was designed on `metadata.generation` until `spec_change.go`
+explained, with its own measurement, that a generation cannot distinguish "reverted" from "edited
+again" — `metadata.generation` only advances.
+
+> `Note (2026-12-23)`: a field **absent** from the vendor's body compares equal, measured: spec
+> `name=alpha` against a remote body of `{other: x}` yields `IsEqual=true`, while `{name: beta}` and
+> `{name: null}` both yield false. So presence in the remote body is checked explicitly rather than
+> inferred from agreement. One of the six mutation controls did not discriminate — removing the
+> missing-baseline guard left its arm passing, because an absent baseline already makes every field
+> report as changed — and that arm is labelled in the test file as a boundary statement rather than as
+> protection.
+
+> `Known issue (2026-12-23, issue 1347)`: `omitUnchanged` silently has no effect on a field renamed by
+> `requestFieldMapping` or `requestTransform`. The declaration names a spec field; the omission looks
+> for that name in the request body, which a rename has already changed. The declaration is accepted
+> and nothing is omitted.
+
+### Every package now builds with each build tag selected alone (issue #1321)
+
+`go vet -tags=integration ./...` failed to build in three packages across both modules, and had done
+for as long as the tags existed: a helper defined in a file tagged `unit` was used from one tagged
+`unit || integration`, so selecting `integration` alone excluded the definition and kept the consumer.
+**Four gates reported clean on packages that do not build** — `test.yaml` passes `-tags=unit,integration`
+together, which compiles the `unit` file and resolves the symbol; `go build` ignores `_test.go`
+entirely; and the unit suite is green by construction. The gate landed first and was observed red on
+exactly the three packages the issue names, because a gate never seen to fail cannot be told from one
+that cannot fail.
+
+### Upgrading, and the way back
+
+**A version bump alone restarts every generated controller.** `rdc.image.tag` defaults to empty and
+`assets/rdc/deployment.yaml` passes the chart's `appVersion` as the tag, so a new chart version
+changes the image in every generated controller's Deployment. Anything else that also restarts the
+fleet — an `rdc.env` change, which is fleet-wide — is therefore cheaper to do **in the same step** as
+the version bump than separately, not more expensive.
+
+**Switching the audit trail on or off leaves nothing behind.** The three OTEL switches are read at
+startup from the environment; with logs disabled the emitter is nil and nil-safe, and no call site
+writes anything to the object. Turning them off again persists no state in the cluster — records
+already exported are the collector's, not ours. The switch does require a restart of every generated
+controller, because it travels through the fleet-wide `rdc.env` ConfigMap.
+
+**The way back from 1.21.0 is not symmetric, in one respect.** `omitUnchanged` is a new field in the
+RestDefinition CRD and is absent at 1.20.0 and earlier. Downgrading the CRD chart removes it from the
+schema, and the apiserver then **prunes it silently** from every RestDefinition that declares it: the
+declaration is lost, no error is reported, and re-upgrading does not bring it back — the author must
+re-apply it. Nothing else here is one-way. The new `krateo.io/update-agreed-fields` annotation is
+inert to an older controller, which neither reads nor clears it, so it is left behind but harmless.
+
 ## 2026-12-22 — 1.20.0
 
 Four changes: a new way to describe a 409 that created nothing, an install-time check that refuses a
