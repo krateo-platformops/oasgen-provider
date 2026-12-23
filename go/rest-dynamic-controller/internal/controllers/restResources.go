@@ -110,7 +110,7 @@ const (
 	reasonPaginationTotalContradicted event.Reason = "PaginationTotalContradicted"
 )
 
-func NewHandler(cfg *rest.Config, log logging.Logger, swg getter.Getter, pluralizer pluralizer.PluralizerInterface, prettyJSONDebug bool, hostPolicyCfg hostpolicy.Config) controller.ExternalClient {
+func NewHandler(cfg *rest.Config, log logging.Logger, swg getter.Getter, pluralizer pluralizer.PluralizerInterface, prettyJSONDebug bool, hostPolicyCfg hostpolicy.Config, resourcePlural string) controller.ExternalClient {
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		log.Error(err, "Creating dynamic client.")
@@ -131,6 +131,7 @@ func NewHandler(cfg *rest.Config, log logging.Logger, swg getter.Getter, plurali
 		swaggerInfoGetter: swg,
 		prettyJSONDebug:   prettyJSONDebug,
 		hostPolicyCfg:     hostPolicyCfg,
+		resourcePlural:    resourcePlural,
 		// Default to a no-op recorder so events are always safe to emit even
 		// when an API-backed recorder is not wired in (e.g. in tests). main.go
 		// injects the real recorder via SetEventRecorder.
@@ -157,7 +158,20 @@ type handler struct {
 	// hostPolicyCfg is the operator half of the #379 endpoint policy, threaded from main.go the same
 	// way prettyJSONDebug is. Required on BuildClient, so a missing one is a compile error.
 	hostPolicyCfg hostpolicy.Config
-	eventRecorder event.Recorder
+	// resourcePlural is the GVR's resource -- the plural -- for the one kind this process serves. It is
+	// the audit schema's krateo.audit.object_ref.resource and cause_ref.resource, both of which the
+	// controller writer is REQUIRED to set.
+	//
+	// IT COMES FROM THE -resource FLAG, not from the pluralizer this handler already holds. The
+	// pluralizer's GVKtoGVR calls plurals.Get, a cached DISCOVERY LOOKUP that can reach the apiserver and
+	// can return an error; emitAudit must not acquire a network call or a failure path. The flag is also
+	// the authoritative answer rather than a derived one: the generated Deployment passes the plural the
+	// RestDefinition declares.
+	//
+	// Empty only in a test that constructs a handler directly. Emit then omits the key and marks the
+	// record, which is the honest result -- no plural is invented from the Kind.
+	resourcePlural string
+	eventRecorder  event.Recorder
 	// snowplowClient resolves observeApiRef RESTActions via snowplow's /call endpoint. nil when snowplow is
 	// not configured; a resource that declares observeApiRef then fails Observe with a clear error.
 	snowplowClient *snowplow.Client
@@ -253,14 +267,44 @@ func (h *handler) emitAudit(ctx context.Context, mg *unstructured.Unstructured, 
 		Version:    gvk.Version,
 		Kind:       gvk.Kind,
 		ObjectName: mg.GetName(),
+		// The plural. Kind is optional in the schema and explicitly "never instead of Resource", so a
+		// record carrying only the Kind does not identify the object to a consumer that keys on the GVR.
+		Resource: h.resourcePlural,
+
+		// THE OBJECT THIS RECONCILE ACTED ON. For this controller it is the same CR that object_ref above
+		// names, and the schema says to set it anyway: "Set it on every record of a reconcile, also when
+		// the object written is that resource itself." A consumer joining reconciles to writes cannot
+		// assume the two coincide, so a record that leaves cause_ref empty reads as "no reconcile caused
+		// this" rather than "the cause is the subject".
+		//
+		// Generation is the join key to the request that wrote it, which is why it is taken from the
+		// object rather than from any observed generation in status.
+		Cause: audit.CauseRef{
+			Group:      gvk.Group,
+			Version:    gvk.Version,
+			Resource:   h.resourcePlural,
+			Namespace:  mg.GetNamespace(),
+			Name:       mg.GetName(),
+			UID:        string(mg.GetUID()),
+			Generation: mg.GetGeneration(),
+		},
 
 		// Full URL. Emit reduces it to host[:port] centrally, so no caller has to remember that a vendor
 		// path routinely carries an identifier and at least one carries a token-shaped segment.
 		ServerAddress: serverURL,
 		Action:        "rest.write",
 		HTTPMethod:    httpMethod,
-		StatusCode:    statusCode,
-		Outcome:       outcome,
+		// THE VERB IS NOT THE HTTP METHOD, and HTTPMethod fills http.request.method only. The target here
+		// is an external endpoint, not an apiserver, so the verb is the lowercase method -- post, put,
+		// patch, delete -- and never create/update, which describe a Kubernetes write.
+		//
+		// A DELEGATED WRITE PASSES "" AND SO HAS NO VERB, which is correct and deliberate: snowplow may
+		// send several requests with different methods, this controller does not know them, and snowplow
+		// records each itself. Emit marks those records incomplete rather than letting them claim a verb
+		// the controller cannot establish. That is one branchless expression instead of a per-site rule.
+		Verb:       strings.ToLower(httpMethod),
+		StatusCode: statusCode,
+		Outcome:    outcome,
 	})
 }
 
@@ -1894,11 +1938,12 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 	// create builder, which would otherwise find nothing and report a missing action for a resource that
 	// correctly declares none (#199).
 	if handled, derr := h.createDispatch(ctx, mg, cs, cli, &http.Client{}, clientInfo, log); handled {
-		// TESTED BEFORE THE AUDIT, and that order is the whole point (#718). A resolver whose referent does
-		// not exist yet means NOTHING WAS SENT: the resolvers run strictly before the request is built, so
-		// there is no vendor call to record. Auditing it would write a row asserting an external write that
-		// never happened -- into the audit trail this block exists to keep complete, which is worse than
-		// the gap it was added to close.
+		// #718's reasoning -- a resolver whose referent does not exist yet means NOTHING WAS SENT, so
+		// auditing it would assert an external write that never happened -- NO LONGER LIVES HERE. This
+		// branch used to be the one pre-send error taken out before the audit below, which left the other
+		// seven asserting a failed vendor write that was never issued. The audit now sits in
+		// createDispatch, immediately after the request returns, where "was anything sent" is not a
+		// question any caller has to answer. See the comment at that emit.
 		//
 		// A WAIT, NOT A FAILURE, so this mirrors the Create path exactly: the Ready condition is RETURNED
 		// for the runtime to upsert (#258) and no Synced is sent, which leaves the runtime's
@@ -1915,10 +1960,6 @@ func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstruc
 			}, nil
 		}
 
-		// A dispatch IS an external write -- the dispatch is this resource's create -- so it is audited
-		// like one. Leaving it out would make the audit trail silently incomplete for exactly the
-		// resources that have no create verb.
-		h.emitAudit(ctx, mg, cli.ServerURL(), "", 0, derr)
 		if derr != nil {
 			log.Error(derr, "Dispatching")
 			h.eventRecorder.Event(mg, event.Warning(reasonCreated, "Dispatch", derr))

@@ -433,13 +433,37 @@ func (h *handler) createDispatch(ctx context.Context, mg *unstructured.Unstructu
 	}
 
 	log.Debug("Dispatching", "method", callInfo.Method, "path", callInfo.Path, "token", token)
-	if _, err := apiCall(ctx, httpCli, callInfo.Path, conf); err != nil {
+	respDispatch, cerr := apiCall(ctx, httpCli, callInfo.Path, conf)
+
+	// THE AUDIT BELONGS HERE, ON THE LINE AFTER THE REQUEST RETURNS, and it used to be at the caller.
+	//
+	// WHAT THAT COST. createDispatch returns (handled, error), and handled is true for EIGHT pre-send
+	// failures as well -- no correlation token, the call cannot be built, no API call for the declared
+	// verb, a resolver error, the requestTransform fails, a nil configuration. The caller audited every
+	// one of them as a failed external write. Only the missing-referent subset was taken out first, so
+	// the other seven wrote a row asserting a vendor call that WAS NEVER ISSUED, into the trail the audit
+	// exists to keep honest. The caller's own comment called that worse than the gap it closed; it was
+	// describing the branch it had, not the seven it had not.
+	//
+	// IT ALSO COST THE OTHER DIRECTION. The caller passed "" and 0 for the method and the status, both of
+	// which are known right here -- callInfo.Method is what we dispatched and the status is on the error.
+	// A dispatch is a request THIS controller sends, so its record is a native write, not a delegated
+	// one; passing "" labelled our own call as somebody else's.
+	//
+	// ONE EMIT, BEFORE THE TOKEN PATCH, IS WHAT MAKES THE OUTCOME TRUE. The patch below can fail after a
+	// dispatch that succeeded, and the caller reported that as a failed external write -- it returns a
+	// non-nil error and the outcome was derived from it. Recording the external write here, where cerr
+	// describes the VENDOR CALL and nothing else, makes that record say success, which is what happened.
+	// The token-patch failure is a controller-side problem and is not an external-write outcome.
+	h.emitAudit(ctx, mg, cli.ServerURL(), callInfo.Method, externalStatusCode(&respDispatch, cerr), cerr)
+
+	if cerr != nil {
 		// The dispatch path did not log the vendor body at all. The unclassified-409 line points an author
 		// at a value they can only read from it (#1013), so say it here, at INFO, as every other site does.
-		logVendorBody(log, "dispatch", mg, err)
+		logVendorBody(log, "dispatch", mg, cerr)
 		// POST-SEND: the request went out. Whatever came back -- a 500, a 4xx, a dropped socket -- the
 		// vendor may hold the object, so this must not be reported as "nothing was requested".
-		return true, fmt.Errorf("%w: %w", errDispatchReachedTheVendor, err)
+		return true, fmt.Errorf("%w: %w", errDispatchReachedTheVendor, cerr)
 	}
 	// Record the token ONLY now, after the POST succeeded. This is what Observe reads to refuse a second
 	// dispatch for the same token; writing it before the call would strand a resource whose dispatch never
@@ -450,6 +474,10 @@ func (h *handler) createDispatch(ctx context.Context, mg *unstructured.Unstructu
 	}); err != nil {
 		// POST-SEND, and its own message already says so: the dispatch succeeded and only the token
 		// record failed. Reporting this as not-requested would re-dispatch a vendor call that landed.
+		//
+		// NO AUDIT HERE, DELIBERATELY. The emit above already recorded this dispatch as a SUCCEEDED
+		// external write, which it was. A second record keyed on this error would contradict the first
+		// and describe the vendor call by the outcome of a local annotation patch.
 		return true, fmt.Errorf("%w: recording the dispatched correlation token (the dispatch itself succeeded): %w",
 			errDispatchReachedTheVendor, err)
 	}

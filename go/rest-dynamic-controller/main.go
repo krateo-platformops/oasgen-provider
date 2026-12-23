@@ -462,7 +462,7 @@ func main() {
 			"sent to any host except loopback, link-local, multicast and unspecified")
 	}
 
-	handler = restResources.NewHandler(cfg, log, swg, *pluralizer, *prettyJSONDebug, hostPolicyCfg)
+	handler = restResources.NewHandler(cfg, log, swg, *pluralizer, *prettyJSONDebug, hostPolicyCfg, *resourceName)
 	if handler == nil {
 		log.Error(fmt.Errorf("handler is nil"), "Creating handler for controller.")
 		os.Exit(1)
@@ -529,10 +529,7 @@ func main() {
 		//
 		// It also makes the schema's Check meaningful for this process: with a writer declared, Check
 		// knows which keys a controller MUST write, which is what audit_conformance_test.go asserts.
-		h.SetAuditEmitter(audit.New(
-			logglobal.GetLoggerProvider().Logger(auditScopeName),
-			audit.WithWriter(audit.WriterController),
-		))
+		h.SetAuditEmitter(audit.New(logglobal.GetLoggerProvider().Logger(auditScopeName), restResources.AuditEmitterOptions()...))
 	}
 
 	// Wire the snowplow client used to resolve observeApiRef RESTActions under the controller's own authn

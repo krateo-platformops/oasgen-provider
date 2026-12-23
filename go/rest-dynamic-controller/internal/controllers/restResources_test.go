@@ -571,7 +571,13 @@ func TestController(t *testing.T) {
 				log.Debug("Creating chart url info getter.", "error", err)
 			}
 
-			handler = NewHandler(cfg.Client().RESTConfig(), teeLogger{inner: log}, swg, pluralizer, true, hostpolicy.Config{})
+			// resourcePlural "" ON PURPOSE. A real process serves ONE kind, named by its -resource flag;
+			// this harness drives samples, dispatchsamples and lookupsamples through a SINGLE handler, so
+			// no one plural is true for every record it emits. Empty makes Emit omit the key and mark the
+			// record, which is accurate here; naming "samples" would mislabel every dispatch record.
+			// Conformance of the key itself is asserted in audit_conformance_test.go, which builds a
+			// handler per shape.
+			handler = NewHandler(cfg.Client().RESTConfig(), teeLogger{inner: log}, swg, pluralizer, true, hostpolicy.Config{}, "")
 
 			return ctx
 		}).
