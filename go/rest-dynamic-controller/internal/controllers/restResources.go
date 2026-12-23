@@ -1000,14 +1000,45 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 		// Wired HERE, at the one place the drift comparer is built, so it cannot diverge from the
 		// stripped-paths configuration beside it. A declaration that reached the Comparer but not this
 		// call would be dead configuration: the CRD would accept it and nothing would read it.
-		res, err := isCRUpdated(mg, b, clientInfo.Resource.CompareScope, scopeFields,
-			listSemantics.Comparer().
-				WithStrippedPaths(strippedPaths).
-				WithRequiredPaths(clientInfo.Resource.RequirePresentFields).
-				WithCaseFoldPaths(identifierCaseFoldPaths(&clientInfo.Resource)))
+		//
+		// HOISTED TO A VARIABLE so the agreement question below is asked with the SAME comparer. Issue
+		// 1314's omitUnchanged needs to know which declared fields the vendor already agrees with, and
+		// asking that with a differently-configured comparer would let it report a difference that drift
+		// correctly ignored -- a reordered set-typed array being the case that actually happened (#617).
+		driftComparer := listSemantics.Comparer().
+			WithStrippedPaths(strippedPaths).
+			WithRequiredPaths(clientInfo.Resource.RequirePresentFields).
+			WithCaseFoldPaths(identifierCaseFoldPaths(&clientInfo.Resource))
+
+		res, err := isCRUpdated(mg, b, clientInfo.Resource.CompareScope, scopeFields, driftComparer)
 		if err != nil {
 			log.Error(err, "Checking if CR is updated")
 			return controller.ExternalObservation{}, err
+		}
+
+		// WHICH DECLARED FIELDS THE VENDOR ALREADY AGREES WITH (issue 1314), recorded here because this is
+		// the only place that holds the vendor's current body and the configured comparer at once. Update
+		// consults the record to leave an unchanged field out of its request body; see omit_unchanged.go
+		// for why presence in the body is tested separately from the comparison.
+		//
+		// UNCONDITIONAL ON DRIFT. A resource that differs on one field may agree on another, and the
+		// per-field answer is the whole point: gating this on `res.IsEqual` would record nothing for
+		// exactly the resources an update is about to be issued for.
+		//
+		// COSTS NOTHING FOR A RESOURCE THAT DOES NOT USE THE FEATURE: with no declared list the set is
+		// empty and recordAgreedFields writes only when it has something to remove.
+		//
+		// A FAILURE HERE DOES NOT FAIL THE RECONCILE, but it is logged rather than swallowed. The stale
+		// record could let Update omit a field the vendor has since drifted on, which delays that field's
+		// repair by one more poll -- it does not hide the drift, which this same comparison has already
+		// reported and which keeps the resource not Ready. Stalling the resource instead would be the
+		// larger harm, and the next observe recomputes the set from a fresh body.
+		if listed := omitUnchangedFields(clientInfo.Resource.VerbsDescription); len(listed) > 0 {
+			agreed := agreeingFields(driftComparer, specFields(mg), b, listed)
+			if aerr := h.recordAgreedFields(ctx, mg, agreed); aerr != nil {
+				log.Error(aerr, "Recording which fields the external resource agrees with; an unchanged field may be re-sent, or a drifted one left out for one more poll",
+					"kind", mg.GetKind(), "declared", listed)
+			}
 		}
 
 		// WARN BEFORE AN UPDATE DELETES KEYS THE CR CANNOT EXPRESS (issue 400).
@@ -2588,6 +2619,51 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 					log.Debug("Merged a partial field onto the vendor's current value instead of replacing it",
 						"kind", mg.GetKind(), "fields", strings.Join(merged, ","))
 				}
+			}
+		}
+	}
+
+	// LEAVE OUT AN UNCHANGED FIELD THE VENDOR ACTS ON BY PRESENCE (issue 1314).
+	//
+	// LAST, and after the partial merge, for the reason that block states about itself: this is the exact
+	// object about to be sent and nothing after it can put back a key the request omits. Running before the
+	// merge would mean merging a remote value into a key that is then deleted -- harmless, but it would
+	// leave two places deciding what the body holds.
+	//
+	// A SPEC EDIT REACHES THIS METHOD WITHOUT AN OBSERVE (the informer enqueues CRUpdated on a spec change
+	// and handleUpdate calls Update directly), so the agreement record can predate the edit. The edited
+	// field is still carried, because its digest differs from the one last applied -- that is what
+	// fieldsToOmit's unchanged-since check is for, and it is why the decision cannot rest on the agreement
+	// alone.
+	//
+	// A DECLARED FIELD MISSING FROM THE BODY IS REPORTED, NOT IGNORED. omitUnchanged names top-level SPEC
+	// fields, and a requestTransform or a fieldMapping can rename what the body carries. Deleting a key the
+	// body does not hold would then be a silent no-op: the feature would look configured and do nothing. So
+	// a field that the spec sets and the body does not carry under its own name is logged as a declaration
+	// that cannot take effect -- the author's name for it does not reach the request.
+	if listed := omitUnchangedFields(clientInfo.Resource.VerbsDescription); len(listed) > 0 {
+		if body, isObject := reqConfiguration.Body.(map[string]interface{}); isObject {
+			spec := specFields(mg)
+			var omitted, unreachable []string
+			for _, field := range fieldsToOmit(mg, listed) {
+				if _, present := body[field]; present {
+					delete(body, field)
+					omitted = append(omitted, field)
+					continue
+				}
+				if _, inSpec, serr := unstructured.NestedFieldNoCopy(spec, field); serr == nil && inSpec {
+					unreachable = append(unreachable, field)
+				}
+			}
+			if len(omitted) > 0 {
+				log.Debug("Left unchanged fields out of the update body: the vendor already holds these values "+
+					"and acts on their presence",
+					"kind", mg.GetKind(), "fields", strings.Join(omitted, ","))
+			}
+			if len(unreachable) > 0 {
+				log.Info("omitUnchanged names a spec field the request body does not carry under that name, so "+
+					"the declaration cannot take effect; a requestTransform or fieldMapping has renamed it",
+					"kind", mg.GetKind(), "fields", strings.Join(unreachable, ","))
 			}
 		}
 	}
