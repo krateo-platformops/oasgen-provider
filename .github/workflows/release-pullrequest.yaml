@@ -45,6 +45,23 @@ jobs:
       build_args: |
         BUILD_VERSION=${{ github.ref_name }}-${{ github.sha }}
       push: false
+      # ONE PLATFORM ON A PULL REQUEST. The shared reusable defaults to "linux/amd64,linux/arm64",
+      # runs on ubuntu-latest (amd64) and reaches arm64 through docker/setup-qemu-action -- so the
+      # arm64 leg is EMULATED, and it is where almost all of the build time goes. Measured on the
+      # 1.21.0 release PR: 24m43s and 34m37s for the two module images, about an hour a run, for
+      # artifacts this job then throws away.
+      #
+      # What a PR build is FOR is proving both Dockerfiles still build and both modules still compile
+      # inside them. amd64 alone answers that. What it gives up is an arm64-only failure, which both
+      # images -- pure Go, no cgo -- are unlikely to have, and which the RELEASE build still catches
+      # because that one builds the full manifest list and is the only build whose output ships.
+      #
+      # Deliberately NOT a conditional build. "Build only when a Dockerfile or go.mod changed" is the
+      # shape that has twice produced a green tick here meaning nothing was checked: #149 (no base
+      # filter, so a stacked PR ran almost nothing and still showed a tick) and 0.83.0, which was
+      # tagged and published NO image and NO chart behind a run whose conclusion was SUCCESS. Cutting
+      # the cost of a build that always runs is safe; cutting WHEN it runs is how that happens again.
+      platforms: linux/amd64
 
   test:
     uses: ./.github/workflows/test.yaml
