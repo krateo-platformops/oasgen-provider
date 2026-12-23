@@ -533,6 +533,18 @@ type VerbsDescription struct {
 	ConflictNotCreatedBody *JQProgram `json:"conflictNotCreatedBody,omitempty"`
 	// Async declares long-running-operation handling for this mutating verb.
 	Async *AsyncConfig `json:"async,omitempty"`
+	// OmitUnchanged mirrors the oasgen RestDefinition field of the same name (issue 1314): top-level spec
+	// fields this verb leaves out of the update body when the last completed Observe found the vendor
+	// holding the same value AND the author has not edited them since the last applied spec.
+	//
+	// MIRRORED HERE BECAUSE A FIELD MISSING FROM THIS STRUCT IS A FEATURE THAT SHIPS AND DOES NOTHING.
+	// OASPath above records the precedent: it was absent from the RDC side until #220, so the generator
+	// built a correct CRD and the controller ignored it, and the feature "worked at no released version".
+	// TestOmitUnchangedSurvivesTheRoundTripToTheController is the guard against repeating that.
+	//
+	// Anything unknown means the field is SENT: no baseline, a field the vendor does not return, or no
+	// completed Observe. Read the full contract on the oasgen field; the rules are stated once there.
+	OmitUnchanged []string `json:"omitUnchanged,omitempty"`
 	// PartialFields names top-level spec fields this verb's body carries as a PARTIAL VIEW of what the
 	// vendor holds there (issue 400). Before the request the controller reads the resource and overlays
 	// the CR's keys onto the current value, so keys the CR does not model survive instead of being

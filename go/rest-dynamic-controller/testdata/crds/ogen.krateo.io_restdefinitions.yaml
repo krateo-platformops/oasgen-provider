@@ -2449,6 +2449,46 @@ spec:
                             security schemes come from the resource-level document.
                           pattern: ^(configmap:\/\/([a-z0-9-]+)\/([a-z0-9-]+)\/([a-zA-Z0-9._-]+)|https?:\/\/\S+)$
                           type: string
+                        omitUnchanged:
+                          description: |-
+                            OmitUnchanged lists top-level spec fields this verb must LEAVE OUT of the update body when the
+                            vendor is already known to hold the same value. Permitted only on an `update` action.
+
+                            WHY IT EXISTS (issue 1314): some vendors treat a field's PRESENCE as the intent to change it, so
+                            sending an unchanged value is not a no-op -- it fires the side effect that sending a NEW value
+                            would. The measured instance is an Azure DevOps project, where a PATCH carrying `name` at its
+                            current value makes the vendor perform a rename from X to X and EMAIL EVERY PROJECT MEMBER that the
+                            project was renamed. It is not an Azure DevOps special case: a `lastModified` bump, a version
+                            increment, a re-validation triggered by touching a field, or an API that rejects a no-op change all
+                            behave this way.
+
+                            A field is omitted only when ALL THREE hold, and anything unknown means it is SENT:
+
+                             1. it is listed here, and
+                             2. its digest has not changed since the last applied spec -- an author's edit is always sent, and
+                                with no recorded baseline at all (fresh adoption) the field is sent, or a genuine rename would
+                                be dropped on the first update after adoption, and
+                             3. the last completed Observe found the vendor holding the same value.
+
+                            (3) IS WHAT MAKES IT SAFE, and it is the whole reason this is not simply "omit when unchanged". An
+                            async update that is ACCEPTED (202) and then fails at the vendor is recorded as sent, so spec and
+                            baseline agree while the vendor does not: without (3) the field would be omitted for ever and the
+                            change never re-sent -- a silent permanent divergence, worse than the notification this removes.
+                            A field the last Observe saw differing is therefore sent, changed or not, which is what repairs it.
+
+                            INEFFECTIVE FOR A FIELD THE VENDOR'S RESPONSE DOES NOT CARRY, deliberately and visibly. Agreement
+                            cannot be shown for a value that is never returned, so such a field is always sent and listing it
+                            does nothing. That is the honest outcome: the alternative -- treating "not returned" as "agrees" --
+                            would reinstate exactly the divergence (3) exists to prevent.
+
+                            TOP-LEVEL FIELDS ONLY. The comparison this rests on works on top-level digests, so a nested path is
+                            out of scope; a dotted path here is a declaration the controller cannot honour.
+
+                            NO EFFECT on a kind whose update is a RESTAction (`updateApiRef`): that forwards the whole spec and
+                            cannot be introspected, so the option is reported as a stated no-op rather than silently ignored.
+                          items:
+                            type: string
+                          type: array
                         pagination:
                           description: |-
                             Pagination defines the pagination strategy for 'findby' actions. To be set only for 'findby' actions.
