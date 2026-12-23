@@ -79,13 +79,18 @@ ARG TARGETARCH
 #   2. `go version -m` reads GOARCH back out of the FINISHED binary. It only parses the file, so it
 #      works on a foreign-architecture one, and -s -w does not remove the build-info section it reads
 #      (unlike an external `strip`, which is one more reason that is gone).
+#      NOT `grep -q`, deliberately: -q exits on the first match, and with pipefail set a writer still
+#      mid-output then dies of SIGPIPE and FAILS THE BUILD ON SUCCESS -- the check inverted. Whether
+#      it bites depends on the tail after GOARCH (GOOS, GOARM64, vcs.*) fitting in the pipe buffer,
+#      which is not a property to rely on. Plain grep reads the stream to the end.
+#      Caught by aruba-provider-kog.
 # The expansions are the SHELL's, not Docker's: RUN is not on the Dockerfile reference's
 # environment-replacement list, and the `$((i*5))` in the retry loop above already relies on this.
 # Suggested by aruba-provider-kog.
 RUN : "${TARGETARCH:?empty -- ARG TARGETARCH must be declared INSIDE this stage, after its FROM}" && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build -a \
       -ldflags="-s -w -X 'main.Build=${BUILD_VERSION}'" -o /bin/controller ./main.go && \
-    go version -m /bin/controller | grep -q "GOARCH=${TARGETARCH}$"
+    go version -m /bin/controller | grep "GOARCH=${TARGETARCH}$" >/dev/null
 
 # Deployment environment
 # ----------------------
