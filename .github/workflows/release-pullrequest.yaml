@@ -24,6 +24,11 @@ on:
 # claimed "Only oasgen-provider publishes an image here (rest-dynamic-controller builds from its own
 # repo)" -- untrue since #64 folded that build in, and its repo is archived.
 
+# A newer push to a pull request cancels the run of the commit before it. This workflow runs on pull requests only and publishes nothing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   lint-docs:
     # see #909
