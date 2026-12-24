@@ -1278,6 +1278,7 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 	// the PREVIOUS digest carried, which is "untagged" for everything the unkeyed scheme wrote.
 	adoptedWithoutComparison := false
 	adoptedFromVersion := ""
+	adoptedCause := ""
 	// THE BASIS FOR THE COMPARE-AND-SET BELOW, captured before any branch sets the new value on mg. See
 	// reapplyDigestCompareAndSet: the retry must not revert a digest someone else wrote in the window
 	// between a failed status write and its refetch.
@@ -1338,7 +1339,8 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 		bootstrappedDigest = true
 
 	case digestAdoptedWithoutComparison:
-		// A digest from the unkeyed scheme. Adopt the current fingerprints and report NO drift -- see
+		// A digest this controller cannot compare: either from the unkeyed scheme it replaces, or
+		// written under a key it no longer has. Adopt the current fingerprints and report NO drift -- see
 		// the verdict's own comment for why adopting beats both "rotated" (one vendor write per CR
 		// across the whole install, which is the defect being fixed) and a silent bootstrap.
 		//
@@ -1355,6 +1357,15 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 		// replaced by the apiserver's copy, which already carries the new digest.
 		adoptedWithoutComparison = true
 		adoptedFromVersion = digestVersionTag(digestBasis)
+		// THE CAUSE, because the version tag does not carry it: a digest written under a key this
+		// controller no longer has is tagged `v2:` exactly like the current scheme, so "v2:" alone
+		// tells a reader nothing about why a comparison was skipped. Re-derived here rather than
+		// returned by the decision, which stays a pure verdict over two strings.
+		if isLegacyUnkeyedDigest(digestBasis) {
+			adoptedCause = "a digest from the scheme this controller replaces"
+		} else {
+			adoptedCause = "a digest written under a key this controller no longer has"
+		}
 	}
 
 	log.Debug("Setting condition", "kind", mg.GetKind())
@@ -1448,13 +1459,19 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 				"digest condition alone", "kind", mg.GetKind(), "field", statusResolvedResolversDigest)
 		}
 		if announceAdoption {
+			// NOT "pre-upgrade": adoption has two causes and only one of them is an upgrade. After a
+			// key is lost there was no upgrade at all, and the old wording sent a reader looking for
+			// one. azuredevops-provider-kog caught this once the condition message had been made
+			// cause-neutral and the event and log were left behind -- a correction written in one
+			// place leaving its neighbours on the refuted wording.
 			h.eventRecorder.Event(mg, event.Normal(reasonAdoptedWithoutComparison, "Observe",
-				"Adopted a pre-upgrade resolver digest without comparing the current values."))
+				"Adopted a resolver digest that could not be compared with this controller's current one."))
 			// NEITHER FIELD CAN CARRY A VALUE: one is a version tag, the other a count. The digest is
 			// not logged either -- it is keyed, but a log is a different readership again and it buys
 			// nothing here.
 			adoptedSources, _ := resolverDigestSources(&clientInfo.Resource, mg)
-			log.Info("Adopted a pre-upgrade resolver digest without comparison",
+			log.Info("Adopted a resolver digest that could not be compared",
+				"cause", adoptedCause,
 				"digestVersion", adoptedFromVersion,
 				"sources", len(adoptedSources))
 		}
