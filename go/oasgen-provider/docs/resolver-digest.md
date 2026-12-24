@@ -52,10 +52,32 @@ generated controller silently stayed on its previous image while the provider it
 | `DigestKeyUnavailable` | the controller cannot read its key, so a change to a referenced Secret will **not** be detected for this resource. Resolving, creating and updating are unaffected |
 | `DigestFieldAbsent` | the CRD does not declare the status field, so nothing can be recorded |
 
-`DigestKeyUnavailable` clears by itself once the key is readable again — restore the Secret or the grant
-and the next pass reports `DigestRecorded`. No restart and no spec edit is needed. It can only appear in
-a controller process that has **never** read the key: the key is read once and kept for the process's
-life, so revoking the grant on a running controller changes nothing until it restarts.
+`DigestKeyUnavailable` clears by itself once the key is readable again — restore the grant and the next
+pass reports `DigestRecorded`. No restart and no spec edit is needed. It can only appear in a controller
+process that has **never** read the key: the key is read once and kept for the process's life, so
+revoking the grant on a running controller changes nothing until it restarts.
+
+## If the key Secret is deleted, the provider recreates it
+
+The provider treats an absent key Secret as drift and creates a new one. **The new key is not the old
+key**, and that has a consequence worth knowing before you delete one:
+
+- A controller already running **keeps the key it holds in memory** and carries on detecting changes
+  normally. It never reads the Secret again while that process lives.
+- At its next restart it reads the new key. Every digest recorded under the old key then fails to match
+  and **every resource of that kind adopts once** — one adoption each, reported as
+  `AdoptedWithoutComparison`, no vendor writes. From then on comparison resumes as usual.
+- For the duration of that single adopting pass, a real change to a referenced value is taken as the new
+  baseline rather than compared, so it is not pushed. One pass, per resource.
+
+In other words: deleting the key Secret is recoverable and costs one adoption per resource, not a storm
+of writes. It is not free either, so there is no reason to do it deliberately.
+
+This was found on a cluster: before it was fixed, a deleted key Secret was **never** recreated. Observe
+dry-runs its create, which succeeds without creating anything, so the rendered output was identical with
+the Secret present or absent and no drift was ever reported. A running controller kept working on its
+cached key and nothing looked wrong until the next restart, at which point every resource of the kind
+reported `DigestKeyUnavailable` pointing at a Secret nothing would ever bring back.
 
 ## The key Secret outlives its RestDefinition
 
@@ -68,5 +90,7 @@ turn every surviving CR into an adoption, and an adoption takes its baseline wit
 real change per CR would go undetected in that pass.
 
 The leftover is a random 32-byte value that is no longer a key to anything. **It is safe to delete by
-hand once you are sure no CR of that kind remains.** It is written down here because a namespace that
+hand once you are sure no CR of that kind remains, and once the RestDefinition itself is gone** — while
+the RestDefinition exists the provider will simply create a new one, with the consequences in the section
+above. It is written down here because a namespace that
 never looks empty is otherwise a small mystery for whoever cleans up.

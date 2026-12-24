@@ -62,6 +62,38 @@ func DigestKeySecretName(restDefinitionName string) string {
 // NOT DELETED BY Undeploy, deliberately: see the comment on the key Secret in Undeploy itself. One
 // Secret named <restdefinition>-controller-digest-key is therefore left behind per deleted
 // RestDefinition, which is documented rather than silent -- see go/oasgen-provider/docs/resolver-digest.md.
+// DigestKeySecretMissing answers whether the key Secret is absent. It exists because
+// EnsureDigestKeySecret CANNOT answer that question during Observe.
+//
+// FOUND ON A CLUSTER (issue 1365) by azuredevops-provider-kog, who deleted the Secret and watched it not
+// come back. Observe calls Deploy with DryRunServer, so EnsureDigestKeySecret's Create carries
+// client.DryRunAll: it reports success, creates nothing, and returns the name. The rendered Deployment is
+// therefore byte-identical with the Secret present or absent, both digests match, no drift is reported,
+// Update never runs -- and Update is the only path that really creates it. The Secret stays missing for
+// good. A running controller does not notice, because it holds the key in memory for its process's life;
+// the next restart has no key at all, and after the grace window every resource of that kind reports
+// DigestKeyUnavailable pointing at a Secret nothing will ever recreate.
+//
+// EXACTLY THE SHAPE OF #473, in the same Observe function: "a Role deleted by hand left this check
+// satisfied and Update unreachable", because a digest of what an object was BUILT FROM cannot express
+// whether the object EXISTS. I read that comment while adding this feature and still reproduced it.
+//
+// Plain Get, never a dry run: the question is about the cluster, not about a render.
+func DigestKeySecretMissing(ctx context.Context, kube client.Client, nsName types.NamespacedName) (bool, error) {
+	key := types.NamespacedName{Namespace: nsName.Namespace, Name: DigestKeySecretName(nsName.Name)}
+	var sec corev1.Secret
+	switch err := kube.Get(ctx, key, &sec); {
+	case err == nil:
+		return false, nil
+	case apierrors.IsNotFound(err):
+		return true, nil
+	default:
+		// NOT "missing": a transient read failure must not be reported as absence, or every API blip
+		// flaps a healthy resource into Creating.
+		return false, fmt.Errorf("reading the resolver digest key secret %s/%s: %w", key.Namespace, key.Name, err)
+	}
+}
+
 func EnsureDigestKeySecret(ctx context.Context, kube client.Client, nsName types.NamespacedName, labels map[string]string, dryRun bool) (string, error) {
 	name := DigestKeySecretName(nsName.Name)
 	key := types.NamespacedName{Namespace: nsName.Namespace, Name: name}
