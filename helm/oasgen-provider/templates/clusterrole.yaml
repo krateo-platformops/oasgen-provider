@@ -96,6 +96,33 @@ rules:
   - configmaps
   verbs:
   - '*'
+# The resolver-digest key Secret, one per generated controller, created in the controller's own
+# namespace. get+create only: EnsureDigestKeySecret calls exactly Get then Create, creates if absent and
+# never rewrites, so it needs no update, patch or delete and must not have them -- a key it could
+# overwrite is a key every resource would adopt again.
+#
+# FOUND ON A CLUSTER, not by any check in this repo (issue 1365). The controller was granted `get` on
+# this Secret by name in assets/rdc/rbac/role.yaml, and the PROVIDER was never granted the right to
+# CREATE it. The read side was tested, the write side was not, and the two live in different files.
+# Measured effect on an upgrade: Observe fails before the Deployment is touched, so EVERY generated
+# controller stays on its old image indefinitely, for every RestDefinition, while the provider itself
+# reports healthy. On a fresh install nothing would come up at all.
+#
+# `create` CANNOT be narrowed by resourceNames -- RBAC does not authorize create by name, because the
+# name is in the request body, not the path. So this is create on secrets in any namespace, and the
+# narrowing that IS available is the verb set above. The blast radius is bounded by the fact that this
+# role already carries '*' on roles, rolebindings, clusterroles, clusterrolebindings and serviceaccounts,
+# so it can already mint arbitrary access; it is not bounded by anything about secrets.
+#
+# Unconditional on purpose: the key is ensured for every generated controller, including ones whose
+# RestDefinition declares no secretRef today, because a later edit can add one without redeploying.
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - create
 # Read access to every group so the provider can inspect the CRDs and Custom
 # Resources it generates, whose apiGroup is chosen per RestDefinition
 # (spec.resourceGroup) and therefore cannot be enumerated here.
