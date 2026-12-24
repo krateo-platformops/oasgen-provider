@@ -359,6 +359,38 @@ fails with `no matches for kind`.
 > every generated resource is the thing to re-check; the `*Configuration` half is unaffected, because
 > it was `v1alpha1` then and is `v1alpha1` now.
 
+### What the generated objects are NAMED, which is not after the kind
+
+The CRDs above are named from the kind. **The workload is not.** Every generated object takes its name
+from the RestDefinition's own `metadata.name` plus `-controller`:
+
+| Object | Name | Rendered from |
+|---|---|---|
+| Deployment, and so its pods | `<restdefinition>-controller` | `cr.Name + "-controller"` |
+| ConfigMap holding the controller's env | `<restdefinition>-controller-configmap` | the same name, plus `-configmap` |
+| `app.kubernetes.io/name` label | `<restdefinition>-controller`, **truncated to 63 characters** | `trunc 63` in the asset |
+
+So for a RestDefinition named `gh-repo` serving `kind: Repo`, the Deployment is `gh-repo-controller`.
+Charts commonly template the RestDefinition's name with the release, which is why the result often
+*looks* like `<release>-<something>-controller` — but the rule is the RestDefinition's name, not the
+release's and not the kind's. **Read it rather than construct it:**
+
+```sh
+kubectl get restdefinition <name> -o jsonpath='{.metadata.name}-controller'
+```
+
+> **Two ways a test passes while proving nothing.** Both have cost real debugging time.
+>
+> - **Waiting on the CRD is not waiting on the right version.** CRD *names* (`repoes.github.ogen.krateo.io`)
+>   do not carry the version, so a readiness wait on the name succeeds whatever version is served, and a CR
+>   applied at the wrong `apiVersion` then fails *afterwards* — into a log, not into the wait. Assert the
+>   version too; see the `API VERSION` column above.
+> - **A selector built from the kind matches nothing.** `app.kubernetes.io/name=repo` selects no pods,
+>   and a check shaped "no errors in the controller's logs" over an empty pod set passes vacuously.
+>   Select on `<restdefinition>-controller`, and because the label is truncated at 63 characters, a long
+>   RestDefinition name means the label is a *prefix* of what you expect — compare accordingly, or select
+>   the Deployment by name and read its pods from there.
+
 ### A vendor `default` becomes a REAL default, so a field you never set can be sent
 
 A `default` in the OpenAPI document is carried into the generated CRD as a **structural default**. That
