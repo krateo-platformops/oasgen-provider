@@ -640,6 +640,20 @@ func liveInstanceCount(ctx context.Context, kube client.Client, gvk schema.Group
 	return 0, nil
 }
 
+// THE RESOLVER-DIGEST KEY SECRET IS NOT DELETED HERE, deliberately.
+//
+// Deleting it would be safe only if nothing still carried a digest written under it. A CR of this kind
+// can outlive its RestDefinition -- deletion is refused while instances exist, but an instance can also
+// be adopted by a RestDefinition recreated under the same name, and then its recorded digest was written
+// under the key this function would have destroyed. Keeping the Secret makes that recreation a no-op;
+// deleting it would turn every surviving CR into an adoption, and an adoption takes its baseline WITHOUT
+// comparing, so one real change per CR would go undetected in that pass.
+//
+// The cost of keeping it is one orphaned Secret per deleted RestDefinition, holding a random 32-byte
+// value that is no longer a key to anything. It is inert rather than harmless-looking: anyone cleaning up
+// a namespace will find it, so it is written down in go/oasgen-provider/docs/resolver-digest.md rather than left to be
+// rediscovered. Raised by azuredevops-provider-kog, who went looking for this comment because another
+// one claimed it existed.
 func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) error {
 	if opts.Log == nil {
 		return fmt.Errorf("log function is required")

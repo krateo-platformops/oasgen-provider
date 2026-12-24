@@ -40,18 +40,28 @@ func DigestKeySecretName(restDefinitionName string) string {
 //
 // Every other object in this package is applied on every reconcile, which is right for a Deployment and
 // catastrophic for this Secret. The key is what the generated controllers fingerprint referenced Secret
-// values under (issue 1365). A NEW key makes every digest already recorded on every CR incomparable:
-// each recorded digest carries the `v2:` prefix, so it is not adopted, it simply fails to match -- which
-// the controller reads as a rotation, and reports as drift, and an update then pushes. One vendor write
-// per CR across the whole install, each re-sending a value nobody changed. For a kind whose update verb
-// carries a credential that write is not idempotent at the vendor: a consumer measured it overwriting a
-// user's self-chosen password, with Ready=True throughout. Re-rendering this object with a fresh random
-// value on every reconcile would therefore do, on a schedule, the exact thing the feature prevents.
+// values under (issue 1365). A NEW key makes every digest already recorded on every CR incomparable with
+// the ones this controller now computes.
+//
+// WHAT THAT COSTS TODAY, and this paragraph was wrong until azuredevops-provider-kog read it: a digest
+// written under a different key is ADOPTED, not pushed, because the key id in the digest identifies the
+// key that wrote it. So a replaced key costs one adoption per CR and NO vendor write. The paragraph
+// previously said a new key "simply fails to match", was read as a rotation, and pushed one vendor write
+// per CR -- true before the key id existed, and it described the very defect the key id was added to fix.
+// A comment that survives the fix to the thing it describes argues for the wrong design next time.
+//
+// It is STILL create-if-absent, for a reason that outlives that correction: an adoption is a baseline
+// taken WITHOUT comparison, so for one pass per CR a real change to a referenced value cannot be
+// distinguished from the key change and is not pushed. Re-rendering this Secret on every reconcile would
+// put every resource permanently in that state -- never comparing anything, and never detecting the
+// rotation this feature exists to detect.
 //
 // It is also why the key is created HERE in Go rather than rendered as a chart asset beside the others:
 // a template calling randAlphaNum produces a different value on every render by construction.
 //
-// NOT DELETED BY Undeploy, deliberately -- see the comment there.
+// NOT DELETED BY Undeploy, deliberately: see the comment on the key Secret in Undeploy itself. One
+// Secret named <restdefinition>-controller-digest-key is therefore left behind per deleted
+// RestDefinition, which is documented rather than silent -- see go/oasgen-provider/docs/resolver-digest.md.
 func EnsureDigestKeySecret(ctx context.Context, kube client.Client, nsName types.NamespacedName, labels map[string]string, dryRun bool) (string, error) {
 	name := DigestKeySecretName(nsName.Name)
 	key := types.NamespacedName{Namespace: nsName.Namespace, Name: name}
