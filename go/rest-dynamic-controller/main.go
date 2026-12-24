@@ -192,6 +192,31 @@ func main() {
 	ownership := flag.Bool("ownership",
 		env.Bool("REST_CONTROLLER_OWNERSHIP", true),
 		"Hold a coordination.k8s.io Lease while reconciling, so only one process per Kind x version writes.")
+	// THE OWNERSHIP LEASE'S TIMINGS (issue 1361). Zero means "keep the runtime's own default", which is
+	// 15s/10s/2s -- client-go's leader-election values. DEFAULTING TO ZERO IS DELIBERATE: an upgrade must
+	// not change anyone's failover behaviour, so these do nothing until an operator sets them.
+	//
+	// WHY THEY EXIST. A rolling replacement of a cluster's API servers takes a control plane away for
+	// longer than the 10s renew deadline, so every generated controller loses its Lease in the same second
+	// and exits 1. Nothing reconciles while the API is gone either way, so the cost is not lost work -- it
+	// is the restart and the CrashLoopBackOff that follows, which is where the real downtime accumulates.
+	//
+	// THE TRADE-OFF THAT COMES WITH ANY VALUE. leaseDuration is written ON the Lease and a successor waits
+	// out the HOLDER's value, so riding out a longer outage makes takeover after a genuinely dead pod
+	// slower by the same amount. The validator also forces leaseDuration > renewDeadline > retryPeriod x
+	// 1.2, so the two cannot be moved independently.
+	//
+	// EVERY PROCESS COMPETING FOR ONE LEASE MUST GET THE SAME VALUES, or a successor and a holder disagree
+	// about how long to wait. These are therefore passed to every generated controller from one place.
+	leaseDuration := flag.Duration("lease-duration",
+		env.Duration("REST_CONTROLLER_LEASE_DURATION", 0),
+		"How long the ownership Lease is held before a successor may take it. Zero keeps the runtime's default (15s). Must be greater than -lease-renew-deadline.")
+	leaseRenewDeadline := flag.Duration("lease-renew-deadline",
+		env.Duration("REST_CONTROLLER_LEASE_RENEW_DEADLINE", 0),
+		"How long this controller keeps trying to renew the ownership Lease before giving up and stopping. Zero keeps the runtime's default (10s). Raise it to ride out a rolling API server replacement.")
+	leaseRetryPeriod := flag.Duration("lease-retry-period",
+		env.Duration("REST_CONTROLLER_LEASE_RETRY_PERIOD", 0),
+		"How often the ownership Lease is renewed while held. Zero keeps the runtime's default (2s).")
 	namespace := flag.String("namespace",
 		env.String("REST_CONTROLLER_NAMESPACE", ""),
 		"namespace to watch, empty for all namespaces")
@@ -613,8 +638,23 @@ func main() {
 					"which permits concurrent writers.")
 			os.Exit(1)
 		}
-		log.Info("Ownership enabled", "lease", podNamespace+"/"+*leaseName, "identity", podName)
+		// VALIDATED HERE AS WELL AS IN Build. Build already refuses a set ValidateOwnershipTimings rejects,
+		// but that error arrives per generated controller at container start. Failing here, with the three
+		// values named, tells an operator which one is wrong on the first pod rather than the fiftieth.
+		if err := controller.ValidateOwnershipTimings(*leaseDuration, *leaseRenewDeadline, *leaseRetryPeriod); err != nil {
+			log.Error(err, "The ownership Lease timings are not a set client-go accepts. Required: "+
+				"lease-duration > lease-renew-deadline > lease-retry-period x 1.2. Leave all three unset "+
+				"(or zero) to keep the defaults of 15s/10s/2s.",
+				"leaseDuration", *leaseDuration, "renewDeadline", *leaseRenewDeadline, "retryPeriod", *leaseRetryPeriod)
+			os.Exit(1)
+		}
+		log.Info("Ownership enabled", "lease", podNamespace+"/"+*leaseName, "identity", podName,
+			"leaseDuration", *leaseDuration, "renewDeadline", *leaseRenewDeadline, "retryPeriod", *leaseRetryPeriod,
+			"zeroMeansRuntimeDefault", true)
 		opts = append(opts, builder.WithOwnership(podNamespace, *leaseName, podName))
+		// ALWAYS PASSED, so the call site does not depend on the data: all-zero is exactly "keep the
+		// runtime's defaults", which is what every deployment gets until an operator sets one.
+		opts = append(opts, builder.WithOwnershipTimings(*leaseDuration, *leaseRenewDeadline, *leaseRetryPeriod))
 	} else {
 		log.Info("Ownership disabled: this controller does not hold a Lease, so concurrent writers are possible")
 	}
