@@ -97,8 +97,17 @@ Both halves of that are easy to get wrong, and the first version of this paragra
   an earlier adoption.)
 - **Re-writing the same value is not a change.** The adoption already took that value as the baseline, so
   its fingerprint matches and nothing is sent. Up to 1.21.0 any write to the Secret would have pushed it,
-  which is precisely what this release stops. Use a different value, or two steps: another value, wait for
-  the update, then the one you want.
+  which is precisely what this release stops.
+
+**For a credential, do not use the two-step.** Setting another value, waiting for it to be sent, and then
+setting the one you want means **the vendor holds a password nobody intends** for as long as that takes —
+which can lock someone out, or leave a working password that was never chosen. It is a correct way to
+make the fingerprint differ and a poor way to treat a credential. Raised by a consumer session; it was in
+an earlier version of this paragraph and should not have been.
+
+A deliberate push is the right remedy when the value in the Secret is already the one you want: it sends
+what is there without going through a value you do not want. **The exact step belongs here and is not yet
+written down — do not guess it from this file.**
 
 This was found on a cluster: before it was fixed, a deleted key Secret was **never** recreated. Observe
 dry-runs its create, which succeeds without creating anything, so the rendered output was identical with
