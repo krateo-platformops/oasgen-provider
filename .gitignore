@@ -75,3 +75,9 @@ coverage.txt
 coverage.html
 
 PROMPT.md
+
+# Python bytecode. A .pyc embeds the ABSOLUTE PATH of the source it was compiled from, so a
+# committed one publishes the home directory of whoever ran it. Two were tracked here, one of them
+# in main since before this branch.
+__pycache__/
+*.pyc

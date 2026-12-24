@@ -8,6 +8,7 @@ without a cluster; a test for "zero found is not reported as quiesced" can.
 """
 
 import importlib.util
+import json
 import pathlib
 import sys
 
@@ -69,6 +70,83 @@ asset = (HERE.parent / "helm/oasgen-provider/assets/rdc/deployment.yaml").read_t
 if wayback.GENERATED_CONTROLLER_SELECTOR not in asset:
     failures.append("the selector %r does not appear in the generated Deployment's own asset, so it "
                     "would match no controller" % wayback.GENERATED_CONTROLLER_SELECTOR)
+
+# --- not_quiesced: READY REPLICAS WAS THE WRONG TEST -------------------------------------------
+# A starting, not-ready or terminating pod all report 0 ready and can all still write. These cases
+# are the reason the test is spec.replicas plus "is any pod left", and each would have passed under
+# the readyReplicas version.
+
+class FakeResult:
+    def __init__(self, stdout, rc=0, stderr=""):
+        self.stdout, self.returncode, self.stderr = stdout, rc, stderr
+
+
+def fake_kubectl(deploys, pods, fail_on=None):
+    """Stand in for kubectl. `fail_on` is "deploy" or "pod" to simulate a failed query."""
+    def inner(args, ctx, kubeconfig, check=True):
+        kind = args[1]
+        if fail_on and kind.startswith(fail_on):
+            return FakeResult("", rc=1, stderr="the cluster said no")
+        items = deploys if kind.startswith("deploy") else pods
+        return FakeResult(json.dumps({"items": items}))
+    return inner
+
+
+def dep(ns, name, replicas):
+    spec = {} if replicas is None else {"replicas": replicas}
+    return {"metadata": {"namespace": ns, "name": name}, "spec": spec, "status": {"readyReplicas": 0}}
+
+
+def pod(ns, name, phase="Running", terminating=False):
+    md = {"namespace": ns, "name": name}
+    if terminating:
+        md["deletionTimestamp"] = "2026-12-24T19:00:00Z"
+    return {"metadata": md, "status": {"phase": phase}}
+
+
+real_kubectl = wayback.kubectl
+try:
+    # Scaled to 0 and no pods left: the only state that is actually quiesced.
+    wayback.kubectl = fake_kubectl([dep("ns", "c", 0)], [])
+    fs = []
+    check("scaled to 0, no pods -> quiesced", wayback.not_quiesced(None, None, "sel", fs), ([], 1))
+    check("and no failures recorded", fs, [])
+
+    # readyReplicas is 0 in EVERY fixture here, so each of the next three passed before.
+    wayback.kubectl = fake_kubectl([dep("ns", "c", 1)], [])
+    reasons, _ = wayback.not_quiesced(None, None, "sel", [])
+    check("spec.replicas=1 with 0 ready -> NOT quiesced", len(reasons), 1)
+
+    wayback.kubectl = fake_kubectl([dep("ns", "c", None)], [])
+    reasons, _ = wayback.not_quiesced(None, None, "sel", [])
+    check("absent replicas defaults to 1, not 0", len(reasons), 1)
+
+    wayback.kubectl = fake_kubectl([dep("ns", "c", 0)], [pod("ns", "c-xyz", terminating=True)])
+    reasons, _ = wayback.not_quiesced(None, None, "sel", [])
+    check("a terminating pod -> NOT quiesced", len(reasons), 1)
+    if reasons and "terminating" not in reasons[0]:
+        failures.append("the terminating pod's reason should say so: %r" % reasons[0])
+
+    # A finished pod is not a writer.
+    wayback.kubectl = fake_kubectl([dep("ns", "c", 0)], [pod("ns", "c-old", phase="Succeeded")])
+    check("a Succeeded pod -> still quiesced",
+          wayback.not_quiesced(None, None, "sel", [])[0], [])
+
+    # A FAILED QUERY IS UNKNOWN, NOT QUIESCED. Returning [] here would read as "safe to proceed".
+    for which in ("deploy", "pod"):
+        wayback.kubectl = fake_kubectl([dep("ns", "c", 0)], [], fail_on=which)
+        fs = []
+        check("a failed %s query -> None (unknown)" % which,
+              wayback.not_quiesced(None, None, "sel", fs), None)
+        check("and the failure is recorded for the final tally (%s)" % which, len(fs), 1)
+finally:
+    wayback.kubectl = real_kubectl
+
+# The provider has its own selector, and it is a default rather than a constant because the
+# provider's name is configurable.
+if not wayback.DEFAULT_PROVIDER_SELECTOR:
+    failures.append("no provider selector: the provider Applies the generated Deployments, so a run "
+                    "that does not check it can clear the field under controllers coming back up")
 
 if failures:
     print("FAIL (%d)" % len(failures))
