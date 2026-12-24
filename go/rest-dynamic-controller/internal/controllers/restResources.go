@@ -211,6 +211,11 @@ type handler struct {
 	// Time rather than a count, because what matters is how long detection has actually been off, and a
 	// count conflates a fast requeue loop with a slow one. Raised by azuredevops-provider-kog, who asked
 	// what a fresh installation shows before the Secret's grant is effective.
+	//
+	// IN PRACTICE THIS IS A STARTUP WINDOW. The key is cached for the life of the process after its
+	// first successful read, so no key error can follow one -- see resolverDigestKey's "checked at
+	// start, then kept" note. An earlier version of this comment claimed a flapping key would report a
+	// new outage each time; that cannot happen, and the same reviewer caught it.
 	digestKeyFirstFailureAt time.Time
 	// digestKeyGrace is how long the key may be unreadable before the resource is told. Configurable
 	// rather than hard-coded; see SetResolverDigestKeyGrace.
@@ -1298,7 +1303,12 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 		// AFTER THE GRACE WINDOW ONLY. See digestKeyFirstFailureAt: a fresh install can fail the first
 		// pass or two on RBAC propagation alone, and False on every resource of a healthy new install
 		// is an alarm people learn to ignore.
-		if h.noteDigestKeyFailure(time.Now()) {
+		// ONLY A KEY PROBLEM GETS THE KEY CONDITION. resolverDigestNow also fails when the sources
+		// cannot be resolved or a REFERENCED Secret cannot be read, and reporting those as "cannot read
+		// Secret <the key>" would name the wrong Secret and the wrong cause on a resource whose real
+		// problem is its own credential. Those two keep logging only, which is right: a referenced
+		// Secret that cannot be read breaks resolution and fails the next create or update visibly.
+		if errors.Is(derr, errDigestKeyUnavailable) && h.noteDigestKeyFailure(time.Now()) {
 			want := customcondition.ResolverDigestKeyUnavailable(h.digestKeySecretName())
 			changed, cerr := setConditionIfChanged(mg, want)
 			if cerr != nil {
@@ -1317,6 +1327,9 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 			}
 		}
 	} else {
+		// Ends the grace window. In practice this fires once, early: the key is cached for the life of
+		// the process after its first successful read, so no key error can follow. Kept unconditional
+		// rather than guarded, so the clock stays correct if that caching is ever revisited.
 		h.noteDigestKeySuccess()
 		// THE WAY OUT, AND DELIBERATELY NARROW. Only a resource currently reporting the key as
 		// unavailable is moved, and only once the digest can actually be computed again.

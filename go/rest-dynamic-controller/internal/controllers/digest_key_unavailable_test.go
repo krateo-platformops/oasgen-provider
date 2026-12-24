@@ -4,6 +4,8 @@
 package restResources
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -30,8 +32,13 @@ func TestTheKeyFailureIsNotReportedInsideTheGraceWindow(t *testing.T) {
 	require.True(t, h.noteDigestKeyFailure(t0.Add(time.Hour)))
 }
 
-// A SINGLE GOOD READ ENDS THE WINDOW, rather than pausing it. Otherwise a key that flaps would
-// accumulate its outages and report as though it had been away the whole time.
+// A SINGLE GOOD READ ENDS THE WINDOW, rather than pausing it.
+//
+// THE CLOCK'S CONTRACT, NOT AN OBSERVABLE SCENARIO. The key is cached for the life of the process after
+// its first successful read, so in a running controller no key error can follow a success and this
+// sequence cannot occur. It is asserted anyway because the clock is what would be wrong if that caching
+// were ever revisited, and because an earlier comment of mine claimed a flapping key reports a new
+// outage each time -- which is false today and would be true then.
 func TestASuccessfulReadRestartsTheGraceWindow(t *testing.T) {
 	h := &handler{}
 	h.SetResolverDigestKeyGrace(time.Minute)
@@ -110,5 +117,30 @@ func TestOnlyTheKeyUnavailableStateIsClearedOnRecovery(t *testing.T) {
 
 		shouldClear := got == customcondition.ReasonResolverDigestKeyUnavailable
 		require.Equal(t, tc.cleared, shouldClear, "%s: %s", tc.reason, tc.why)
+	}
+}
+
+// ONLY A KEY PROBLEM MAY WEAR THE KEY CONDITION.
+//
+// resolverDigestNow fails for three reasons: the sources could not be resolved, a REFERENCED Secret
+// could not be read, or the key could not be read. The first version of this feature reported all three
+// as "this controller cannot read Secret <the key>" -- naming the wrong Secret and the wrong cause on a
+// resource whose actual problem is its own credential. A false diagnosis on the resource is worse than
+// the silence it replaced.
+func TestOnlyAKeyErrorIsTreatedAsAKeyProblem(t *testing.T) {
+	keyErr := fmt.Errorf("%w: %w", errDigestKeyUnavailable,
+		errors.New(`reading the resolver digest key from secret ns/widgets-rd-controller-digest-key: forbidden`))
+	require.True(t, errors.Is(keyErr, errDigestKeyUnavailable),
+		"a wrapped key failure must be recognised, or the condition is never reported at all")
+
+	// The two that must NOT be reported as a key problem. Both are shaped like the real thing: one even
+	// mentions a secret, which is exactly why matching on the message would not do.
+	for _, other := range []error{
+		errors.New("reading secret team-a/vendor-credentials: forbidden"),
+		errors.New("resolving the digest sources for widgets.example.com/v1alpha1: no such field"),
+		fmt.Errorf("wrapping: %w", errors.New("secret team-a/vendor-credentials not found")),
+	} {
+		require.False(t, errors.Is(other, errDigestKeyUnavailable),
+			"a referenced-Secret or source failure must not be reported as the key being unavailable: %v", other)
 	}
 }

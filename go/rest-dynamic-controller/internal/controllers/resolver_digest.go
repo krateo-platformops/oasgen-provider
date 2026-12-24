@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -46,6 +47,19 @@ var secretGVR = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 // The tag is a PREFIX rather than a separate status field because a separate field would be pruned by
 // exactly the CRDs that predate the feature, leaving a keyed digest with no way to say it was keyed.
 const resolverDigestVersionPrefix = "v2:"
+
+// errDigestKeyUnavailable marks an error as being about THIS CONTROLLER'S OWN KEY.
+//
+// resolverDigestNow fails for three different reasons -- the sources could not be resolved, a
+// REFERENCED Secret could not be read, or the key could not be read -- and only the third is a key
+// problem. Without this marker the condition reported "this controller cannot read Secret <the key>"
+// for all three, naming the wrong Secret and the wrong cause on a resource whose actual problem is its
+// own credential. A false diagnosis written onto the resource is worse than the silence it replaced.
+//
+// Found by checking a claim azuredevops-provider-kog made about the cache, rather than by the claim
+// itself. The other two keep logging only, which is right: a referenced Secret that cannot be read
+// breaks resolution and fails the next create or update visibly.
+var errDigestKeyUnavailable = errors.New("the resolver digest key is unavailable")
 
 // resolverDigestKeyIDLen is how many hex characters of the key's own id a digest carries.
 //
@@ -281,6 +295,21 @@ func (h *handler) SetResolverDigestKeySource(namespace, name, entry string) {
 // the pod, and the detector would stay off until something restarted it. Caching a success is safe
 // because the key is created once and never rotated -- rotating it would make every recorded digest
 // incomparable, which is the mass-write case the version prefix exists to avoid.
+//
+// CHECKED AT START, THEN KEPT. This is the contract, and it was not stated until azuredevops-provider-kog
+// read the cache and pointed out that three things written elsewhere did not fit it:
+//
+//   - After the first successful read, NO key error can occur again in this process. Losing the Secret
+//     or the grant while the controller RUNS changes nothing: detection continues on the cached key, and
+//     nothing is reported, because nothing is wrong for this process.
+//   - So the key-unavailable condition can only ever appear in a process that has NEVER read the key,
+//     and the grace window is in practice a window at startup.
+//   - A key REPLACED with a new value takes effect only at the next restart, and then every resource
+//     adopts once, through the different-key-id path.
+//
+// That is intended rather than tolerated: re-reading per reconcile would be one Secret read per resource
+// per pass for a value that does not change, and a revoked grant stopping detection mid-life would be
+// strictly worse than carrying on with a key this process already holds.
 func (h *handler) resolverDigestKey(ctx context.Context) ([]byte, error) {
 	h.digestKeyMu.Lock()
 	defer h.digestKeyMu.Unlock()
@@ -401,7 +430,9 @@ func (h *handler) resolverDigestNow(ctx context.Context, r *getter.Resource, mg 
 	// The key is already cached by the fingerprinting above, so this costs no further read.
 	key, kerr := h.resolverDigestKey(ctx)
 	if kerr != nil {
-		return "", true, kerr
+		// MARKED, so the call site can tell a key problem from a referenced-Secret problem. See
+		// errDigestKeyUnavailable.
+		return "", true, fmt.Errorf("%w: %w", errDigestKeyUnavailable, kerr)
 	}
 	return resolverDigest(digestKeyID(key), parts), true, nil
 }
