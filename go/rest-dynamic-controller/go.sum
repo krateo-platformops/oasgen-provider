@@ -112,8 +112,6 @@ github.com/krateo-platformops/libopenapi v0.21.9 h1:2qjMmrRc7oyvxoGjx8zDhYQIGTji
 github.com/krateo-platformops/libopenapi v0.21.9/go.mod h1:Gc8oQkjr2InxwumK0zOBtKN9gIlv9L2VmSVIUk2YxcU=
 github.com/krateo-platformops/plumbing v1.138.0 h1:Qr91pRIRCfg2nQ2WMEgn/ISaL17FGc34b02TSXXZ8Ns=
 github.com/krateo-platformops/plumbing v1.138.0/go.mod h1:kQg/K9V+Uq8Eb/5cgbnsChE1c/UxgLrqr9AyDhUGX5o=
-github.com/krateo-platformops/unstructured-runtime v1.51.2 h1:OFYJSyVx4rMBRXO0aJlAjHPmwJVO2ubJZUUDfjD1wuQ=
-github.com/krateo-platformops/unstructured-runtime v1.51.2/go.mod h1:XfDzz+J9CkqTgOW4EgJiK7Fo0132OI5sfuZ5b0hmLQA=
 github.com/krateo-platformops/unstructured-runtime v1.51.3 h1:14K8Y6ix5DaHvHOWpqc8EUEfVT1nsY0U64KWfP0Ik+c=
 github.com/krateo-platformops/unstructured-runtime v1.51.3/go.mod h1:XfDzz+J9CkqTgOW4EgJiK7Fo0132OI5sfuZ5b0hmLQA=
 github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=
