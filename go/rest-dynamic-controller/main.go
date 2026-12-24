@@ -189,6 +189,13 @@ func main() {
 	leaseName := flag.String("lease-name",
 		env.String("REST_CONTROLLER_LEASE_NAME", ""),
 		"The coordination.k8s.io Lease to hold while reconciling. Supplied by oasgen-provider; it is the generated Role's own name.")
+	// THE DIGEST KEY SECRET IS GIVEN, NOT DERIVED, for exactly the reason stated above for the Lease
+	// name: the generated Role grants it BY NAME, so a controller that computes the name itself can
+	// compute one its Role does not grant, and the failure arrives on a consumer's cluster rather than
+	// at render time. Empty leaves the secretRef resolver digest disabled (issue 1365).
+	digestKeySecret := flag.String("digest-key-secret",
+		env.String("REST_CONTROLLER_DIGEST_KEY_SECRET", ""),
+		"The Secret holding this controller's resolver-digest HMAC key. Supplied by oasgen-provider; read from POD_NAMESPACE.")
 	ownership := flag.Bool("ownership",
 		env.Bool("REST_CONTROLLER_OWNERSHIP", true),
 		"Hold a coordination.k8s.io Lease while reconciling, so only one process per Kind x version writes.")
@@ -507,6 +514,17 @@ func main() {
 		h.SetCreateRefusalReportAfter(*createRefusalReportAfter)
 	} else {
 		log.Debug("The handler does not accept a create-refusal report deadline; the flag has no effect")
+	}
+
+	// THE SETTER CALL IS THE FEATURE, as above. POD_NAMESPACE is read here rather than reused from the
+	// ownership block below, which scopes its own copy: the digest key lives in the controller's OWN
+	// namespace, and the -namespace flag is the WATCHED one, empty for a cluster-wide watch.
+	if h, ok := handler.(interface {
+		SetResolverDigestKeySource(string, string, string)
+	}); ok {
+		h.SetResolverDigestKeySource(env.String("POD_NAMESPACE", ""), *digestKeySecret, "")
+	} else {
+		log.Debug("The handler does not accept a resolver digest key source; the flag has no effect")
 	}
 
 	// The C8 audit emitter (#253). Built from the GLOBAL LoggerProvider that SetupOTLPLogs installed,

@@ -159,6 +159,40 @@ func reapplyStatusKeys(mg *unstructured.Unstructured, keys ...string) statusReap
 	}
 }
 
+// reapplyDigestCompareAndSet carries the resolver digest onto the fresh object ONLY IF the fresh object
+// still holds the value the decision to write was based on.
+//
+// THE UNCONDITIONAL VERSION OF THIS WAS A LOST-WRITE BUG, and a consumer found it by walking the
+// interleaving rather than by reading the code -- including the code I had quoted to argue it could not
+// happen. The argument was that a computed digest is written by only two paths, that the write is
+// resourceVersion-checked, and that the retry re-applies "only its own status pieces". All three are
+// true. The conclusion was false, because the digest IS one of those pieces: reapplyStatusKeys captures
+// it from the stale object and SetNestedFields it onto the fresh one with no comparison. So an operator
+// who writes the field by hand to force a push, in the window between a failed status write and its
+// refetch, has that push silently reverted.
+//
+// MEASURED: with a fake API writing the push itself 0-46ms after the controller's GET, 11 of 240 pushes
+// were lost; without that trick, 0 of 240. So the window is real and narrow -- a hand-pushing operator
+// will essentially never hit it, an automated pusher will. It is a correctness hole rather than a
+// user-facing bug today, which is why it is fixed by a guard and not by a redesign.
+//
+// `basis` is what the field held when the verdict was taken, NOT what it holds now: by the time the
+// write is assembled the caller has already set the new value on mg. An empty basis is a real value --
+// the bootstrap case, where the field was absent -- so it is compared, not treated as "no opinion".
+func reapplyDigestCompareAndSet(basis, want string) statusReapply {
+	return func(fresh *unstructured.Unstructured) error {
+		if recordedResolverDigest(fresh) != basis {
+			// Something else wrote this field since the verdict was taken. Whatever it wrote is newer
+			// than what this pass decided, so it stands; the next Observe reaches a verdict about it.
+			return nil
+		}
+		if want == "" {
+			return nil
+		}
+		return unstructured.SetNestedField(fresh.Object, want, "status", statusResolvedResolversDigest)
+	}
+}
+
 // reapplyResponseStatus re-derives, on the fresh object, the status that a create or update response
 // supplied: it clears the handler-owned fields first (exactly as the first attempt did, so an identifier
 // the response no longer carries is not left behind from the fresh object) and then populates them from

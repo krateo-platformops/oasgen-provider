@@ -12,3 +12,8 @@ rules:
     resourceNames:
       - {{ .resource }}-{{ .apiGroup }}-{{ .apiVersion }}
     verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      - {{ .name }}-digest-key
+    verbs: ["get"]

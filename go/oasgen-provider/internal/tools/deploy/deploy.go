@@ -419,6 +419,23 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		Namespace: opts.NamespacedName.Namespace,
 		Name:      opts.NamespacedName.Name + ControllerResourceSuffix,
 	}
+	// THE RESOLVER DIGEST KEY (issue 1365), created before the Deployment that names it so the
+	// controller does not start against a Secret that does not exist yet. A controller that cannot read
+	// the key leaves the detector OFF rather than falling back to the old scheme, so losing this race
+	// costs detection until the next reconcile -- not a wrong answer, but no reason to lose it.
+	digestKeySecret, err := EnsureDigestKeySecret(ctx, opts.KubeClient, opts.NamespacedName, map[string]string{
+		"app.kubernetes.io/name":       deploymentNSName.Name,
+		"app.kubernetes.io/instance":   opts.GVR.Resource,
+		"app.kubernetes.io/version":    opts.GVR.Version,
+		"app.kubernetes.io/component":  "controller",
+		"app.kubernetes.io/part-of":    "krateo",
+		"app.kubernetes.io/managed-by": "krateo",
+	}, opts.DryRunServer)
+	if err != nil {
+		opts.Log("Error ensuring the resolver digest key secret", "error", err)
+		return "", err
+	}
+
 	dep := appsv1.Deployment{}
 	err = templates.CreateK8sObject(
 		&dep,
@@ -428,7 +445,9 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		"serviceAccountName", sa.Name,
 		"labelSelector", opts.LabelSelector,
 		// Passed, not derived: see generatedRBACName.
-		"leaseName", generatedRBACName(opts.GVR))
+		"leaseName", generatedRBACName(opts.GVR),
+		// Passed for the same reason, and the generated Role grants exactly this name.
+		"digestKeySecret", digestKeySecret)
 	if err != nil {
 		opts.Log("Error creating deployment object", "error", err)
 		return "", &PermanentRenderError{What: "the controller Deployment", Err: err}
@@ -461,7 +480,11 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 			"serviceAccountName", sa.Name,
 			"labelSelector", opts.LabelSelector,
 			// Passed, not derived: see generatedRBACName.
-			"leaseName", generatedRBACName(opts.GVR))
+			"leaseName", generatedRBACName(opts.GVR),
+			// BOTH RENDERS TAKE THE SAME ARGUMENTS. This second one feeds the restart decision; a value
+			// present in one render and absent in the other is a diff that exists only because the two
+			// calls disagree, and it would cost a pointless rollout on every reconcile.
+			"digestKeySecret", digestKeySecret)
 		if err != nil {
 			opts.Log("Error creating deployment object", "error", err)
 			return "", err

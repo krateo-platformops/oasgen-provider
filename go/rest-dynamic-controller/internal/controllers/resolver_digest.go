@@ -2,9 +2,12 @@ package restResources
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/apiaction"
@@ -26,6 +29,114 @@ import (
 const statusResolvedResolversDigest = "resolvedResolversDigest"
 
 var secretGVR = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+
+// resolverDigestVersionPrefix tags every digest this controller computes.
+//
+// WHY A TAG AT ALL: the recorded digest is the only state that survives a controller upgrade, and two
+// incompatible schemes now exist for it -- the unkeyed resourceVersion fingerprint this controller used
+// to write, and the keyed value fingerprint it writes now. They are both 64 hex characters, so without a
+// tag the two are indistinguishable, and a scheme change would read as a rotation on every resource at
+// once: one vendor write per CR, each re-sending a value nobody changed. For the kinds where the
+// referenced Secret holds a credential, that write is the defect in issue 1365, multiplied by the whole
+// install.
+//
+// The tag is a PREFIX rather than a separate status field because a separate field would be pruned by
+// exactly the CRDs that predate the feature, leaving a keyed digest with no way to say it was keyed.
+const resolverDigestVersionPrefix = "v2:"
+
+// resolverDigestKeyIDLen is how many hex characters of the key's own id a digest carries.
+//
+// 16 rather than 8: the id only has to make two DIFFERENT keys produce different ids, and 64 bits of a
+// MAC makes an accidental collision -- which would read as "same key", and so as a real rotation across
+// the install -- not worth thinking about again.
+const resolverDigestKeyIDLen = 16
+
+// keyedDigestShape matches a digest this controller wrote: tag, key id, digest.
+//
+// THE KEY ID CLOSES A DEFECT keycloak-provider-kog found by reading the first build. Without it a digest
+// says which SCHEME wrote it but not which KEY. The key Secret is created create-if-absent, which
+// protects the scheduled case -- no reconcile re-rolls it -- and not the case that actually happens:
+// somebody deletes the Secret, or a restore brings the CRs back with their status and not this Secret.
+// The provider then creates a NEW key, and after the controller's next start (the old one is cached until
+// then) every recorded digest fails to match, is not legacy-shaped, and reads as a ROTATION: one vendor
+// write per CR across the whole install, at a pod restart possibly days later, with nothing connecting
+// the two events. That is issue 1365's own defect at install scale, arriving through its fix.
+//
+// With the id in the digest a key change is DISTINGUISHABLE from a value change: a different id means the
+// values cannot be compared and are adopted; the same id with a different digest is a real rotation.
+// Issue 1365 recorded the opposite expectation -- "rotating is a bootstrap" -- which was wrong about this
+// build, because a tagged digest is not empty and so never reached the bootstrap branch.
+var keyedDigestShape = regexp.MustCompile(`^v2:([0-9a-f]{16}):[0-9a-f]{64}$`)
+
+// digestKeyID derives the key's public id: a MAC of a fixed label under the key itself.
+//
+// It reveals nothing about the key -- it is a MAC output, not a prefix of the key material -- and it is
+// stable for that key's life, which is what makes "same key" answerable without putting the key anywhere
+// a reader of the CR can reach.
+func digestKeyID(key []byte) string {
+	m := hmac.New(sha256.New, key)
+	// A FIXED LABEL, different from anything fingerprintSource feeds the same key, so an id can never
+	// coincide with a value fingerprint.
+	m.Write([]byte("key-id"))
+	return hex.EncodeToString(m.Sum(nil))[:resolverDigestKeyIDLen]
+}
+
+// keyedDigestUnderAnotherKey reports whether `recorded` is a well-formed digest of this scheme written
+// under a DIFFERENT key than `computed` was.
+//
+// BOTH must be well formed. A malformed recorded value is not "another key's digest" -- it is something a
+// person wrote, and it must keep pushing.
+func keyedDigestUnderAnotherKey(recorded, computed string) bool {
+	r := keyedDigestShape.FindStringSubmatch(recorded)
+	c := keyedDigestShape.FindStringSubmatch(computed)
+	if r == nil || c == nil {
+		return false
+	}
+	return r[1] != c[1]
+}
+
+// legacyUnkeyedDigest matches a digest written by the pre-keyed scheme: exactly 64 lowercase hex
+// characters, no prefix. That is `hex.EncodeToString` of a SHA-256 sum and nothing else.
+//
+// THE SHAPE IS THE TEST, and it is anchored at both ends deliberately. Anything that is not this exact
+// shape -- a `v2:` digest that does not match, a hand-written sentinel, 63 or 65 characters, uppercase
+// hex, junk -- is NOT adopted. It falls through to rotated, so the operator practice of clearing or
+// overwriting the field to force a push keeps working. Adopting on a loose match would silently disable
+// that, and the operator would have no way to tell a push that was adopted from one that was never seen.
+var legacyUnkeyedDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// isLegacyUnkeyedDigest reports whether a recorded digest came from the unkeyed scheme.
+func isLegacyUnkeyedDigest(recorded string) bool {
+	return legacyUnkeyedDigest.MatchString(recorded)
+}
+
+// digestVersionTag names the scheme a recorded digest was written by, for a log field.
+//
+// "untagged" is the answer for everything the unkeyed scheme produced, which is every value this feature
+// adopts today. The function is written generally anyway so that a later scheme adopting from `v2:`
+// reports something true rather than this function's one hard-coded answer.
+func digestVersionTag(recorded string) string {
+	if i := strings.Index(recorded, ":"); i > 0 {
+		return recorded[:i+1]
+	}
+	return "untagged"
+}
+
+// digestKeySource locates the HMAC key this controller fingerprints referenced Secret values with.
+//
+// GIVEN, NOT DERIVED -- the same rule the generated Deployment states for the ownership Lease name, and
+// for the same reason it states there: a controller that computes a name its own Role does not grant
+// cannot read the object, and the failure arrives at runtime on a consumer's cluster rather than at
+// render time. The generated Deployment passes the name; this controller never builds it.
+type digestKeySource struct {
+	// Namespace is the controller's OWN namespace (POD_NAMESPACE), not the watched one, which is empty
+	// for a cluster-wide watch.
+	Namespace string
+	// Name is the key Secret's name, as the generated Deployment supplies it.
+	Name string
+	// Key is the entry inside that Secret holding the HMAC key.
+	Key string
+}
 
 // updateScopedSecretRefMapping returns the UPDATE verb's field-mapping entries, which are the only
 // ones whose secretRef resolvers may contribute to the digest.
@@ -70,36 +181,112 @@ func resolverDigestSources(r *getter.Resource, mg *unstructured.Unstructured) ([
 // The input strings are pre-sorted by CollectSecretRefSources and each is "<source>\x00<fingerprint>",
 // so the digest is stable under reordering of the mapping and changes if any source is added,
 // removed, repointed or refingerprinted.
-func resolverDigest(parts []string) string {
+func resolverDigest(keyID string, parts []string) string {
 	h := sha256.New()
 	for _, p := range parts {
 		// Length-prefixed, so no combination of source and fingerprint can be re-split differently
 		// and collide with another set (a "a\x00bc" / "ab\x00c" pair digests identically otherwise).
 		fmt.Fprintf(h, "%d:%s\n", len(p), p)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	// TAGGED WITH THE SCHEME AND THE KEY, so a recorded digest says both which scheme wrote it and which
+	// key. See resolverDigestVersionPrefix and keyedDigestShape.
+	return resolverDigestVersionPrefix + keyID + ":" + hex.EncodeToString(h.Sum(nil))
+}
+
+// DefaultDigestKeySecretEntry is the entry, inside the key Secret, that holds the HMAC key.
+//
+// A CONSTANT RATHER THAN A FLAG, unlike the Secret's name. The name has to be given because the provider
+// chooses it per RestDefinition and the Role grants it by name; the entry inside a Secret this provider
+// creates itself is not a consumer's choice, and a flag for it would be a parameter with exactly one
+// correct value. The field on digestKeySource stays, so a test and the way-back script have one place to
+// read it from rather than a literal each.
+const DefaultDigestKeySecretEntry = "key"
+
+// SetResolverDigestKeySource wires the location of the secretRef resolver digest's HMAC key.
+//
+// A SETTER RATHER THAN A CONSTRUCTOR PARAMETER, following SetCreateRefusalReportAfter and
+// SetEventRecorder for the reason given there. The cost of a setter is that a caller which forgets it
+// gets the feature silently off, so main.go's call is asserted by a test rather than assumed -- an
+// uncalled setter is invisible to the build, to the unit tests and to a live cluster alike.
+//
+// An empty entry name defaults to DefaultDigestKeySecretEntry. An empty namespace or name does NOT
+// default to anything: it leaves the digest disabled, which resolverDigestKey reports.
+func (h *handler) SetResolverDigestKeySource(namespace, name, entry string) {
+	if entry == "" {
+		entry = DefaultDigestKeySecretEntry
+	}
+	h.digestKeySrc = digestKeySource{Namespace: namespace, Name: name, Key: entry}
+}
+
+// resolverDigestKey returns the HMAC key, reading it at most once per process on success.
+//
+// CACHED ONLY ON SUCCESS, which is the whole of the caching policy and the part worth stating. The key
+// Secret is created by the provider alongside this controller's Deployment, so a controller can start
+// before the Secret exists; caching a failure would make that ordering window permanent for the life of
+// the pod, and the detector would stay off until something restarted it. Caching a success is safe
+// because the key is created once and never rotated -- rotating it would make every recorded digest
+// incomparable, which is the mass-write case the version prefix exists to avoid.
+func (h *handler) resolverDigestKey(ctx context.Context) ([]byte, error) {
+	h.digestKeyMu.Lock()
+	defer h.digestKeyMu.Unlock()
+	if len(h.digestKeyCached) > 0 {
+		return h.digestKeyCached, nil
+	}
+	src := h.digestKeySrc
+	if src.Name == "" || src.Namespace == "" || src.Key == "" {
+		// NOT a silent fallback to the unkeyed scheme. Falling back would reinstate issue 1365 on every
+		// resource whose key is missing, and it would do so invisibly: the digest would still be written,
+		// still be 64 hex characters, and still look exactly like a working detector.
+		return nil, fmt.Errorf("no resolver digest key source is configured (namespace=%q secret=%q key=%q); "+
+			"the generated Deployment supplies all three", src.Namespace, src.Name, src.Key)
+	}
+	sec, err := h.dynamicClient.Resource(secretGVR).Namespace(src.Namespace).
+		Get(ctx, src.Name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("reading the resolver digest key from secret %s/%s: %w", src.Namespace, src.Name, err)
+	}
+	// `data` reaches a dynamic client as base64 TEXT, because that is the wire form of a Secret. Decoding
+	// it means the key is the bytes an operator sees with `-o jsonpath | base64 -d`, so anything that has
+	// to recompute a digest outside this process arrives at the same answer.
+	enc, found, derr := unstructured.NestedString(sec.Object, "data", src.Key)
+	if derr != nil || !found || enc == "" {
+		return nil, fmt.Errorf("secret %s/%s carries no %q entry for the resolver digest key", src.Namespace, src.Name, src.Key)
+	}
+	key, b64err := base64.StdEncoding.DecodeString(enc)
+	if b64err != nil || len(key) == 0 {
+		return nil, fmt.Errorf("the %q entry of secret %s/%s is not a usable resolver digest key", src.Key, src.Namespace, src.Name)
+	}
+	h.digestKeyCached = key
+	return h.digestKeyCached, nil
 }
 
 // fingerprintSource returns the per-source value fed into the digest.
 //
 // THIS IS THE ONE CHOICE-DEPENDENT FUNCTION in the feature, and it is isolated here deliberately.
 //
-// It returns the referenced Secret's RESOURCE VERSION -- not the secret's value. Every write to a
-// Secret changes its resourceVersion, so this never misses a content change; and it reveals nothing
-// about the content, so the digest is safe to publish in a status field that anyone with `get` on
-// the CR can read.
+// It returns a KEYED fingerprint of the referenced value: HMAC-SHA256 under a key held in a Secret the
+// CR's own readers were not granted. It used to return the Secret's RESOURCE VERSION instead, and the
+// comment that stood here claimed the cost of that was "one idempotent vendor write ... it cannot
+// corrupt anything". THAT CLAIM IS FALSE AND WAS MEASURED FALSE (issue 1365): for a vendor whose update
+// verb carries a credential, re-sending an unchanged value is not idempotent at the vendor -- it
+// OVERWRITES a password the user had since chosen, with `Ready=True` throughout. A consumer reproduced
+// it on two chart versions: intact at +61s, reset at +91s, and a five-minute control with no write to
+// the Secret sent nothing. A label-only write to a Secret was enough to trigger it, because a label
+// moves the resourceVersion and does not touch the value.
 //
-// WHY NOT A DIGEST OF THE VALUE, which is what issue 598 proposed. A value digest in a readable
-// field is a password-cracking oracle. Salting it with the resource's UID does not help, because the
-// UID is readable by the same `get` that reads the digest. Measured, single-threaded, on this
-// machine: a 6-digit PIN falls out of a UID-salted SHA-256 value digest in 0.25 seconds, and eight
-// lowercase letters in about ten seconds on one mid-range GPU. The secret values a secretRef points
-// at are, by construction, ones the CR's readers were NOT granted access to.
+// WHY A KEY, rather than a bare digest of the value -- which is what issue 598 proposed and rejected,
+// correctly. A bare value digest in a readable status field is a password-cracking oracle. Salting it
+// with the resource's UID does not help, because the UID is readable by the same `get` that reads the
+// digest. Measured, single-threaded: a 6-digit PIN falls out of a UID-salted SHA-256 value digest in
+// 0.25 seconds, and eight lowercase letters in about ten seconds on one mid-range GPU. An HMAC key that
+// the CR's readers cannot read removes the oracle while keeping the value as the thing fingerprinted,
+// which is what makes "the value did not change" answerable at all.
 //
-// THE COST of using resourceVersion instead: a write to the Secret that does not change the value it
-// holds still moves the resourceVersion, so an update is issued that re-sends an unchanged value.
-// That is one idempotent vendor write, it is visible and attributable, and it cannot corrupt
-// anything. The value-digest alternative trades that for a permanent disclosure surface on every CR.
+// THE COST of keying: the key is one more object that must exist, and a controller that cannot read it
+// computes nothing rather than falling back. That is deliberate -- see resolverDigestKey.
+//
+// THE KEY'S PRESENCE stays part of the fingerprint, below, for the reason it always was: a Secret that
+// stops carrying the key is a change the vendor needs to hear about.
 func (h *handler) fingerprintSource(ctx context.Context, src fieldmapping.SecretRefSource) (string, error) {
 	sec, err := h.dynamicClient.Resource(secretGVR).Namespace(src.Namespace).
 		Get(ctx, src.Name, metav1.GetOptions{})
@@ -113,10 +300,27 @@ func (h *handler) fingerprintSource(ctx context.Context, src fieldmapping.Secret
 		return "", fmt.Errorf("reading data of secret %s/%s: %w", src.Namespace, src.Name, derr)
 	}
 	present := "absent"
-	if _, ok := data[src.Key]; ok {
+	value := ""
+	if raw, ok := data[src.Key]; ok {
 		present = "present"
+		// Fingerprinted as the base64 TEXT the apiserver returns, not as decoded bytes. base64 is
+		// injective, so the two detect exactly the same set of changes, and keeping the text avoids a
+		// decode error path on a value this controller otherwise never has to interpret. A non-string
+		// `data` entry cannot occur through the apiserver; if one ever did, it would read as an empty
+		// value, which the presence marker still distinguishes from an absent key.
+		if str, isStr := raw.(string); isStr {
+			value = str
+		}
 	}
-	return sec.GetResourceVersion() + "\x00" + present, nil
+	key, kerr := h.resolverDigestKey(ctx)
+	if kerr != nil {
+		return "", kerr
+	}
+	mac := hmac.New(sha256.New, key)
+	// Length-prefixed for the same reason resolverDigest length-prefixes its parts: without it a value
+	// ending in the separator and a shorter value plus a marker could produce the same input.
+	fmt.Fprintf(mac, "%d:%s\n%d:%s\n", len(value), value, len(present), present)
+	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
 // resolverDigestNow computes this instance's current digest.
@@ -139,7 +343,12 @@ func (h *handler) resolverDigestNow(ctx context.Context, r *getter.Resource, mg 
 		}
 		parts = append(parts, src.String()+"\x00"+fp)
 	}
-	return resolverDigest(parts), true, nil
+	// The key is already cached by the fingerprinting above, so this costs no further read.
+	key, kerr := h.resolverDigestKey(ctx)
+	if kerr != nil {
+		return "", true, kerr
+	}
+	return resolverDigest(digestKeyID(key), parts), true, nil
 }
 
 // recordedResolverDigest reads the digest last recorded on the CR. An absent, null or non-string
@@ -202,6 +411,21 @@ const (
 	digestRotated
 	// digestNeedsBootstrap: nothing is recorded yet. Adopt the current fingerprints, report no drift.
 	digestNeedsBootstrap
+	// digestAdoptedWithoutComparison: the recorded digest was written by the unkeyed scheme, so it
+	// cannot be compared with a keyed one. Adopt the current fingerprints, report NO drift, and say so
+	// in a condition.
+	//
+	// WHY NOT ROTATED, which is the reading that looks more careful. "Rotated" means "push the current
+	// value", and at an upgrade every resource in the install is in this state at once -- so it would
+	// mean one vendor write per CR, each re-sending a value nobody changed. That write is the defect
+	// this feature exists to stop, and performing it on the whole install as the fix's own first act
+	// would be the fix reinstating the bug at maximum blast radius.
+	//
+	// WHY NOT SILENTLY, which is what a bare bootstrap would do. Adoption without comparison means
+	// exactly one rotation can be missed: one performed while the old controller was running and never
+	// pushed. That is a real gap, it is unknowable from here, and the only honest thing is to record
+	// that it was adopted rather than compared -- which is what the condition is for.
+	digestAdoptedWithoutComparison
 )
 
 func (v resolverDigestVerdict) String() string {
@@ -214,6 +438,8 @@ func (v resolverDigestVerdict) String() string {
 		return "Rotated"
 	case digestNeedsBootstrap:
 		return "NeedsBootstrap"
+	case digestAdoptedWithoutComparison:
+		return "AdoptedWithoutComparison"
 	}
 	return "unknown"
 }
@@ -240,9 +466,25 @@ func resolverDigestDecision(inScope bool, recorded, computed string) resolverDig
 	switch {
 	case recorded == computed:
 		return digestUnchanged
-	case recorded != "":
-		return digestRotated
-	default:
+	case recorded == "":
 		return digestNeedsBootstrap
+	case isLegacyUnkeyedDigest(recorded):
+		// A digest from the scheme this one replaces. `computed` always carries the version prefix, so
+		// it can never equal a bare 64-hex value and this branch is never reachable for an equal pair.
+		return digestAdoptedWithoutComparison
+	case keyedDigestUnderAnotherKey(recorded, computed):
+		// THIS SCHEME, ANOTHER KEY: the key was lost and recreated, or restored away. The values cannot
+		// be compared under a key that no longer exists, so they are adopted exactly as a pre-upgrade
+		// digest is -- same verdict, same condition, same event, same log line. Calling it a rotation
+		// would push every credential in the install at the next pod restart.
+		return digestAdoptedWithoutComparison
+	default:
+		// EVERYTHING ELSE IS A ROTATION, and that is what keeps the operator's push working. A value
+		// written into this field by hand to force an update -- a sentinel, a cleared-and-retyped
+		// string, a `v2:` digest from another resource -- is not the shape the old scheme produced, so
+		// it is not adopted. It differs from `computed`, so it pushes, which is what the operator asked
+		// for. The one case this does not cover is a hand-written value that happens to be exactly 64
+		// lowercase hex characters; that is adopted, and the condition says it was.
+		return digestRotated
 	}
 }

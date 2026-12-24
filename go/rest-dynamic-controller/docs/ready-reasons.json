@@ -200,6 +200,13 @@
       "writer": "rest-dynamic-controller"
     },
     {
+      "reason": "AdoptedWithoutComparison",
+      "type": "ResolverDigestRecorded",
+      "status": "True",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller"
+    },
+    {
       "reason": "DigestFieldAbsent",
       "type": "ResolverDigestRecorded",
       "status": "False",

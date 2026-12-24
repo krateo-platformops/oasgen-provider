@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/krateo-platformops/audit"
@@ -108,6 +109,13 @@ const (
 	// reasonPaginationTotalContradicted is the Warning event for a declared total the pages themselves
 	// contradicted (issue 1248, split out by issue 1266). Same string as its condition reason.
 	reasonPaginationTotalContradicted event.Reason = "PaginationTotalContradicted"
+
+	// reasonAdoptedWithoutComparison is the Normal event beside the ResolversDigest condition of the same
+	// reason (issue 1365). NORMAL rather than Warning on purpose: it fires once per resource during one
+	// upgrade, so a Warning on every resource in an install is the noise that teaches people to ignore
+	// warnings. The condition is the durable record; the event is the thing with a timestamp in
+	// `kubectl describe`.
+	reasonAdoptedWithoutComparison event.Reason = "AdoptedWithoutComparison"
 )
 
 func NewHandler(cfg *rest.Config, log logging.Logger, swg getter.Getter, pluralizer pluralizer.PluralizerInterface, prettyJSONDebug bool, hostPolicyCfg hostpolicy.Config, resourcePlural string) controller.ExternalClient {
@@ -182,6 +190,15 @@ type handler struct {
 	// declaredVerbs is the verb set the RestDefinition declares, held for the life of the process (see
 	// DeclaredVerbs). nil is "no verb information".
 	declaredVerbs []managementpolicy.Verb
+
+	// digestKeySrc locates the HMAC key the secretRef resolver digest is computed under (issue 1365).
+	// Zero means "not configured", which DISABLES the digest rather than falling back to the unkeyed
+	// scheme -- see resolverDigestKey for why a fallback would be the bug wearing the fix's name.
+	digestKeySrc digestKeySource
+	// digestKeyCached holds the key after the first successful read; see resolverDigestKey for why only
+	// a success is cached. Guarded by digestKeyMu because Observe runs on several workers.
+	digestKeyMu     sync.Mutex
+	digestKeyCached []byte
 }
 
 // SetEventRecorder wires a Kubernetes Event recorder used to emit Events on the
@@ -1257,7 +1274,15 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 		digestInScope = false
 	}
 	bootstrappedDigest := false
-	switch resolverDigestDecision(digestInScope, recordedResolverDigest(mg), digestNow) {
+	// Set only by the adoption branch, and read at the read-back below. `adoptedFromVersion` is the tag
+	// the PREVIOUS digest carried, which is "untagged" for everything the unkeyed scheme wrote.
+	adoptedWithoutComparison := false
+	adoptedFromVersion := ""
+	// THE BASIS FOR THE COMPARE-AND-SET BELOW, captured before any branch sets the new value on mg. See
+	// reapplyDigestCompareAndSet: the retry must not revert a digest someone else wrote in the window
+	// between a failed status write and its refetch.
+	digestBasis := recordedResolverDigest(mg)
+	switch resolverDigestDecision(digestInScope, digestBasis, digestNow) {
 	case digestNotApplicable:
 		// NOTHING IS WRITTEN HERE -- no digest, and no condition. This is the common case: most kinds
 		// reference no Secret at all, and a resource with nothing to fingerprint must not grow a
@@ -1311,6 +1336,25 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 			return controller.ExternalObservation{}, serr
 		}
 		bootstrappedDigest = true
+
+	case digestAdoptedWithoutComparison:
+		// A digest from the unkeyed scheme. Adopt the current fingerprints and report NO drift -- see
+		// the verdict's own comment for why adopting beats both "rotated" (one vendor write per CR
+		// across the whole install, which is the defect being fixed) and a silent bootstrap.
+		//
+		// THE SAME WRITE AS THE BOOTSTRAP BRANCH, and safe for the same reason: this branch reports no
+		// drift, so there is no verdict for the write to retire.
+		if serr := setResolverDigest(mg, digestNow); serr != nil {
+			log.Error(serr, "Recording the resolver digest")
+			return controller.ExternalObservation{}, serr
+		}
+		bootstrappedDigest = true
+		// REPORTED AT THE READ-BACK, not here, so that a PRUNED field reports being pruned instead --
+		// detection being off entirely matters more than how the value that was not stored had been
+		// arrived at. The version tag is captured now because the branch below runs after `mg` has been
+		// replaced by the apiserver's copy, which already carries the new digest.
+		adoptedWithoutComparison = true
+		adoptedFromVersion = digestVersionTag(digestBasis)
 	}
 
 	log.Debug("Setting condition", "kind", mg.GetKind())
@@ -1351,7 +1395,10 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 			return controller.ExternalObservation{}, err
 		}
 	}
-	mg, err = h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, condition.TypeReady), reapplyStatusKeys(mg, "observedGeneration", statusResolvedResolversDigest)))
+	// observedGeneration stays unconditional -- updateStatusRetrying abandons the write outright if the
+	// generation moved, so there is no interleaving for it to lose. The digest is compared, because
+	// nothing else checks it and it is the one field an operator writes by hand.
+	mg, err = h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, condition.TypeReady), reapplyStatusKeys(mg, "observedGeneration"), reapplyDigestCompareAndSet(digestBasis, recordedResolverDigest(mg))))
 	if err != nil {
 		log.Error(err, "Updating status")
 		return controller.ExternalObservation{}, err
@@ -1366,25 +1413,68 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 	// as inert as the defect it fixes, with nothing anywhere saying so -- and "silently inert" is the
 	// thing #598 exists to stop. Loudly inert is acceptable.
 	if bootstrappedDigest {
-		want := customcondition.ResolverDigestRecorded()
-		if !resolverDigestWasStored(mg, digestNow) {
+		// THREE CASES, NOT TWO, and the third is a bug azuredevops-provider-kog found by reading the
+		// first build. `resolverDigestWasStored` only asks whether the field equals what this pass
+		// wrote. When the compare-and-set correctly KEPT someone else's push, that is also "not equal"
+		// -- and the two-case version then wrote FieldAbsent/False with a message saying the CRD does
+		// not declare the field and to re-apply the RestDefinition. Both untrue, and it never healed:
+		// the next pass pushes, Update records the digest without touching this condition, and every
+		// later Observe finds the digest equal, so `bootstrappedDigest` is false and nothing rewrites
+		// it. The resource said "rotation is not detected here" permanently, while detection worked.
+		//
+		// EMPTY is the only shape that means pruned. Anything else non-empty means somebody else wrote
+		// the field, which is neither a pruned CRD nor an adoption this pass may claim.
+		var want metav1.Condition
+		announceAdoption := false
+		switch {
+		case resolverDigestWasStored(mg, digestNow):
+			want = customcondition.ResolverDigestRecorded()
+			if adoptedWithoutComparison {
+				want = customcondition.ResolverDigestAdoptedWithoutComparison()
+				announceAdoption = true
+			}
+		case recordedResolverDigest(mg) == "":
+			// PRUNED. The write succeeded, returned no error, and the field is simply not there.
 			want = customcondition.ResolverDigestFieldAbsent()
 			log.Info("The resolver digest did not persist, so a Secret rotation will not be detected for "+
 				"this resource: its CRD does not declare the field. Re-apply its RestDefinition to regenerate it",
 				"kind", mg.GetKind(), "field", statusResolvedResolversDigest)
+		default:
+			// SOMEBODY ELSE WROTE IT, and the compare-and-set kept their value deliberately. No digest
+			// condition is written this pass and no adoption is announced: this pass's digest is not
+			// what the field holds, so neither claim would be true. The next Observe reaches a verdict
+			// about whatever they wrote.
+			log.Debug("The resolver digest field holds a value this pass did not write; leaving the "+
+				"digest condition alone", "kind", mg.GetKind(), "field", statusResolvedResolversDigest)
 		}
-		changed, cerr := setConditionIfChanged(mg, want)
-		if cerr != nil {
-			log.Error(cerr, "Setting the resolver-digest condition")
-			return controller.ExternalObservation{}, cerr
+		if announceAdoption {
+			h.eventRecorder.Event(mg, event.Normal(reasonAdoptedWithoutComparison, "Observe",
+				"Adopted a pre-upgrade resolver digest without comparing the current values."))
+			// NEITHER FIELD CAN CARRY A VALUE: one is a version tag, the other a count. The digest is
+			// not logged either -- it is keyed, but a log is a different readership again and it buys
+			// nothing here.
+			adoptedSources, _ := resolverDigestSources(&clientInfo.Resource, mg)
+			log.Info("Adopted a pre-upgrade resolver digest without comparison",
+				"digestVersion", adoptedFromVersion,
+				"sources", len(adoptedSources))
 		}
-		// Only on a real transition. This branch is reached on every poll for a resource whose field
-		// is pruned, so an unguarded write here would be one API update per reconcile, forever, for
-		// exactly the consumers already worst affected.
-		if changed {
-			if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, want.Type)); uerr != nil {
-				log.Error(uerr, "Updating status")
-				return controller.ExternalObservation{}, uerr
+		// An empty Type is the third case above: nothing to say, so nothing is written. Guarded rather
+		// than returned early, so this block has one exit and the observation below stays the only
+		// place that reports up-to-date.
+		if want.Type != "" {
+			changed, cerr := setConditionIfChanged(mg, want)
+			if cerr != nil {
+				log.Error(cerr, "Setting the resolver-digest condition")
+				return controller.ExternalObservation{}, cerr
+			}
+			// Only on a real transition. This branch is reached on every poll for a resource whose
+			// field is pruned, so an unguarded write here would be one API update per reconcile,
+			// forever, for exactly the consumers already worst affected.
+			if changed {
+				if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, want.Type)); uerr != nil {
+					log.Error(uerr, "Updating status")
+					return controller.ExternalObservation{}, uerr
+				}
 			}
 		}
 	}
@@ -2869,6 +2959,14 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		}
 	}
 
+	// UNCONDITIONAL HERE, AND THAT IS NOT AN OVERSIGHT -- the Observe path's write of this same field is
+	// a compare-and-set (reapplyDigestCompareAndSet) and this one deliberately is not.
+	//
+	// The distinction is the one the comment above draws: Observe ADOPTS ("assume what is there now is
+	// what was sent"), this records a CLAIM ABOUT WHAT WAS SENT. An operator who wrote the field by hand
+	// to force a push has had that push satisfied by the update that just succeeded, so retiring their
+	// value is correct. Guarding here instead would leave the sentinel in place, and since the sentinel
+	// never matches a computed digest, every subsequent poll would push again -- forever.
 	mg, err = h.updateStatusRetrying(ctx, mg, reapplyAll(reapplyConditionTypes(mg, condition.TypeReady, customcondition.TypeUpdateBodyComplete), reapplyResponseStatus(clientInfo, statusBody), reapplyStatusKeys(mg, statusResolvedResolversDigest)))
 	if err != nil {
 		log.Error(err, "Updating status")
