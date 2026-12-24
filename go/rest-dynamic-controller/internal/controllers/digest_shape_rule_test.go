@@ -147,3 +147,34 @@ func TestADigestFromALostKeyIsAdoptedAndNotPushed(t *testing.T) {
 		"a digest under a key that no longer exists must be adopted; treating it as a rotation would push "+
 			"every credential in the install at the next pod restart")
 }
+
+// WHAT THIS CONTROLLER WRITES MUST BE WHAT IT RECOGNISES, and nothing else held that.
+//
+// The shape regex and the key-id length were two independent facts: a literal `{16}` in the regex
+// beside a `resolverDigestKeyIDLen` constant. Change the constant and every digest the controller
+// writes stops matching its own shape, so every comparison falls through to `rotated` and the install
+// pushes every credential it has -- the exact event this change exists to prevent, reachable by
+// editing one number. The regex is built from the constants now, and this test is what keeps them
+// agreeing: it asserts the round trip rather than either end.
+func TestWhatIsWrittenIsRecognised(t *testing.T) {
+	key := []byte("a test key for the round trip")
+	written := resolverDigest(digestKeyID(key), []string{"src\x00fingerprint"})
+
+	require.Regexp(t, keyedDigestShape, written,
+		"the controller must recognise the shape it writes; if this fails, every comparison falls "+
+			"through to rotated and the install pushes every credential")
+
+	// IDENTICAL INPUT, IDENTICAL KEY -> unchanged. The decision must not see its own output as drift.
+	require.Equal(t, digestUnchanged, resolverDigestDecision(true, written, written))
+
+	// SAME KEY, DIFFERENT VALUE -> rotated. Reached through the shape rule, so it also proves the
+	// regex matched: a value that failed the shape would land on rotated for the wrong reason.
+	other := resolverDigest(digestKeyID(key), []string{"src\x00a different fingerprint"})
+	require.NotEqual(t, written, other, "control: the two fixtures must differ")
+	require.Equal(t, digestRotated, resolverDigestDecision(true, written, other))
+	require.False(t, keyedDigestUnderAnotherKey(written, other),
+		"same key: the rotation above must NOT be attributed to a key change")
+
+	// And the id inside the digest is the id the helper reports, not merely something 16 chars long.
+	require.Equal(t, digestKeyID(key), keyedDigestShape.FindStringSubmatch(written)[1])
+}

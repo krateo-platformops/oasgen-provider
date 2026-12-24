@@ -66,7 +66,15 @@ const resolverDigestKeyIDLen = 16
 // values cannot be compared and are adopted; the same id with a different digest is a real rotation.
 // Issue 1365 recorded the opposite expectation -- "rotating is a bootstrap" -- which was wrong about this
 // build, because a tagged digest is not empty and so never reached the bootstrap branch.
-var keyedDigestShape = regexp.MustCompile(`^v2:([0-9a-f]{16}):[0-9a-f]{64}$`)
+//
+// BUILT FROM THE CONSTANTS, never spelled out. A literal `{16}` here would silently disagree with
+// resolverDigestKeyIDLen the moment anyone changed it: digestKeyID would emit a shorter id,
+// every digest this controller writes would stop matching its own shape, every comparison would
+// fall through to `rotated`, and the install would push every credential it has. The one thing
+// this whole change exists to prevent, reachable by editing a number.
+var keyedDigestShape = regexp.MustCompile(
+	fmt.Sprintf(`^%s([0-9a-f]{%d}):[0-9a-f]{64}$`,
+		regexp.QuoteMeta(resolverDigestVersionPrefix), resolverDigestKeyIDLen))
 
 // digestKeyID derives the key's public id: a MAC of a fixed label under the key itself.
 //
