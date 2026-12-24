@@ -59,6 +59,15 @@ const resolverDigestVersionPrefix = "v2:"
 // Found by checking a claim azuredevops-provider-kog made about the cache, rather than by the claim
 // itself. The other two keep logging only, which is right: a referenced Secret that cannot be read
 // breaks resolution and fails the next create or update visibly.
+//
+// MARKED WHERE IT ARISES, inside resolverDigestKey, and not at a call site. The first attempt marked it
+// in resolverDigestNow, which is unreachable for a key failure: fingerprintSource reads the key for
+// every source before that branch, so the error had already surfaced unmarked and the condition could
+// never appear at all. Same reviewer, next pass.
+//
+// WHEN BOTH ARE BROKEN -- a referenced Secret unreadable AND the key missing -- the referenced one
+// surfaces first, so the operator gets the log line and no key condition until that is repaired, after
+// which the key condition follows. Deliberate: the referenced Secret is the one that also breaks writes.
 var errDigestKeyUnavailable = errors.New("the resolver digest key is unavailable")
 
 // resolverDigestKeyIDLen is how many hex characters of the key's own id a digest carries.
@@ -321,24 +330,24 @@ func (h *handler) resolverDigestKey(ctx context.Context) ([]byte, error) {
 		// NOT a silent fallback to the unkeyed scheme. Falling back would reinstate issue 1365 on every
 		// resource whose key is missing, and it would do so invisibly: the digest would still be written,
 		// still be 64 hex characters, and still look exactly like a working detector.
-		return nil, fmt.Errorf("no resolver digest key source is configured (namespace=%q secret=%q key=%q); "+
-			"the generated Deployment supplies all three", src.Namespace, src.Name, src.Key)
+		return nil, fmt.Errorf("%w: no key source is configured (namespace=%q secret=%q key=%q); "+
+			"the generated Deployment supplies all three", errDigestKeyUnavailable, src.Namespace, src.Name, src.Key)
 	}
 	sec, err := h.dynamicClient.Resource(secretGVR).Namespace(src.Namespace).
 		Get(ctx, src.Name, metav1.GetOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("reading the resolver digest key from secret %s/%s: %w", src.Namespace, src.Name, err)
+		return nil, fmt.Errorf("%w: reading it from secret %s/%s: %w", errDigestKeyUnavailable, src.Namespace, src.Name, err)
 	}
 	// `data` reaches a dynamic client as base64 TEXT, because that is the wire form of a Secret. Decoding
 	// it means the key is the bytes an operator sees with `-o jsonpath | base64 -d`, so anything that has
 	// to recompute a digest outside this process arrives at the same answer.
 	enc, found, derr := unstructured.NestedString(sec.Object, "data", src.Key)
 	if derr != nil || !found || enc == "" {
-		return nil, fmt.Errorf("secret %s/%s carries no %q entry for the resolver digest key", src.Namespace, src.Name, src.Key)
+		return nil, fmt.Errorf("%w: secret %s/%s carries no %q entry", errDigestKeyUnavailable, src.Namespace, src.Name, src.Key)
 	}
 	key, b64err := base64.StdEncoding.DecodeString(enc)
 	if b64err != nil || len(key) == 0 {
-		return nil, fmt.Errorf("the %q entry of secret %s/%s is not a usable resolver digest key", src.Key, src.Namespace, src.Name)
+		return nil, fmt.Errorf("%w: the %q entry of secret %s/%s is not usable", errDigestKeyUnavailable, src.Key, src.Namespace, src.Name)
 	}
 	h.digestKeyCached = key
 	return h.digestKeyCached, nil
@@ -427,12 +436,15 @@ func (h *handler) resolverDigestNow(ctx context.Context, r *getter.Resource, mg 
 		}
 		parts = append(parts, src.String()+"\x00"+fp)
 	}
-	// The key is already cached by the fingerprinting above, so this costs no further read.
+	// The key is already cached by the fingerprinting above, so this costs no further read -- AND THAT
+	// SENTENCE IS ALSO A PROOF THAT THIS BRANCH CANNOT FAIL, which is how a mark placed here came to be
+	// dead code. fingerprintSource reads the key for every source first, so a key failure has already
+	// surfaced from the loop above; by the time control reaches here the key is cached and no error is
+	// possible. The marking now happens inside resolverDigestKey, where the failure arises, so every
+	// caller carries it -- including fingerprintSource, and including any caller added later.
 	key, kerr := h.resolverDigestKey(ctx)
 	if kerr != nil {
-		// MARKED, so the call site can tell a key problem from a referenced-Secret problem. See
-		// errDigestKeyUnavailable.
-		return "", true, fmt.Errorf("%w: %w", errDigestKeyUnavailable, kerr)
+		return "", true, kerr
 	}
 	return resolverDigest(digestKeyID(key), parts), true, nil
 }

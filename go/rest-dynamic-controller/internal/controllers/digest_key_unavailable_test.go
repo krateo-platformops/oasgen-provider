@@ -4,15 +4,17 @@
 package restResources
 
 import (
+	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	customcondition "github.com/krateo-platformops/rest-dynamic-controller/internal/controllers/condition"
+	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 )
 
 // THE GRACE CLOCK, which exists because reporting the first failed read would put a False condition on
@@ -120,27 +122,65 @@ func TestOnlyTheKeyUnavailableStateIsClearedOnRecovery(t *testing.T) {
 	}
 }
 
-// ONLY A KEY PROBLEM MAY WEAR THE KEY CONDITION.
+// ONLY A KEY PROBLEM MAY WEAR THE KEY CONDITION -- THROUGH THE REAL PATH.
 //
-// resolverDigestNow fails for three reasons: the sources could not be resolved, a REFERENCED Secret
-// could not be read, or the key could not be read. The first version of this feature reported all three
-// as "this controller cannot read Secret <the key>" -- naming the wrong Secret and the wrong cause on a
-// resource whose actual problem is its own credential. A false diagnosis on the resource is worse than
-// the silence it replaced.
+// The first version of this test built its errors with fmt.Errorf and asked errors.Is about them. It
+// was green, and it was green on DEAD CODE: the mark was placed in resolverDigestNow, which cannot be
+// reached by a key failure, because fingerprintSource reads the key for every source first and returned
+// its error unmarked. So the condition could never appear at all -- the silence this whole state exists
+// to end, behind an apparatus that looked like it worked. A fabricated error cannot see that; only the
+// real call path can. azuredevops-provider-kog found it by reading, and named these three cases.
 func TestOnlyAKeyErrorIsTreatedAsAKeyProblem(t *testing.T) {
-	keyErr := fmt.Errorf("%w: %w", errDigestKeyUnavailable,
-		errors.New(`reading the resolver digest key from secret ns/widgets-rd-controller-digest-key: forbidden`))
-	require.True(t, errors.Is(keyErr, errDigestKeyUnavailable),
-		"a wrapped key failure must be recognised, or the condition is never reported at all")
-
-	// The two that must NOT be reported as a key problem. Both are shaped like the real thing: one even
-	// mentions a secret, which is exactly why matching on the message would not do.
-	for _, other := range []error{
-		errors.New("reading secret team-a/vendor-credentials: forbidden"),
-		errors.New("resolving the digest sources for widgets.example.com/v1alpha1: no such field"),
-		fmt.Errorf("wrapping: %w", errors.New("secret team-a/vendor-credentials not found")),
-	} {
-		require.False(t, errors.Is(other, errDigestKeyUnavailable),
-			"a referenced-Secret or source failure must not be reported as the key being unavailable: %v", other)
+	const ns = "team-a"
+	r := &getter.Resource{VerbsDescription: []getter.VerbsDescription{
+		{Action: "update", FieldMapping: []getter.FieldMappingItem{
+			secretRefEntry("password", "spec.ref.name", "spec.ref.key"),
+		}},
+	}}
+	cr := func() *unstructured.Unstructured {
+		mg := &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "widgets.example.com/v1alpha1",
+			"kind":       "Widget",
+			"metadata":   map[string]interface{}{"name": "w", "namespace": ns},
+		}}
+		require.NoError(t, unstructured.SetNestedField(mg.Object, "vendor-credentials", "spec", "ref", "name"))
+		require.NoError(t, unstructured.SetNestedField(mg.Object, "password", "spec", "ref", "key"))
+		return mg
 	}
+	referenced := keyedSecret(ns, "vendor-credentials", "7",
+		map[string]string{"password": "the-vendor-value"}, nil)
+	keyNoEntry := keyedSecret("krateo-system", "widgets-rd-controller-digest-key", "1",
+		map[string]string{"wrong-entry": "x"}, nil)
+
+	for _, tc := range []struct {
+		name    string
+		objs    []runtime.Object
+		wantKey bool
+		why     string
+	}{
+		{"referenced Secret there, key Secret missing", []runtime.Object{referenced}, true,
+			"this is the state the condition exists for, and it was unreachable"},
+		{"key there, referenced Secret missing", []runtime.Object{keySecret("krateo-system")}, false,
+			"the resource's own credential is the problem; naming the key Secret would send the " +
+				"operator to a Secret that is perfectly fine"},
+		{"key Secret there, its entry missing", []runtime.Object{referenced, keyNoEntry}, true,
+			"a key that cannot be used is a key problem, not a credential problem"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := keyedHandler(t, tc.objs...)
+			_, inScope, err := h.resolverDigestNow(context.Background(), r, cr())
+
+			require.Error(t, err, "control: every case here must fail, or the verdict below is vacuous")
+			require.True(t, inScope, "a resource with a secretRef is in scope even when the digest fails")
+			require.Equal(t, tc.wantKey, errors.Is(err, errDigestKeyUnavailable),
+				"%s -- got %v", tc.why, err)
+		})
+	}
+
+	// AND THE HEALTHY CASE, so the three failures above are not all this function can produce.
+	h := keyedHandler(t, referenced, keySecret("krateo-system"))
+	digest, inScope, err := h.resolverDigestNow(context.Background(), r, cr())
+	require.NoError(t, err)
+	require.True(t, inScope)
+	require.Regexp(t, keyedDigestShape, digest, "control: with both Secrets present a real digest comes out")
 }
