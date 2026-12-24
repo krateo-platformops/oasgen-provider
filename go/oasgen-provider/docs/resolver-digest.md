@@ -73,6 +73,19 @@ key**, and that has a consequence worth knowing before you delete one:
 In other words: deleting the key Secret is recoverable and costs one adoption per resource, not a storm
 of writes. It is not free either, so there is no reason to do it deliberately.
 
+**The one change that can be missed.** A value that changes after the controller's last pass under the
+old key, and before its first pass under the new one, is **adopted rather than sent**. The adoption takes
+the current value as the baseline without comparing it, so that particular change never reaches the
+vendor, and no later pass will send it either — from the vendor's point of view nothing happened.
+
+This is not special to a deleted key: it is the cost of **any** adoption, including the one every resource
+performs when upgrading from a version that recorded unkeyed digests. One pass, per resource, and only
+for a change made inside that window.
+
+If you have just deleted a key Secret and a referenced value has also changed, do not rely on detection
+for that one change. Either make the change again after the controller has restarted and reported
+`DigestRecorded`, or push it deliberately.
+
 This was found on a cluster: before it was fixed, a deleted key Secret was **never** recreated. Observe
 dry-runs its create, which succeeds without creating anything, so the rendered output was identical with
 the Secret present or absent and no drift was ever reported. A running controller kept working on its
