@@ -82,9 +82,23 @@ This is not special to a deleted key: it is the cost of **any** adoption, includ
 performs when upgrading from a version that recorded unkeyed digests. One pass, per resource, and only
 for a change made inside that window.
 
-If you have just deleted a key Secret and a referenced value has also changed, do not rely on detection
-for that one change. Either make the change again after the controller has restarted and reported
-`DigestRecorded`, or push it deliberately.
+If a referenced value was changed around the time of the upgrade or of the restart, do not rely on
+detection for that change. Wait until the resource's `ResolverDigestRecorded` condition shows
+`AdoptedWithoutComparison`, then set a value that **differs** from the current one. **Writing the same
+value again is not a change and sends nothing.**
+
+Both halves of that are easy to get wrong, and the first version of this paragraph got both:
+
+- **`DigestRecorded` does not arrive on its own after an adoption.** A successful pass deliberately does
+  not overwrite `AdoptedWithoutComparison`, because a skipped comparison is a fact about that resource
+  rather than a transient state. Measured by a consumer: twenty minutes and many passes after an upgrade,
+  resources still reported `AdoptedWithoutComparison`. Waiting for `DigestRecorded` means waiting forever.
+  (`DigestRecorded` *does* arrive after a key outage that was actually reported — that episode supersedes
+  an earlier adoption.)
+- **Re-writing the same value is not a change.** The adoption already took that value as the baseline, so
+  its fingerprint matches and nothing is sent. Up to 1.21.0 any write to the Secret would have pushed it,
+  which is precisely what this release stops. Use a different value, or two steps: another value, wait for
+  the update, then the one you want.
 
 This was found on a cluster: before it was fixed, a deleted key Secret was **never** recreated. Observe
 dry-runs its create, which succeeds without creating anything, so the rendered output was identical with
