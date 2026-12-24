@@ -322,8 +322,8 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 	// PaginationTotalContradicted out of PaginationNotWalkable: 4, 26, 15 and 11.)
 	// 4 -> 5 True rows on 2026-12-24 (issue 1365): AdoptedWithoutComparison is True, because two consumer
 	// displays treat every non-True condition as not-good and detection genuinely is in place from there on.
-	if trueRows != 5 || nonTrue != 27 || withClearsBy != 27-wantUndetermined || undet != wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 5, 27, %d, %d", trueRows, nonTrue, withClearsBy, undet, 27-wantUndetermined, wantUndetermined)
+	if trueRows != 5 || nonTrue != 28 || withClearsBy != 28-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 5, 28, %d, %d", trueRows, nonTrue, withClearsBy, undet, 28-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}

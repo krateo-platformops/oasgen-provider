@@ -171,5 +171,5 @@ func TestAnUnconfiguredKeySourceReportsItself(t *testing.T) {
 
 	_, err := h.fingerprintSource(context.Background(), src)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "no resolver digest key source is configured")
+	require.Contains(t, err.Error(), "no key source is configured")
 }
