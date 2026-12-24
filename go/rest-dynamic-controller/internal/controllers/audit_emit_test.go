@@ -256,10 +256,26 @@ func TestNoAuditCallSiteInventsAnHTTPMethod(t *testing.T) {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "emitAudit" {
+			if !ok {
 				return true
 			}
-			sites++
+			switch sel.Sel.Name {
+			case "emitDelegatedAudit":
+				// COUNTED, NEVER METHOD-CHECKED. The six delegated sites used to call emitAudit with a
+				// literal "" and a literal 0; they now call this helper, which supplies both in ONE place.
+				// They satisfy the method rule structurally -- there is no method argument here to guess
+				// with -- but they are still audit emission sites and must keep counting towards the
+				// floor, or consolidating call sites into a helper would silently shrink this check's
+				// inventory. That is exactly what happened when the RESTAction ref was added: the floor
+				// fell from 10 to 4 and was right to fail. Counting both emitters restores it to 10
+				// without lowering it, where a floor of 4 would have accepted the next real regression.
+				sites++
+				return true
+			case "emitAudit":
+				sites++
+			default:
+				return true
+			}
 
 			// emitAudit(ctx, mg, serverURL, httpMethod, statusCode, callErr) -- the method is argument 4.
 			require.GreaterOrEqual(t, len(call.Args), 4, "emitAudit signature changed; this test must be updated rather than deleted")
