@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
+	customcondition "github.com/krateo-platformops/rest-dynamic-controller/internal/controllers/condition"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/client/apiaction"
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/fieldmapping"
+	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -219,6 +222,50 @@ const DefaultDigestKeySecretEntry = "key"
 //
 // An empty entry name defaults to DefaultDigestKeySecretEntry. An empty namespace or name does NOT
 // default to anything: it leaves the digest disabled, which resolverDigestKey reports.
+// SetResolverDigestKeyGrace sets how long the key may be unreadable before the resource is told.
+// A non-positive value reports on the first failure.
+func (h *handler) SetResolverDigestKeyGrace(d time.Duration) {
+	h.digestKeyMu.Lock()
+	defer h.digestKeyMu.Unlock()
+	h.digestKeyGrace = d
+}
+
+// digestKeySecretName is the name the provider gave this controller, for the operator-facing message.
+func (h *handler) digestKeySecretName() string {
+	h.digestKeyMu.Lock()
+	defer h.digestKeyMu.Unlock()
+	return h.digestKeySrc.Name
+}
+
+// recordedDigestConditionReason returns the reason currently on TypeResolverDigestRecorded, or "".
+func recordedDigestConditionReason(mg *unstructured.Unstructured) string {
+	for _, c := range unstructuredtools.GetConditions(mg) {
+		if c.Type == customcondition.TypeResolverDigestRecorded {
+			return c.Reason
+		}
+	}
+	return ""
+}
+
+// noteDigestKeyFailure starts or continues the grace clock and reports whether the resource should now
+// be told. False means the failure is still inside the grace window.
+func (h *handler) noteDigestKeyFailure(now time.Time) bool {
+	h.digestKeyMu.Lock()
+	defer h.digestKeyMu.Unlock()
+	if h.digestKeyFirstFailureAt.IsZero() {
+		h.digestKeyFirstFailureAt = now
+	}
+	return now.Sub(h.digestKeyFirstFailureAt) >= h.digestKeyGrace
+}
+
+// noteDigestKeySuccess stops the grace clock. Idempotent, and called on every successful pass, so a
+// single good read ends the window rather than merely pausing it.
+func (h *handler) noteDigestKeySuccess() {
+	h.digestKeyMu.Lock()
+	defer h.digestKeyMu.Unlock()
+	h.digestKeyFirstFailureAt = time.Time{}
+}
+
 func (h *handler) SetResolverDigestKeySource(namespace, name, entry string) {
 	if entry == "" {
 		entry = DefaultDigestKeySecretEntry

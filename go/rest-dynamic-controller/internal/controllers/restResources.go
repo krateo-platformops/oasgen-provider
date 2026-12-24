@@ -199,6 +199,22 @@ type handler struct {
 	// a success is cached. Guarded by digestKeyMu because Observe runs on several workers.
 	digestKeyMu     sync.Mutex
 	digestKeyCached []byte
+	// digestKeyFirstFailureAt is when the key last STARTED being unreadable, zero while it is readable.
+	//
+	// A GRACE CLOCK, NOT A RETRY COUNT, and it exists because of a false alarm that would otherwise hit
+	// every fresh installation. The provider creates the key Secret before it renders the Deployment
+	// that names it, so by the time a controller pod exists the Secret does too -- but RBAC propagation
+	// and a cold client cache are not instant, and the first pass or two can fail to read a Secret that
+	// is perfectly present. Reporting False on that would put an alarming condition on every resource
+	// of a healthy new install, which is the kind of alarm people learn to ignore.
+	//
+	// Time rather than a count, because what matters is how long detection has actually been off, and a
+	// count conflates a fast requeue loop with a slow one. Raised by azuredevops-provider-kog, who asked
+	// what a fresh installation shows before the Secret's grant is effective.
+	digestKeyFirstFailureAt time.Time
+	// digestKeyGrace is how long the key may be unreadable before the resource is told. Configurable
+	// rather than hard-coded; see SetResolverDigestKeyGrace.
+	digestKeyGrace time.Duration
 }
 
 // SetEventRecorder wires a Kubernetes Event recorder used to emit Events on the
@@ -1264,14 +1280,74 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 	// nothing.
 	digestNow, digestInScope, derr := h.resolverDigestNow(ctx, &clientInfo.Resource, mg)
 	if derr != nil {
-		// NOT FATAL TO THE OBSERVATION. A Secret this controller cannot read is a real problem, and
-		// the write path reports it loudly with a field-specific message the moment any create or
-		// update is attempted. Refusing to report whether the resource exists and matches its spec,
-		// because one detector could not run, would turn a credential problem into a resource problem
-		// on a resource that may be perfectly healthy.
+		// NOT FATAL TO THE OBSERVATION. Refusing to report whether the resource exists and matches its
+		// spec, because one detector could not run, would turn a credential problem into a resource
+		// problem on a resource that may be perfectly healthy.
+		//
+		// BUT IT IS NOT SILENT ANY MORE, AND THE COMMENT HERE USED TO SAY IT NEED NOT BE. It claimed
+		// "the write path reports it loudly with a field-specific message the moment any create or
+		// update is attempted" -- true of the REFERENCED Secret, whose failure breaks resolution and
+		// fails the write visibly, and FALSE of the digest key, which no write path touches. With the
+		// key unreadable, resolution, creates and updates all succeed, the resource reads as healthy,
+		// and rotation detection is off indefinitely with one log line per pass to show for it. That is
+		// the silence issue 598 exists to prevent, reintroduced by 598's own fix. Found by
+		// azuredevops-provider-kog asking what the operator would actually SEE.
 		log.Error(derr, "Could not compute the secretRef resolver digest; a rotation is undetected this pass",
 			"kind", mg.GetKind())
 		digestInScope = false
+		// AFTER THE GRACE WINDOW ONLY. See digestKeyFirstFailureAt: a fresh install can fail the first
+		// pass or two on RBAC propagation alone, and False on every resource of a healthy new install
+		// is an alarm people learn to ignore.
+		if h.noteDigestKeyFailure(time.Now()) {
+			want := customcondition.ResolverDigestKeyUnavailable(h.digestKeySecretName())
+			changed, cerr := setConditionIfChanged(mg, want)
+			if cerr != nil {
+				log.Error(cerr, "Setting the resolver-digest key condition")
+				return controller.ExternalObservation{}, cerr
+			}
+			// ONE WRITE PER TRANSITION. This branch is reached on every poll while the key is
+			// unreadable, so an unguarded write would be one API update per reconcile, forever, for
+			// exactly the consumers already worst affected -- the same reasoning as the pruned-field
+			// branch below.
+			if changed {
+				if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, want.Type)); uerr != nil {
+					log.Error(uerr, "Updating status")
+					return controller.ExternalObservation{}, uerr
+				}
+			}
+		}
+	} else {
+		h.noteDigestKeySuccess()
+		// THE WAY OUT, AND DELIBERATELY NARROW. Only a resource currently reporting the key as
+		// unavailable is moved, and only once the digest can actually be computed again.
+		//
+		// A blanket "set Recorded on every success" would overwrite AdoptedWithoutComparison on the
+		// next poll and destroy the record of a skipped comparison, which is a fact about that
+		// resource and not a transient state.
+		//
+		// DECIDED, because it is a judgement and consumers test what is decided: a key-unavailable
+		// episode SUPERSEDES an earlier adoption notice. When the key returns, the resource reports
+		// DigestRecorded and the earlier adoption is not restored. The newer and more useful fact is
+		// "detection works now"; re-asserting an adoption that happened before an outage would be
+		// misleading about ordering. A resource that never saw the failure keeps its adoption.
+		//
+		// RESIDUAL, named rather than hidden: a resource that leaves scope entirely (its last
+		// secretRef removed) while reporting key-unavailable keeps that condition, because there is no
+		// digest to record and no not-applicable state to move it to. Bounded and visible.
+		if digestInScope && recordedDigestConditionReason(mg) == customcondition.ReasonResolverDigestKeyUnavailable {
+			want := customcondition.ResolverDigestRecorded()
+			changed, cerr := setConditionIfChanged(mg, want)
+			if cerr != nil {
+				log.Error(cerr, "Clearing the resolver-digest key condition")
+				return controller.ExternalObservation{}, cerr
+			}
+			if changed {
+				if _, uerr := h.updateStatusRetrying(ctx, mg, reapplyConditionTypes(mg, want.Type)); uerr != nil {
+					log.Error(uerr, "Updating status")
+					return controller.ExternalObservation{}, uerr
+				}
+			}
+		}
 	}
 	bootstrappedDigest := false
 	// Set only by the adoption branch, and read at the read-back below. `adoptedFromVersion` is the tag

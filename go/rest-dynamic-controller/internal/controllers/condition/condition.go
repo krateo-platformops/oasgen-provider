@@ -502,10 +502,21 @@ const TypeResolverDigestRecorded string = "ResolverDigestRecorded"
 // for both, so a single search finds every channel that reports the adoption.
 const ReasonAdoptedWithoutComparison string = "AdoptedWithoutComparison"
 
-// The three states of TypeResolverDigestRecorded.
+// The four states of TypeResolverDigestRecorded.
 const (
 	ReasonResolverDigestRecorded    string = "DigestRecorded"
 	ReasonResolverDigestFieldAbsent string = "DigestFieldAbsent"
+	// ReasonResolverDigestKeyUnavailable: the detector cannot run at all, because this controller
+	// cannot read the key it fingerprints values under.
+	//
+	// THIS STATE EXISTS BECAUSE IT WAS MISSING, and azuredevops-provider-kog asked the question that
+	// found it. A key that could not be read made the controller log once per pass and write nothing
+	// to the resource: credential resolution still works, every create and update succeeds, the
+	// resource reads as healthy, and rotation detection is off indefinitely. That is the silence
+	// issue 598 exists to prevent, reintroduced by 598's own fix -- and the comment at the call site
+	// asserted the opposite, that "the write path reports it loudly", which is true of the REFERENCED
+	// Secret failing and false of this key.
+	ReasonResolverDigestKeyUnavailable string = "DigestKeyUnavailable"
 )
 
 // ResolverDigestRecorded says the digest was written and read back from the live object, so a
@@ -541,6 +552,35 @@ func ResolverDigestFieldAbsent() metav1.Condition {
 			"apiserver discarded it. A change to a referenced Secret will NOT be detected for this " +
 			"resource until its CRD is regenerated -- re-apply its RestDefinition, or upgrade the " +
 			"provider that generated it, so the field is declared",
+	}
+}
+
+// ResolverDigestKeyUnavailable says this controller cannot read the Secret holding the key it
+// fingerprints referenced values under, so no digest can be computed and no rotation will be noticed.
+//
+// FALSE, and deliberately not a degraded-but-working state: nothing about the detector is working. The
+// resource itself may be perfectly healthy -- resolving, creating and updating never touch this key --
+// which is precisely why the operator needs telling, because nothing else on the resource will look
+// wrong.
+//
+// THE SECRET'S NAME IS IN THE MESSAGE because it is the one thing the operator cannot derive: the
+// provider chooses it and hands it to the controller, which never builds it. An empty name falls back
+// to a description rather than printing "Secret ", since a controller that was never given a name is a
+// different fault from one whose named Secret is unreadable.
+func ResolverDigestKeyUnavailable(secretName string) metav1.Condition {
+	where := "the Secret holding its resolver-digest key, whose name it was not given"
+	if secretName != "" {
+		where = "Secret " + secretName
+	}
+	return metav1.Condition{
+		Type:               TypeResolverDigestRecorded,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonResolverDigestKeyUnavailable,
+		Message: "this controller cannot read " + where + ", so it cannot fingerprint the values it " +
+			"resolves. A change to a referenced Secret will NOT be detected for this resource until " +
+			"the key is readable again. The resource is otherwise unaffected: resolving, creating and " +
+			"updating do not use this key",
 	}
 }
 

@@ -215,6 +215,14 @@
       "clearsBy": "undetermined"
     },
     {
+      "reason": "DigestKeyUnavailable",
+      "type": "ResolverDigestRecorded",
+      "status": "False",
+      "verdict": "unevaluated",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
       "reason": "NoCreateVerbDeclared",
       "type": "Synced",
       "status": "False",

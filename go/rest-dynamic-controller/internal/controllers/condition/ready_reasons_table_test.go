@@ -153,6 +153,7 @@ func rdcConstructors() map[string][]metav1.Condition {
 		"ResolverDigestRecorded":                 {ResolverDigestRecorded()},
 		"ResolverDigestFieldAbsent":              {ResolverDigestFieldAbsent()},
 		"ResolverDigestAdoptedWithoutComparison": {ResolverDigestAdoptedWithoutComparison()},
+		"ResolverDigestKeyUnavailable":           {ResolverDigestKeyUnavailable("widgets-rd-controller-digest-key")},
 		"NoCreateVerbDeclaredConditions":         append(NoCreateVerbDeclaredConditions(true), NoCreateVerbDeclaredConditions(false)...),
 		"NoIdentifierRecorded":                   {NoIdentifierRecorded("x")},
 		"AssumedUpToDate":                        {AssumedUpToDate("x")},

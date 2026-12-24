@@ -69,7 +69,7 @@ const (
 	wantReadyRows = 18
 	// 13 -> 14 on 2026-12-24 (issue 1365): AdoptedWithoutComparison, the third state of
 	// ResolverDigestRecorded.
-	wantNonReadyRows = 14
+	wantNonReadyRows = 15
 	wantUndetermined = 12
 	// wantInherited counts NAMES, not rows. unstructured-runtime emits Ready/ReconcilePaused at two
 	// statuses (True and Unknown), so these 14 names stand for 15 (type, status, reason) triples. The

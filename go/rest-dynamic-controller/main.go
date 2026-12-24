@@ -193,6 +193,12 @@ func main() {
 	// name: the generated Role grants it BY NAME, so a controller that computes the name itself can
 	// compute one its Role does not grant, and the failure arrives on a consumer's cluster rather than
 	// at render time. Empty leaves the secretRef resolver digest disabled (issue 1365).
+	digestKeyGrace := flag.Duration("digest-key-grace",
+		env.Duration("REST_CONTROLLER_DIGEST_KEY_GRACE", 2*time.Minute),
+		"How long this controller's resolver-digest key may be unreadable before each resource is told "+
+			"so on its own status. A fresh installation can fail the first pass or two on RBAC "+
+			"propagation alone, and a scary condition on every resource of a healthy new install is an "+
+			"alarm people learn to ignore. 0 reports on the first failure.")
 	digestKeySecret := flag.String("digest-key-secret",
 		env.String("REST_CONTROLLER_DIGEST_KEY_SECRET", ""),
 		"The Secret holding this controller's resolver-digest HMAC key. Supplied by oasgen-provider; read from POD_NAMESPACE.")
@@ -525,6 +531,18 @@ func main() {
 		h.SetResolverDigestKeySource(env.String("POD_NAMESPACE", ""), *digestKeySecret, "")
 	} else {
 		log.Debug("The handler does not accept a resolver digest key source; the flag has no effect")
+	}
+
+	// THE SETTER CALL IS THE FEATURE, for the third time in this function. Without it the grace is the
+	// zero value, which reports on the FIRST failed read -- the false alarm on every fresh install that
+	// this flag exists to avoid. A defaulted field and a configured one are indistinguishable from
+	// everything except the flag's effect, so the call site is what a test must assert.
+	if h, ok := handler.(interface {
+		SetResolverDigestKeyGrace(time.Duration)
+	}); ok {
+		h.SetResolverDigestKeyGrace(*digestKeyGrace)
+	} else {
+		log.Debug("The handler does not accept a resolver digest key grace; the flag has no effect")
 	}
 
 	// The C8 audit emitter (#253). Built from the GLOBAL LoggerProvider that SetupOTLPLogs installed,

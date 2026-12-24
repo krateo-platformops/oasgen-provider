@@ -39,3 +39,33 @@ func TestMainWiresTheResolverDigestKeySource(t *testing.T) {
 		t.Fatal("the key's namespace must be POD_NAMESPACE, not the watched -namespace flag")
 	}
 }
+
+// THE GRACE SETTER IS THE FEATURE TOO. Without the call the grace is the zero value, which reports on
+// the FIRST failed read -- the false alarm on every fresh installation that the flag exists to avoid.
+// A defaulted field and a configured one are indistinguishable from everything except the call.
+func TestMainWiresTheResolverDigestKeyGrace(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		// A read failure must FAIL, not pass vacuously on an empty body.
+		t.Fatalf("reading main.go: %v", err)
+	}
+	body := string(src)
+
+	// CONTROL FIRST: this really is the file that wires the key, so a wrong path cannot pass by
+	// finding nothing.
+	if !strings.Contains(body, "SetResolverDigestKeySource") {
+		t.Fatalf("control failed: main.go does not wire the key source at all; wrong file?")
+	}
+
+	if n := strings.Count(body, "h.SetResolverDigestKeyGrace(*digestKeyGrace)"); n != 1 {
+		t.Errorf("main.go calls SetResolverDigestKeyGrace(*digestKeyGrace) %d times, want exactly 1: "+
+			"without it the grace is zero and every fresh install reports the key as unavailable on "+
+			"its first pass", n)
+	}
+
+	// The DEFAULT must not be zero. The particular value is a judgement; that it is non-zero is not.
+	if !strings.Contains(body, `env.Duration("REST_CONTROLLER_DIGEST_KEY_GRACE", 2*time.Minute)`) {
+		t.Errorf("the digest-key grace default is not the expected non-zero duration; a zero default " +
+			"reports on the first failed read of every fresh installation")
+	}
+}
