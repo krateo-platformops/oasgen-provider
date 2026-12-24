@@ -162,8 +162,25 @@ controller, because it travels through the fleet-wide `rdc.env` ConfigMap.
 RestDefinition CRD and is absent at 1.20.0 and earlier. Downgrading the CRD chart removes it from the
 schema, and the apiserver then **prunes it silently** from every RestDefinition that declares it: the
 declaration is lost, no error is reported, and re-upgrading does not bring it back — the author must
-re-apply it. Nothing else here is one-way. The new `krateo.io/update-agreed-fields` annotation is
-inert to an older controller, which neither reads nor clears it, so it is left behind but harmless.
+re-apply it. Nothing else about the declaration itself is one-way. The new
+`krateo.io/update-agreed-fields` annotation is inert to an older controller, which neither reads nor
+clears it, so it is left behind but harmless.
+
+> Note (2026-12-24): **a version change made while an async operation is in flight can duplicate the
+> resource at the vendor, and the dangerous direction is the upgrade, not the way back.** Measured over
+> a four-step rehearsal, 1.18.0 to 1.21.0 and back and up again, on the published images, with 13
+> operations in flight at each step and 176 writes whose accounts in the stub and in the audit log
+> agree. At rest the transition is clean: 0 writes, `Ready` never lost, 0 restarts, the new
+> controller's first get 47 to 53s after `helm upgrade`, each deletion removed exactly once, and every
+> open operation polled by the new controller with the same id and parameters in both directions. With
+> a **failing rename** in flight it is not: going 1.18.0 to 1.21.0 produced a second project at the
+> vendor in 2 of 2 upgrades, because 1.18.0 clears the identifier before handing over, so 1.21.0
+> observes a resource it cannot find and creates it again. The reverse order does not do this at the
+> moment of the downgrade -- only once 1.18.0 has itself sent an update that fails. `status.id` is lost
+> if the update started on 1.18.0 and kept if it started on 1.21.0. **So the pre-flight check before a
+> version change in either direction is: nothing carrying `krateo.io/async-operation-id`, and nothing
+> being deleted.** The first of those is also why issue 1355 matters here -- an async *delete* never
+> records the annotation at all, so that half of the check cannot be made by looking for it.
 
 ## 2026-12-22 — 1.20.0
 
