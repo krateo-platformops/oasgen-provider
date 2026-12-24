@@ -106,8 +106,34 @@ make the fingerprint differ and a poor way to treat a credential. Raised by a co
 an earlier version of this paragraph and should not have been.
 
 A deliberate push is the right remedy when the value in the Secret is already the one you want: it sends
-what is there without going through a value you do not want. **The exact step belongs here and is not yet
-written down — do not guess it from this file.**
+what is there without going through a value you do not want. Once the controller has restarted and the
+resource is `Ready`:
+
+```
+kubectl patch <plural>.<group> <name> -n <namespace> \
+  --subresource=status --type=merge \
+  -p '{"status":{"resolvedResolversDigest":"v2:force"}}'
+```
+
+Exactly one write, with the value already in the Secret, and the correct digest stands in the field again
+afterwards. It needs `patch` on the resource's **`/status`** subresource — `patch` on the resource alone
+is refused, and that refusal looks like the feature not working. Measured on both 1.21.0 and 1.22.0, so
+it is the same remedy on either side of the upgrade.
+
+**What does NOT push, so do not reach for it.** All three are adopted silently, with no write and no
+error — the field is simply filled in again, which looks exactly like success:
+
+| what you put in the field | what happens |
+| --- | --- |
+| empty, or the field removed | nothing is sent; the digest is refilled |
+| a bare 64-digit hex value | nothing is sent; adopted |
+| a well-formed `v2` digest under another key id | nothing is sent; adopted |
+
+Clearing the field is the obvious thing to try — it is what the way-back script does — and it is one of
+the three that does nothing. "`v2:force`" works because a value that is neither empty, nor a legacy
+digest, nor keyed under a known id is read as a rotation.
+
+Measured on resources in a steady state. Not measured during an outage or part-way through an upgrade.
 
 This was found on a cluster: before it was fixed, a deleted key Secret was **never** recreated. Observe
 dry-runs its create, which succeeds without creating anything, so the rendered output was identical with

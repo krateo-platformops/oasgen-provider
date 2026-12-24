@@ -200,7 +200,7 @@ func TestOnlyAKeyErrorIsTreatedAsAKeyProblem(t *testing.T) {
 // no key, default 2-minute grace, condition never appeared. The unit tests before this one exercised the
 // clock ALONE, never a mixed population, which is why they were all green.
 func TestAResourceWithNoSecretRefDoesNotEndTheGraceWindow(t *testing.T) {
-	h := &handler{logger: logging.NewNopLogger()}
+	h := &handler{}
 	h.SetResolverDigestKeyGrace(2 * time.Minute)
 	t0 := time.Now()
 
