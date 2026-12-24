@@ -1327,10 +1327,26 @@ func (h *handler) finishObservation(ctx context.Context, mg *unstructured.Unstru
 			}
 		}
 	} else {
-		// Ends the grace window. In practice this fires once, early: the key is cached for the life of
-		// the process after its first successful read, so no key error can follow. Kept unconditional
-		// rather than guarded, so the clock stays correct if that caching is ever revisited.
-		h.noteDigestKeySuccess()
+		// Ends the grace window -- BUT ONLY IF THE KEY WAS ACTUALLY READ.
+		//
+		// "No key needed" is not "key read", and conflating the two silenced the condition entirely on
+		// any kind with a mixed population. resolverDigestNow returns ("", false, nil) for a resource
+		// with no secretRef sources, BEFORE it ever touches the key, and that lands here. The grace
+		// clock is one per controller, shared by every resource of the kind, so each pass of a
+		// resource without a secretRef reset the window for all of them. If such a resource came round
+		// more often than the grace period -- two minutes by default -- the condition could never
+		// appear at all, and a lost key produced nothing but a log line.
+		//
+		// MEASURED by keycloak-provider-kog (issue 1365) on a kind with three secretRef resources and
+		// one without: 240 s with no key, grace at the default 2 minutes, and the condition never
+		// appeared. The previous comment here said this was "kept unconditional rather than guarded,
+		// so the clock stays correct if that caching is ever revisited" -- I chose unconditional
+		// deliberately, to be safe against a hypothetical change, and that choice was the defect.
+		// Guarding costs nothing if the caching is revisited: a revisited cache would produce real key
+		// reads, which are exactly what this guard admits.
+		if digestInScope {
+			h.noteDigestKeySuccess()
+		}
 		// THE WAY OUT, AND DELIBERATELY NARROW. Only a resource currently reporting the key as
 		// unavailable is moved, and only once the digest can actually be computed again.
 		//

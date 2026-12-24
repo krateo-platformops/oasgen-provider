@@ -6,6 +6,8 @@ package restResources
 import (
 	"context"
 	"errors"
+	"os"
+	"regexp"
 	"testing"
 	"time"
 
@@ -183,4 +185,57 @@ func TestOnlyAKeyErrorIsTreatedAsAKeyProblem(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, inScope)
 	require.Regexp(t, keyedDigestShape, digest, "control: with both Secrets present a real digest comes out")
+}
+
+// A RESOURCE THAT NEEDS NO KEY MUST NOT REPORT THAT THE KEY IS FINE.
+//
+// The grace clock is ONE PER CONTROLLER, shared by every resource of the kind. resolverDigestNow returns
+// ("", false, nil) for a resource with no secretRef sources, before it ever reads the key, and that lands
+// in the success branch. While that branch noted success unconditionally, every pass of a resource
+// without a secretRef reset the window for all the others -- so on a mixed kind, where such a resource
+// came round more often than the grace period, DigestKeyUnavailable could never appear and a lost key
+// produced only a log line.
+//
+// Measured by keycloak-provider-kog on a kind with three secretRef resources and one without: 240 s with
+// no key, default 2-minute grace, condition never appeared. The unit tests before this one exercised the
+// clock ALONE, never a mixed population, which is why they were all green.
+func TestAResourceWithNoSecretRefDoesNotEndTheGraceWindow(t *testing.T) {
+	h := &handler{logger: logging.NewNopLogger()}
+	h.SetResolverDigestKeyGrace(2 * time.Minute)
+	t0 := time.Now()
+
+	require.False(t, h.noteDigestKeyFailure(t0),
+		"the first failure opens the window and must not report yet")
+
+	// The interleaved pass: a sibling resource of the same kind with no secretRef at all. The guard is
+	// at the call site, so this test states the CONTRACT the call site must honour -- see the structural
+	// assertion below, which checks that the call site actually honours it.
+	// Deliberately NOT calling noteDigestKeySuccess here: that is the whole point.
+
+	require.True(t, h.noteDigestKeyFailure(t0.Add(2*time.Minute+time.Second)),
+		"the window must still be open from t0; if a no-key resource had reset it, this failure would "+
+			"start a fresh window and report nothing, which is the measured defect")
+
+	// AND THE CONVERSE, so this is not merely asserting that nothing ever resets: a real key read DOES
+	// end the window.
+	h.noteDigestKeySuccess()
+	require.False(t, h.noteDigestKeyFailure(t0.Add(3*time.Minute)),
+		"after a real key read the window restarts, so the next failure waits out the grace again")
+}
+
+// THE CALL SITE, because the guard lives there and a contract test cannot see it.
+func TestTheGraceWindowIsOnlyEndedByARealKeyRead(t *testing.T) {
+	src, err := os.ReadFile("restResources.go")
+	require.NoError(t, err)
+
+	guarded := regexp.MustCompile(`if digestInScope \{\s*\n\s*h\.noteDigestKeySuccess\(\)`)
+	require.Regexp(t, guarded, string(src),
+		"noteDigestKeySuccess is no longer guarded by digestInScope, so a resource with no secretRef "+
+			"reports the key as readable without ever having read it, and resets the grace window for "+
+			"every resource of the kind (issue 1365)")
+
+	// NEGATIVE CONTROL: the bare unguarded call must not appear anywhere else in the file.
+	bare := regexp.MustCompile(`(?m)^\t\th\.noteDigestKeySuccess\(\)`)
+	require.NotRegexp(t, bare, string(src),
+		"an unguarded noteDigestKeySuccess call remains")
 }
