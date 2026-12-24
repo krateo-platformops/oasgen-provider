@@ -42,6 +42,10 @@ var driftMessagePrefixes = []string{
 	"the secretRef resolvers of this kind's instances reference a different set of Secrets; reprovisioning their RBAC",
 	"the secretRef RBAC ",
 	"retiring served CRD versions that are no longer declared: ",
+	// Added for issue 1365, and entered in 1267's table in the same change. The controller cannot
+	// fingerprint what it resolves without this Secret, so its absence is drift; recreating it is a
+	// new key, which costs one adoption per resource and no vendor writes.
+	"the resolver digest key Secret ",
 	"the rendered resources changed; redeploying",
 	"the deployed resources drifted from the render; redeploying",
 }
