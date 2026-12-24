@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -102,4 +103,40 @@ func TestObserveConsultsTheDigestKeySecret(t *testing.T) {
 	// NEGATIVE CONTROL: this file must not match a symbol that cannot exist, or the two assertions
 	// above would pass against any file at all.
 	require.NotRegexp(t, regexp.MustCompile(`deploy\.DigestKeySecretDefinitelyNotAThing\(`), string(src))
+}
+
+// A DOC COMMENT SEPARATED FROM ITS FUNCTION BY A BLANK LINE BELONGS TO NOTHING.
+//
+// Twice in one hour in this file: first a new function was inserted between EnsureDigestKeySecret's
+// comment and its body, then the repair removed the function and left the blank line behind. Neither
+// gofmt nor go vet nor the compiler says a word, and the file reads correctly to a human -- the comment
+// is still directly above the function it describes. Only godoc disagrees, by attaching it to nothing.
+//
+// It matters here specifically: that comment is the argument for why this Secret is created-if-absent
+// and never re-applied. Detached, the one function whose safety depends on being understood has no
+// explanation attached to it at all.
+//
+// The first repair asserted "no other function sits in between", which was the property I had just
+// changed and was true while the defect remained. This asserts adjacency, which is the property godoc
+// actually uses.
+func TestEveryFunctionInThisFileKeepsItsDocComment(t *testing.T) {
+	const path = "digestkey.go"
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	lines := strings.Split(string(raw), "\n")
+
+	checked := 0
+	for i, l := range lines {
+		if !strings.HasPrefix(l, "func ") || i == 0 {
+			continue
+		}
+		checked++
+		prev := strings.TrimSpace(lines[i-1])
+		require.Truef(t, strings.HasPrefix(prev, "//"),
+			"%s is not preceded by a comment line, so its documentation is attached to nothing; "+
+				"the line above it is %q", strings.SplitN(l, "(", 2)[0], prev)
+	}
+	// FLOOR: a read that silently returned nothing, or a file whose functions stopped matching the
+	// prefix, would otherwise report every function as correctly documented by finding none.
+	require.GreaterOrEqual(t, checked, 2, "only %d functions examined in %s", checked, path)
 }

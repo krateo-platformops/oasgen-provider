@@ -62,7 +62,6 @@ func DigestKeySecretName(restDefinitionName string) string {
 // NOT DELETED BY Undeploy, deliberately: see the comment on the key Secret in Undeploy itself. One
 // Secret named <restdefinition>-controller-digest-key is therefore left behind per deleted
 // RestDefinition, which is documented rather than silent -- see go/oasgen-provider/docs/resolver-digest.md.
-
 func EnsureDigestKeySecret(ctx context.Context, kube client.Client, nsName types.NamespacedName, labels map[string]string, dryRun bool) (string, error) {
 	name := DigestKeySecretName(nsName.Name)
 	key := types.NamespacedName{Namespace: nsName.Namespace, Name: name}
