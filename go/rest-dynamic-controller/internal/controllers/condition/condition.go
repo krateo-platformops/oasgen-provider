@@ -498,10 +498,25 @@ func NotObserved(detail string) metav1.Condition {
 // gets through on precisely the clusters where the thing it is reporting about is broken.
 const TypeResolverDigestRecorded string = "ResolverDigestRecorded"
 
-// The two states of TypeResolverDigestRecorded.
+// ReasonAdoptedWithoutComparison is the third state's reason, and the Event reason beside it. One string
+// for both, so a single search finds every channel that reports the adoption.
+const ReasonAdoptedWithoutComparison string = "AdoptedWithoutComparison"
+
+// The four states of TypeResolverDigestRecorded.
 const (
 	ReasonResolverDigestRecorded    string = "DigestRecorded"
 	ReasonResolverDigestFieldAbsent string = "DigestFieldAbsent"
+	// ReasonResolverDigestKeyUnavailable: the detector cannot run at all, because this controller
+	// cannot read the key it fingerprints values under.
+	//
+	// THIS STATE EXISTS BECAUSE IT WAS MISSING, and azuredevops-provider-kog asked the question that
+	// found it. A key that could not be read made the controller log once per pass and write nothing
+	// to the resource: credential resolution still works, every create and update succeeds, the
+	// resource reads as healthy, and rotation detection is off indefinitely. That is the silence
+	// issue 598 exists to prevent, reintroduced by 598's own fix -- and the comment at the call site
+	// asserted the opposite, that "the write path reports it loudly", which is true of the REFERENCED
+	// Secret failing and false of this key.
+	ReasonResolverDigestKeyUnavailable string = "DigestKeyUnavailable"
 )
 
 // ResolverDigestRecorded says the digest was written and read back from the live object, so a
@@ -537,6 +552,75 @@ func ResolverDigestFieldAbsent() metav1.Condition {
 			"apiserver discarded it. A change to a referenced Secret will NOT be detected for this " +
 			"resource until its CRD is regenerated -- re-apply its RestDefinition, or upgrade the " +
 			"provider that generated it, so the field is declared",
+	}
+}
+
+// ResolverDigestKeyUnavailable says this controller cannot read the Secret holding the key it
+// fingerprints referenced values under, so no digest can be computed and no rotation will be noticed.
+//
+// FALSE, and deliberately not a degraded-but-working state: nothing about the detector is working. The
+// resource itself may be perfectly healthy -- resolving, creating and updating never touch this key --
+// which is precisely why the operator needs telling, because nothing else on the resource will look
+// wrong.
+//
+// THE SECRET'S NAME IS IN THE MESSAGE because it is the one thing the operator cannot derive: the
+// provider chooses it and hands it to the controller, which never builds it. An empty name falls back
+// to a description rather than printing "Secret ", since a controller that was never given a name is a
+// different fault from one whose named Secret is unreadable.
+func ResolverDigestKeyUnavailable(secretName string) metav1.Condition {
+	where := "the Secret holding its resolver-digest key, whose name it was not given"
+	if secretName != "" {
+		where = "Secret " + secretName
+	}
+	return metav1.Condition{
+		Type:               TypeResolverDigestRecorded,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonResolverDigestKeyUnavailable,
+		Message: "this controller cannot read " + where + ", so it cannot fingerprint the values it " +
+			"resolves. A change to a referenced Secret will NOT be detected for this resource until " +
+			"the key is readable again. The resource is otherwise unaffected: resolving, creating and " +
+			"updating do not use this key",
+	}
+}
+
+// ResolverDigestAdoptedWithoutComparison says the digest recorded on this resource was written by the
+// unkeyed scheme that preceded the keyed comparison (issue 1365), so the current values were adopted as
+// the new baseline rather than compared against it.
+//
+// A THIRD STATE OF TypeResolverDigestRecorded, NOT A TYPE OF ITS OWN -- and the first draft of this
+// feature did add a separate `ResolversDigest` type, which was wrong twice over. Two condition types
+// whose names differ by one letter and one word, both about the same detector, is a reader's problem on
+// every CR; and this type already answers exactly the question being asked, "is rotation detection
+// working for this resource, and how". Adoption is a third answer to that question, so it is a third
+// reason on it. It also means the condition array does not grow, which matters because a consumer's page
+// builder offers `.status.conditions[0].type` as a default Status column.
+//
+// STATUS True. Detection IS in place from here on; what was skipped is one comparison, once. A consumer
+// audit found two displays that treat every non-True condition as not-good, so Unknown -- the more
+// literal reading of "adopted without comparing" -- would report a fault where there is none.
+//
+// FieldAbsent WINS OVER THIS when both apply, which is why the choice is made at the read-back and not
+// in the branch that adopts: a pruned field means detection is off entirely, which is strictly more
+// important than how the value that was not stored had been arrived at.
+//
+// THE MESSAGE NAMES NO VALUE, NO DIGEST AND NO VENDOR TEXT. The condition is readable by anyone with
+// `get` on the CR -- the same readership the keyed digest keeps secret values away from.
+func ResolverDigestAdoptedWithoutComparison() metav1.Condition {
+	return metav1.Condition{
+		Type:               TypeResolverDigestRecorded,
+		Status:             metav1.ConditionTrue,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonAdoptedWithoutComparison,
+		// THE SECOND SENTENCE USED TO PROMISE SOMETHING THAT HAD ALREADY HAPPENED, and
+		// azuredevops-provider-kog caught it: it said "the next successful update records a comparable
+		// digest", while adoption writes a comparable digest in the very pass that sets this condition.
+		// It also implied a transition a reader would wait for and never see, because the next update
+		// does not touch this condition. The first sentence is now cause-neutral too -- adoption has two
+		// causes, a pre-upgrade digest and a digest under a key that no longer exists.
+		Message: "The recorded digest could not be compared with this controller's current one, so the " +
+			"current values were adopted as the baseline without being compared. Changes from now on " +
+			"are compared.",
 	}
 }
 

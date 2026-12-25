@@ -159,6 +159,12 @@ spec:
             # flag computes a DIFFERENT string from the one its Role grants, cannot acquire, and EXITS.
             # That was a shipped bug for one release, found by a consumer with 32 kinds at v2022-11-28.
             - -lease-name={{ "{{" }} .leaseName {{ "}}" }}
+            # THE RESOLVER DIGEST KEY SECRET, GIVEN AND NOT DERIVED, for the same reason as the Lease
+            # name directly above: the generated Role grants it by NAME, so a controller that builds the
+            # name itself can build one its Role does not grant -- and that failure arrives on a
+            # consumer's cluster, not here. The provider creates the Secret and passes the name
+            # (deploy.EnsureDigestKeySecret); the key's namespace is the pod's own, from POD_NAMESPACE.
+            - -digest-key-secret={{ "{{" }} .digestKeySecret {{ "}}" }}
             {{ "{{" }}- if .labelSelector {{ "}}" }}
             # Scopes this controller to the instances its version owns. Every served version runs its own
             # controller and every served endpoint returns every object, so the apiVersion cannot separate

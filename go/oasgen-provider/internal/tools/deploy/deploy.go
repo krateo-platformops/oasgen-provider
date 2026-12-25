@@ -419,6 +419,23 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		Namespace: opts.NamespacedName.Namespace,
 		Name:      opts.NamespacedName.Name + ControllerResourceSuffix,
 	}
+	// THE RESOLVER DIGEST KEY (issue 1365), created before the Deployment that names it so the
+	// controller does not start against a Secret that does not exist yet. A controller that cannot read
+	// the key leaves the detector OFF rather than falling back to the old scheme, so losing this race
+	// costs detection until the next reconcile -- not a wrong answer, but no reason to lose it.
+	digestKeySecret, err := EnsureDigestKeySecret(ctx, opts.KubeClient, opts.NamespacedName, map[string]string{
+		"app.kubernetes.io/name":       deploymentNSName.Name,
+		"app.kubernetes.io/instance":   opts.GVR.Resource,
+		"app.kubernetes.io/version":    opts.GVR.Version,
+		"app.kubernetes.io/component":  "controller",
+		"app.kubernetes.io/part-of":    "krateo",
+		"app.kubernetes.io/managed-by": "krateo",
+	}, opts.DryRunServer)
+	if err != nil {
+		opts.Log("Error ensuring the resolver digest key secret", "error", err)
+		return "", err
+	}
+
 	dep := appsv1.Deployment{}
 	err = templates.CreateK8sObject(
 		&dep,
@@ -428,7 +445,9 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		"serviceAccountName", sa.Name,
 		"labelSelector", opts.LabelSelector,
 		// Passed, not derived: see generatedRBACName.
-		"leaseName", generatedRBACName(opts.GVR))
+		"leaseName", generatedRBACName(opts.GVR),
+		// Passed for the same reason, and the generated Role grants exactly this name.
+		"digestKeySecret", digestKeySecret)
 	if err != nil {
 		opts.Log("Error creating deployment object", "error", err)
 		return "", &PermanentRenderError{What: "the controller Deployment", Err: err}
@@ -461,7 +480,11 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 			"serviceAccountName", sa.Name,
 			"labelSelector", opts.LabelSelector,
 			// Passed, not derived: see generatedRBACName.
-			"leaseName", generatedRBACName(opts.GVR))
+			"leaseName", generatedRBACName(opts.GVR),
+			// BOTH RENDERS TAKE THE SAME ARGUMENTS. This second one feeds the restart decision; a value
+			// present in one render and absent in the other is a diff that exists only because the two
+			// calls disagree, and it would cost a pointless rollout on every reconcile.
+			"digestKeySecret", digestKeySecret)
 		if err != nil {
 			opts.Log("Error creating deployment object", "error", err)
 			return "", err
@@ -617,6 +640,20 @@ func liveInstanceCount(ctx context.Context, kube client.Client, gvk schema.Group
 	return 0, nil
 }
 
+// THE RESOLVER-DIGEST KEY SECRET IS NOT DELETED HERE, deliberately.
+//
+// Deleting it would be safe only if nothing still carried a digest written under it. A CR of this kind
+// can outlive its RestDefinition -- deletion is refused while instances exist, but an instance can also
+// be adopted by a RestDefinition recreated under the same name, and then its recorded digest was written
+// under the key this function would have destroyed. Keeping the Secret makes that recreation a no-op;
+// deleting it would turn every surviving CR into an adoption, and an adoption takes its baseline WITHOUT
+// comparing, so one real change per CR would go undetected in that pass.
+//
+// The cost of keeping it is one orphaned Secret per deleted RestDefinition, holding a random 32-byte
+// value that is no longer a key to anything. It is inert rather than harmless-looking: anyone cleaning up
+// a namespace will find it, so it is written down in go/oasgen-provider/docs/resolver-digest.md rather than left to be
+// rediscovered. Raised by azuredevops-provider-kog, who went looking for this comment because another
+// one claimed it existed.
 func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) error {
 	if opts.Log == nil {
 		return fmt.Errorf("log function is required")

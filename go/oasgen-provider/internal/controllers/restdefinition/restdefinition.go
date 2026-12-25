@@ -834,6 +834,26 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		return e.observeDrift(cr, fmt.Sprintf("retiring served CRD versions that are no longer declared: %v", prunable))
 	}
 
+	// AND THE KEY SECRET ITSELF EXISTS (issue 1365). Unconditional, and deliberately not inside either
+	// gate above: the key is ensured for EVERY generated controller, including one whose RestDefinition
+	// declares no secretRef, so its absence is drift for every kind.
+	//
+	// Nothing else can report this. The Deploy call below dry-runs its create, so it succeeds whether or
+	// not the Secret is there and the rendered output is identical either way; Lookup does not fetch it.
+	// Without this check Update is unreachable and the Secret never returns. See DigestKeySecretMissing.
+	//
+	// A FAILED EVALUATION IS NOT DRIFT, matching every other check in this function.
+	if missingKey, kerr := deploy.DigestKeySecretMissing(ctx, e.kube, types.NamespacedName{
+		Namespace: cr.Namespace, Name: cr.Name,
+	}); kerr != nil {
+		e.log.Debug("Could not check the resolver digest key secret for drift; skipping", "error", kerr)
+	} else if missingKey {
+		e.log.Debug("The resolver digest key secret is missing", "name", deploy.DigestKeySecretName(cr.Name))
+		return e.observeDrift(cr, fmt.Sprintf(
+			"the resolver digest key Secret %q is missing, so this kind's controller could not fingerprint "+
+				"the values it resolves after a restart; recreating it", deploy.DigestKeySecretName(cr.Name)))
+	}
+
 	dig, err := deploy.Deploy(ctx, e.kube, opts)
 	if err != nil {
 		// Deploy renders manifests AND dry-run Applies them, and used to report both as the same bare

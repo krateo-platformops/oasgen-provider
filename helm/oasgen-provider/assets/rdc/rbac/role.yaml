@@ -51,3 +51,25 @@ rules:
     resourceNames:
       - {{`{{ .resource }}`}}-{{`{{ .apiGroup }}`}}-{{`{{ .apiVersion }}`}}
     verbs: ["get", "update"]
+  # THE RESOLVER DIGEST KEY (issue 1365), read once per process to fingerprint referenced Secret values.
+  #
+  # `get` ONLY, AND PINNED BY NAME. This controller never creates, updates or deletes the key -- the
+  # provider does, once, with create-if-absent (deploy.EnsureDigestKeySecret), because a key that is
+  # re-generated makes every digest already recorded incomparable and so turns the next reconcile into
+  # one vendor write per CR across the install.
+  #
+  # NO `list` AND NO `watch`, deliberately, and this is the reason the Secret is addressed by name at
+  # all rather than found by label. resourceNames cannot constrain a list -- the authorizer has no object
+  # name to match for a collection request -- so selecting the key by label would require `list` on
+  # SECRETS, namespace-wide, for every generated controller. That is the blanket secrets grant #473/#475
+  # removed in 0.54.0, and re-introducing it to find one object whose name we already know would trade a
+  # real credential-access boundary for nothing.
+  #
+  # A controller that cannot read this key computes no digest and reports no drift from it, rather than
+  # falling back to the fingerprint scheme this replaces. So a missing grant costs detection, loudly in
+  # the log, and never a wrong answer.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      - {{`{{ .name }}`}}-digest-key
+    verbs: ["get"]

@@ -15,6 +15,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+// testDigestKeyID is a fixed key id for the tests that exercise the digest BODY. The id's own
+// derivation is asserted separately (digest_shape_rule_test.go); holding it constant here keeps these
+// tests measuring what they were written to measure.
+const testDigestKeyID = "00112233445566aa"
+
 func secretRefEntry(inBody, nameFrom, keyFrom string) getter.FieldMappingItem {
 	return getter.FieldMappingItem{
 		InBody: inBody,
@@ -43,19 +48,19 @@ func crWith(obj map[string]any) *unstructured.Unstructured {
 // rotation would be invisible. Asserting the two differ is the only way that prefix is load-bearing
 // rather than decorative.
 func TestTheDigestSeparatesSetsThatConcatenateIdentically(t *testing.T) {
-	a := resolverDigest([]string{"a\x00bc"})
-	b := resolverDigest([]string{"ab\x00c"})
+	a := resolverDigest(testDigestKeyID, []string{"a\x00bc"})
+	b := resolverDigest(testDigestKeyID, []string{"ab\x00c"})
 	assert.NotEqual(t, a, b,
 		"two source sets whose concatenations are equal digest the same, so the length prefix is not "+
 			"doing its job and a repointed secretRef is undetectable")
 
 	// CONTROL: the function must agree with itself, or the inequality above proves nothing.
-	assert.Equal(t, a, resolverDigest([]string{"a\x00bc"}), "the digest is not deterministic")
+	assert.Equal(t, a, resolverDigest(testDigestKeyID, []string{"a\x00bc"}), "the digest is not deterministic")
 }
 
 func TestTheDigestRespondsToEveryInput(t *testing.T) {
 	base := []string{"k1\x00ns1/s1\x00key1\x00rv100\x00present"}
-	d := resolverDigest(base)
+	d := resolverDigest(testDigestKeyID, base)
 
 	for _, tc := range []struct {
 		name  string
@@ -69,7 +74,7 @@ func TestTheDigestRespondsToEveryInput(t *testing.T) {
 		{"no sources at all", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.NotEqual(t, d, resolverDigest(tc.parts),
+			assert.NotEqual(t, d, resolverDigest(testDigestKeyID, tc.parts),
 				"the digest did not move: %s is undetectable", tc.name)
 		})
 	}
@@ -206,8 +211,8 @@ func TestCollectSourcesIsStableAndDeduplicated(t *testing.T) {
 	require.Len(t, fwd, 2, "two distinct resolver keys are two sources even against one Secret")
 	assert.Equal(t, fwd, rev, "the order of the mapping slice changed the collected set")
 	assert.Equal(t,
-		resolverDigest([]string{fwd[0].String(), fwd[1].String()}),
-		resolverDigest([]string{rev[0].String(), rev[1].String()}),
+		resolverDigest(testDigestKeyID, []string{fwd[0].String(), fwd[1].String()}),
+		resolverDigest(testDigestKeyID, []string{rev[0].String(), rev[1].String()}),
 		"reordering the mapping changes the digest, which would issue an update on a no-op edit")
 }
 
@@ -315,14 +320,34 @@ func TestTheDigestIsRecordedOnBootstrapAndNotOnDrift(t *testing.T) {
 	require.Contains(t, src, "func (h *handler) Observe(",
 		"the stripped source lost its function declarations, so it is not the code any more")
 
-	// (1) and (2): the digest is set in exactly TWO places -- Observe's bootstrap and Update's
-	// success branch. A third would almost certainly be a drift-path write.
+	// (1) and (2). THIS USED TO BE A COUNT OF TWO, and a count was the wrong instrument: it proxied
+	// "not on the drift path" with a number, so it fired on a THIRD call site that is perfectly safe
+	// (issue 1365's adoption branch, which reports no drift exactly as the bootstrap does) while it
+	// would equally have passed if the bootstrap call had been MOVED to the drift branch.
+	//
+	// What is asserted now is the property itself: no call sits in the branch that reports drift. The
+	// count stays as a floor, because zero calls would make every assertion here vacuous.
 	setCalls := strings.Count(src, "setResolverDigest(mg,")
-	assert.Equal(t, 2, setCalls,
-		"setResolverDigest is called %d times, not twice. It belongs in exactly two places: Observe's "+
-			"bootstrap (where no drift is reported) and Update's landed-success branch (which knows the "+
-			"value reached the API). A call on the drift path retires the difference before the update "+
-			"runs, and a failed update then loses the rotation permanently", setCalls)
+	require.GreaterOrEqual(t, setCalls, 2,
+		"setResolverDigest is called %d times. At least two are required: Observe's bootstrap (where no "+
+			"drift is reported) and Update's landed-success branch (which knows the value reached the "+
+			"API)", setCalls)
+
+	// THE DRIFT BRANCH, read as the text between `case digestRotated:` and the next case label. A
+	// recorded digest there retires the difference before the update acts on it, and a failed update
+	// then loses the rotation permanently.
+	driftStart := strings.Index(src, "case digestRotated:")
+	require.GreaterOrEqual(t, driftStart, 0, "the digestRotated branch is gone, so this assertion is vacuous")
+	driftBody := src[driftStart:]
+	if next := strings.Index(driftBody[len("case digestRotated:"):], "\n\tcase "); next >= 0 {
+		driftBody = driftBody[:len("case digestRotated:")+next]
+	}
+	// CONTROL: the slice must be the drift branch and not an empty or runaway cut.
+	require.Contains(t, driftBody, "ResourceUpToDate: false",
+		"the slice taken for the drift branch does not look like it; the assertion below would prove nothing")
+	require.NotContains(t, driftBody, "setResolverDigest(",
+		"the drift branch records a digest. That retires the difference before the update acts on it, and "+
+			"a failed update then loses the rotation permanently")
 
 	// (2) specifically: the drift branch must return !ResourceUpToDate for the secret reason.
 	require.Contains(t, src, "a Secret referenced by this resource's update mapping has changed",

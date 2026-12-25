@@ -66,8 +66,10 @@ func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
 // the runtime constructs are NAMED in _inheritedFrom, not rows); the completeness test derives the same
 // number from the code, so this literal is a second, independent pin.
 const (
-	wantReadyRows    = 18
-	wantNonReadyRows = 13
+	wantReadyRows = 18
+	// 13 -> 14 on 2026-12-24 (issue 1365): AdoptedWithoutComparison, the third state of
+	// ResolverDigestRecorded.
+	wantNonReadyRows = 15
 	wantUndetermined = 12
 	// wantInherited counts NAMES, not rows. unstructured-runtime emits Ready/ReconcilePaused at two
 	// statuses (True and Unknown), so these 14 names stand for 15 (type, status, reason) triples. The
@@ -318,8 +320,10 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 	// DENOMINATOR: 4 True rows, 27 non-True rows, of which 15 carry a derived value and 12 are undetermined.
 	// (Before the runtime's rows left the file: 8, 37, 20 and 17. Before issue 1266 split
 	// PaginationTotalContradicted out of PaginationNotWalkable: 4, 26, 15 and 11.)
-	if trueRows != 4 || nonTrue != 27 || withClearsBy != 27-wantUndetermined || undet != wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 4, 27, %d, %d", trueRows, nonTrue, withClearsBy, undet, 27-wantUndetermined, wantUndetermined)
+	// 4 -> 5 True rows on 2026-12-24 (issue 1365): AdoptedWithoutComparison is True, because two consumer
+	// displays treat every non-True condition as not-good and detection genuinely is in place from there on.
+	if trueRows != 5 || nonTrue != 28 || withClearsBy != 28-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 5, 28, %d, %d", trueRows, nonTrue, withClearsBy, undet, 28-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}
