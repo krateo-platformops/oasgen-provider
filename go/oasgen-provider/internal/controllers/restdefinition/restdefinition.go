@@ -2110,6 +2110,49 @@ func manageFinalizers(ctx context.Context, kubecli client.Client, cr *definition
 		Kind:    text.CapitaliseFirstLetter(cr.Spec.Resource.Kind),
 	}
 
+	// OWNERSHIP IS DECIDED BEFORE THE COUNT, NOT AFTER IT (issue 1383).
+	//
+	// The GVK above is built entirely from this CR's own spec, so a RestDefinition that was REFUSED this
+	// CRD -- told so by name, for not owning it -- counts the OWNER'S instances as though they were its
+	// own. It then holds the restresources finalizer for a delete that should be a no-op, and the object
+	// can never go away. Measured by github-provider-kog: a refused definition still in deletion 35
+	// minutes later.
+	//
+	// There are two faces to it, and only the second one looks like a bug. If the owner's CRD serves the
+	// version this CR falls back to, the list succeeds and counts a stranger's instances. If it does not,
+	// the list fails with a no-match, the CRD-exists check below finds the CRD present, and this function
+	// returns "not yet discoverable although its CRD exists" on every pass. Which face appears depends
+	// only on whether the owner happens to serve this definition's version, which is why one bug produced
+	// two different-looking reports.
+	//
+	// A FAILED OWNER READ FALLS THROUGH TO THE COUNT rather than deciding. "Could not read the owner" is
+	// not "is not the owner", and the safe direction here is the opposite of the usual one: treating an
+	// unreadable owner as foreign would remove a finalizer that exists to stop a RestDefinition going
+	// away while its instances live. The non-owner wedge is an inconvenience; dropping an owner's guard
+	// is data.
+	//
+	// The delete path already reads exactly this (see the notOwner block in Delete), which is what made
+	// the gap visible: ownership was enforced where the CRD is uninstalled and nowhere near the count
+	// that decides whether the object may be deleted at all.
+	if ownedBy, oerr := crd.OwnerOf(ctx, kubecli, plurals.ToGroupVersionResource(gvk).GroupResource()); oerr == nil {
+		if self := cr.Namespace + "/" + cr.Name; ownedBy != "" && ownedBy != self {
+			log("This RestDefinition does not own the generated CRD, so the instances of that kind are not "+
+				"its own and cannot keep it from being deleted",
+				"name", cr.Name,
+				"Group", cr.Spec.ResourceGroup,
+				"Kind", cr.Spec.Resource.Kind,
+				"ownedBy", ownedBy,
+				"thisRestDefinition", self)
+			if meta.FinalizerExists(cr, restresourcesStillExistFinalizer) {
+				meta.RemoveFinalizer(cr, restresourcesStillExistFinalizer)
+				if uerr := kubecli.Update(ctx, cr); uerr != nil {
+					return fmt.Errorf("removing restresources finalizer from a RestDefinition that does not own the CRD: %w", uerr)
+				}
+			}
+			return nil
+		}
+	}
+
 	uli := unstructured.UnstructuredList{}
 	uli.SetGroupVersionKind(gvk)
 
