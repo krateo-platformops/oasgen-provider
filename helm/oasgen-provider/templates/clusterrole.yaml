@@ -116,6 +116,10 @@ rules:
 #
 # Unconditional on purpose: the key is ensured for every generated controller, including ones whose
 # RestDefinition declares no secretRef today, because a later edit can add one without redeploying.
+#
+# ONLY `create` IS NEW. The `get` below is already granted by the '*'/'*' get+list+watch rule further
+# down THIS SAME ClusterRole, so it is redundant and kept only to state the intent of this rule where
+# someone reads it in isolation. If you are narrowing this rule: `get` can go, `create` cannot.
 - apiGroups:
   - ""
   resources:

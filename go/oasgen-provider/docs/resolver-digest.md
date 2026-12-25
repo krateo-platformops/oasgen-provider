@@ -120,7 +120,11 @@ afterwards. It needs `patch` on the resource's **`/status`** subresource — `pa
 is refused, and that refusal looks like the feature not working. Measured on both 1.21.0 and 1.22.0, so
 it is the same remedy on either side of the upgrade.
 
-**What does NOT push, so do not reach for it.** All three are adopted silently, with no write and no
+**What does NOT push, from 1.22.0 on.** On 1.21.0 the second row behaves differently -- a bare
+64-digit hex that is not the computed digest IS a push there -- so do not use this table against a
+cluster that has not been upgraded yet.
+
+All three are adopted silently, with no write and no
 error — the field is simply filled in again, which looks exactly like success:
 
 | what you put in the field | what happens |
