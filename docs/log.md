@@ -26,6 +26,110 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-25 — 1.22.0
+
+One piece of work, verified on live clusters by two consumer sessions against two real vendors, plus a
+security bump. A generated controller no longer rewrites a resource to the vendor every time an unrelated
+part of a referenced Secret changes. Both components ship from one tag at identical versions.
+
+### A referenced Secret's unrelated change no longer re-sends the resolved value (PR #1372)
+
+Until 1.21.0 a generated controller fingerprinted the `resourceVersion` of every Secret its `secretRef`
+resolvers read. Any write to that Secret moves its `resourceVersion`, so adding a label, changing an
+unrelated entry, or deleting and recreating it with identical content all read as drift, and every resource
+referencing it was written to the vendor again.
+
+The fingerprint is now a keyed HMAC of the resolved values themselves, held in
+`status.resolvedResolversDigest` as `v2:<key id>:<hmac>`. The key is a 32-byte random value in a Secret per
+generated controller, which the provider creates and the controller may only `get` for its own kind.
+
+| | 1.21.0 | 1.22.0 |
+| --- | --- | --- |
+| a label on the Secret changes | 1 write per resource | **0** |
+| an unrelated entry of the Secret changes | 1 write per resource | **0** for resources using another key |
+| the Secret is deleted and recreated with identical values | 1 write per resource | **0** |
+| the resolved value actually changes | 1 write | **1 write, on that resource only** |
+
+**The granularity is the key, not the Secret**: a resource reading a different entry of the same Secret is
+not written. That is better than the change set out to achieve.
+
+> `Note (2026-12-25)`. The original design chose `resourceVersion` deliberately and recorded why: a digest of
+> the values "trades that for a permanent disclosure surface on every CR". **That sentence was right, and
+> this release keeps the property it protected** — a keyed HMAC under a key only the controller can read
+> reveals nothing about the value. What the comment got wrong was calling the extra write "one idempotent
+> vendor write" that "cannot corrupt anything". Consumers measured it to be neither: on a credential-carrying
+> update verb it re-sends a credential, and for a user password it overwrites one the person changed
+> themselves.
+>
+> A consumer searched 722,010 characters of status, events and logs for the resolved values and the keys:
+> **0 leaks, with 10 values confirmed in use.** A person who may read the resource cannot read the key.
+
+**Upgrading writes nothing.** Quoting the consumer who measured it, from both 1.18.0 and 1.21.0:
+
+> "Upgrading from 1.18.0 or 1.21.0 writes nothing: the first comparison after the upgrade adopts the current
+> value and reports AdoptedWithoutComparison once per resource. A change made to a Secret while the upgrade
+> is running is therefore not detected. Going back to an earlier version writes each resource with a
+> secretRef once."
+
+**Do not change referenced Secrets while the upgrade runs.** For a user password, the downgrade sets the
+declared password again, overwriting one changed since. `hack/resolver-digest-wayback.py` clears the
+recorded digests first, which avoids it; it refuses to run while the controllers are up, because the new
+version refills a cleared digest on a resource that is not paused.
+
+> `Note (2026-12-25)`. If the key Secret is deleted, the provider recreates it — absence of the key is drift.
+> The new key is a different key, so every resource of that kind adopts once more, with no vendor writes. A
+> controller already running keeps its cached key until it restarts. On a fresh install the key Secret is
+> created exactly once.
+
+### Security: x/net raised to 0.64.0
+
+`GO-2026-7051` (`idna.ToASCII`) was linked into the provider's manager and the rest-dynamic-controller via
+x/net 0.62.0 — not merely "the version is affected". A consumer's scan found the same state in 1.18.0 and
+1.21.0, so it is long-standing rather than new. It matters here because the hostnames reaching that function
+come from the OpenAPI document, which is user-supplied, and a `buildPath` value can replace the request host
+outright (#379).
+
+Measured in the published programs after the bump: **x/net 0.64.0 in all three, the advisory no longer
+reported, and rc4's images still carrying 0.62.0 as the control.**
+
+**Nine modules changed in `go.mod`; six moved in the shipped programs** — manager 6 of 115, oasgen-render
+5 of 100, controller 4 of 94. x/mod and x/tools are build-time only and are linked into none of them;
+x/crypto reaches only the manager. A version in `go.mod` is a resolution, not a linkage. No module outside
+the x/* set moved, and Go 1.26.12 is identical on both sides.
+
+Two other advisories were checked against the same binaries and are **not** linked in: `GO-2026-6094`
+(cel-go, affected functions absent) and `GO-2026-5932` (openpgp in x/crypto). Three programs in two images
+were scanned; `controller-render-service` runs `oasgen-render` from the provider image rather than an image
+of its own.
+
+### What was measured, and on which candidate
+
+Stated because a release note that says only "verified on clusters" cannot be audited later.
+
+- **rc5** (the tagged code): the upgrade write-count cases and the key-lifecycle cases, each against a
+  1.21.0 control on the same cluster; both consumers; the security scan of all three programs with rc4 as
+  control.
+- **rc3 and rc4 only**: the broader case set. No Go source changed between rc4 and the tag, which is why
+  they were not repeated.
+- **The prepared way back was last exercised on rc3**, and on no candidate since. **It is not claimed for
+  1.22.0.** The *unprepared* way back is measured on rc5: exactly one write per resource with a `secretRef`.
+- A refused change retries about six times a minute on 1.18.0, 1.21.0 **and** rc5 alike, so that rate is not
+  new (#1374).
+
+> `Note (2026-12-25)`. In the key-deletion case the key returned after 5 s on rc4 and 10 s on rc5, one sample
+> each, inside a 30 s resync. The consumer attributes it to resync timing; nobody separated that from a real
+> difference, so it is recorded rather than explained.
+
+### Known at release
+
+> `Known issue (2026-12-25, issue 1373)`. Removing an entry from a referenced Secret and restoring it with
+> the same value causes one unnecessary vendor write. Removing and restoring the whole Secret does not.
+> Measured twice, independently.
+
+> `Known issue (2026-12-25, issue 1376)`. After a real change is detected and pushed, the reason stays
+> `AdoptedWithoutComparison` instead of becoming `DigestRecorded`, and `DigestKeyUnavailable` is reported
+> only as a condition, with no event.
+
 ## 2026-12-23 — 1.21.0
 
 Eight changes. Most of them are one piece of work: the C8 audit trail stops being a stream of records
