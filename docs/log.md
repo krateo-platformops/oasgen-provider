@@ -120,6 +120,16 @@ Stated because a release note that says only "verified on clusters" cannot be au
 > each, inside a 30 s resync. The consumer attributes it to resync timing; nobody separated that from a real
 > difference, so it is recorded rather than explained.
 
+### Runtime verification
+
+> `Runtime verification (2026-12-25)` — the keycloak-provider-kog test on kind, candidate 1.22.0-rc5.
+> On a fresh install (everything an earlier install had made was removed first, its key Secrets included):
+> the key Secret is created once, and carries the same uid and resourceVersion two minutes later; the
+> condition `ResolverDigestRecorded` is True with reason `DigestRecorded`; no `AdoptedWithoutComparison`
+> event is emitted; a label change on a resource with a `secretRef` wrote nothing in the four minutes
+> after it; a new value in the referenced Secret writes that resource once. Measured on 1.22.0-rc5, which
+> differs from 1.22.0 by four documentation files and no Go source.
+
 ### Known at release
 
 > `Known issue (2026-12-25, issue 1373)`. Removing an entry from a referenced Secret and restoring it with
