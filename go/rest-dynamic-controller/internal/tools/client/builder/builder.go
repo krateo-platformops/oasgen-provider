@@ -147,6 +147,21 @@ func APICallBuilder(cli restclient.UnstructuredClientInterface, info *getter.Inf
 				return func(ctx context.Context, httpClient *http.Client, path string, conf *restclient.RequestConfiguration) (restclient.Response, error) {
 					return cli.FindBy(ctx, httpClient, path, conf, &descr)
 				}, callInfo, nil
+			case apiaction.Get:
+				// A GET THAT DECLARES PAGINATION COLLECTS. Without pagination this stays byte-for-byte the
+				// path it has always been -- the same cli.Call, not an equivalent one -- so a get whose
+				// body happens to be an array keeps being projected as one object, which is what every
+				// existing definition relies on.
+				//
+				// itemsPath alone does NOT trigger collecting. The field is already accepted on a get
+				// today, where it does nothing, so treating its presence as the switch would change the
+				// meaning of definitions that are already deployed.
+				if descr.Pagination != nil {
+					return func(ctx context.Context, httpClient *http.Client, path string, conf *restclient.RequestConfiguration) (restclient.Response, error) {
+						return cli.CollectPaginated(ctx, httpClient, path, conf, &descr)
+					}, callInfo, nil
+				}
+				return cli.Call, callInfo, nil
 			default:
 				return cli.Call, callInfo, nil // Generic Call function
 			}

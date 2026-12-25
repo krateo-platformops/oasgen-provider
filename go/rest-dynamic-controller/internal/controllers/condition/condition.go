@@ -100,6 +100,29 @@ const (
 	//
 	// It shares PaginationNotWalkable's shape and differs in exactly that: what clears it.
 	ReasonPaginationTotalContradicted string = "PaginationTotalContradicted"
+
+	// ReasonPaginationIncompleteAtMaxPages and ReasonPaginationPageUnreadable are the two outcomes of a
+	// COLLECTING walk -- a 'get' that mirrors a whole collection (issue 1379) -- that did not reach the end
+	// of the collection. Both leave the previous status exactly as it was, so the reason is the only thing
+	// that tells an operator which happened:
+	//
+	//   IncompleteAtMaxPages  the collection is longer than the declared page bound
+	//   PageUnreadable        a page could not be read: an error, or a missing or unreadable end signal
+	//
+	// THEY FOLLOW PaginationTotalContradicted, NOT PaginationNotWalkable. Their evidence is a response and
+	// not a declaration: a bound that is too low today is a spec fix, but a page that failed once clears on
+	// the next observe with nothing edited. So both stay OFF plumbing's terminal table and read as
+	// converging -- slower to fail a wait, never wrong.
+	//
+	// THE WORD "Exhausted" IS DELIBERATELY ABSENT. The walker uses it for the collection genuinely ending,
+	// which is this feature's SUCCESS case, so spending it on a failure would invert the vocabulary at the
+	// one point where the distinction decides what an operator does next.
+	//
+	// Mirrored as client.ReasonPaginationIncompleteAtMaxPages / client.ReasonPaginationPageUnreadable,
+	// which the walk stamps on its error; TestCollectingWalkReasonsMatchConditionVocabulary asserts the two
+	// spellings have not drifted.
+	ReasonPaginationIncompleteAtMaxPages string = "PaginationIncompleteAtMaxPages"
+	ReasonPaginationPageUnreadable       string = "PaginationPageUnreadable"
 	// ReasonCreateFailed and ReasonUpdateFailed say the verb was attempted and failed in a way that
 	// retrying cannot change -- today, an endpoint the host policy refuses, which no reconcile will
 	// permit until an operator edits the allowlist or the document.
@@ -367,6 +390,50 @@ func PaginationNotWalkable(detail string) metav1.Condition {
 // DELIBERATELY WORDED WITHOUT "THIS WILL NOT CLEAR ON ITS OWN", which PaginationNotWalkable's message
 // carries. This one MAY clear on its own -- a clamped page size produces it from a correct declaration --
 // so a message promising otherwise would send an operator to edit a field that is right (issue 1266).
+// PaginationIncompleteAtMaxPages reports a COLLECTING walk that stopped at the declared page bound with
+// the collection still going (issue 1379). The previous status is kept untouched, so this reason is the
+// only thing that distinguishes it from a page that could not be read.
+//
+// Ready=False and NOT terminal: raising maxPages is a spec fix, but a collection that grew past the bound
+// today may fit tomorrow, and a vendor serving fewer items per page than it did yesterday produces this
+// from a correct declaration.
+func PaginationIncompleteAtMaxPages(detail string) metav1.Condition {
+	msg := "the collection is longer than the declared maxPages, so the previous list is kept rather than replaced by a short one"
+	if detail != "" {
+		msg = msg + ": " + strings.TrimRight(detail, ".")
+	}
+	msg = msg + ". Raise pagination's maxPages for this verb, or narrow the read; the list already published is " +
+		"unchanged and a later pass may complete on its own."
+	return metav1.Condition{
+		Type:               condition.TypeReady,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonPaginationIncompleteAtMaxPages,
+		Message:            msg,
+	}
+}
+
+// PaginationPageUnreadable reports a COLLECTING walk that could not read a page (issue 1379) -- the request
+// failed, the body could not be parsed, or a declared end signal was missing or unreadable.
+//
+// Ready=False and NOT terminal, deliberately: the evidence is one response. A page that failed once
+// usually succeeds on the next pass with nothing edited, so a terminal reading would fail an install that
+// would have worked.
+func PaginationPageUnreadable(detail string) metav1.Condition {
+	msg := "a page of the collection could not be read, so the previous list is kept rather than replaced by a short one"
+	if detail != "" {
+		msg = msg + ": " + strings.TrimRight(detail, ".")
+	}
+	msg = msg + ". No list is published from an unfinished walk; the next resync starts again from the first page."
+	return metav1.Condition{
+		Type:               condition.TypeReady,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             ReasonPaginationPageUnreadable,
+		Message:            msg,
+	}
+}
+
 func PaginationTotalContradicted(detail string) metav1.Condition {
 	msg := "the findby's declared total was contradicted by the pages read, so the search is refused rather than guessed"
 	if detail != "" {

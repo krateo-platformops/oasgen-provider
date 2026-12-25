@@ -758,7 +758,7 @@ type ConflictNotCreatedProgram struct {
 
 // +kubebuilder:validation:XValidation:rule="self.action == 'delete' || !has(self.absenceNotObservable)",message="absenceNotObservable can only be set for 'delete' actions"
 // +kubebuilder:validation:XValidation:rule="self.action == 'findby' || !has(self.identifiersMatchPolicy)",message="identifiersMatchPolicy can only be set for 'findby' actions"
-// +kubebuilder:validation:XValidation:rule="self.action == 'findby' || !has(self.pagination)",message="pagination can only be set for 'findby' actions"
+// +kubebuilder:validation:XValidation:rule="self.action == 'findby' || self.action == 'get' || !has(self.pagination)",message="pagination can only be set for 'findby' or 'get' actions"
 // +kubebuilder:validation:XValidation:rule="self.action == 'dispatch' || !has(self.correlation)",message="correlation can only be set for 'dispatch' actions"
 // +kubebuilder:validation:XValidation:rule="self.action != 'dispatch' || has(self.correlation)",message="a 'dispatch' action requires correlation: a dispatch that cannot be correlated would re-fire on every reconcile while reporting Ready"
 // +kubebuilder:validation:XValidation:rule="self.action != 'dispatch' || !has(self.async)",message="async cannot be set for 'dispatch' actions: async extracts an operation handle from the trigger response, which is the case a dispatch does not have (a 204-empty trigger carries no handle) — that is what correlation replaces"

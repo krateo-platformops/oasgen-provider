@@ -134,6 +134,23 @@ const (
 	// Non-fatal: the kind generates, and only that verb is unusable.
 	CodeOffsetLimitWithoutStopRule GenerationCode = "OffsetLimitWithoutStopRule"
 
+	// CodeCollectingGetWithoutItemsPath indicates that a 'get' declares pagination but no itemsPath. A
+	// paginated get COLLECTS the whole collection, and itemsPath is what says which envelope property
+	// holds it and where the joined items go back (issue 1379).
+	//
+	// CHECKED HERE RATHER THAN IN THE CRD, as crd_cost_budget_test.go instructs: pagination is embedded at
+	// two schema paths, so one XValidation on verbsDescription is instantiated several times, and the
+	// schema's measured headroom against the apiserver's CEL cost budget is small. A rule that takes the
+	// install down is worse than a rule that lands one step later -- and CollectPaginated refuses the same
+	// shape at runtime, so nothing is unguarded in between.
+	CodeCollectingGetWithoutItemsPath GenerationCode = "CollectingGetWithoutItemsPath"
+
+	// CodeCollectingGetWithoutMaxPages indicates that a 'get' paginated with continuationToken declares no
+	// maxPages. That bound is OPTIONAL for a findby on purpose -- token absence usually ends the walk, and
+	// a findby also exits early on a match -- but a collecting get has neither escape: it reads and
+	// accumulates every page by definition (issue 1379).
+	CodeCollectingGetWithoutMaxPages GenerationCode = "CollectingGetWithoutMaxPages"
+
 	// CodeFindByPaginationNotDeclared indicates that a findby verb declares no pagination block while the
 	// OAS operation it calls declares pagination-shaped query parameters, so the findby reads exactly one
 	// page of a collection the vendor's own document says is paged (issue 1240). The failure it predicts is

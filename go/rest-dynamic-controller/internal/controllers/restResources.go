@@ -110,6 +110,11 @@ const (
 	// contradicted (issue 1248, split out by issue 1266). Same string as its condition reason.
 	reasonPaginationTotalContradicted event.Reason = "PaginationTotalContradicted"
 
+	// The two outcomes of a collecting get whose walk did not finish (issue 1379). Warnings, not errors:
+	// nothing was published from the unfinished walk and the previous list is intact.
+	reasonPaginationIncompleteAtMaxPages event.Reason = "PaginationIncompleteAtMaxPages"
+	reasonPaginationPageUnreadable       event.Reason = "PaginationPageUnreadable"
+
 	// reasonAdoptedWithoutComparison is the Normal event beside the ResolversDigest condition of the same
 	// reason (issue 1365). NORMAL rather than Warning on purpose: it fires once per resource during one
 	// upgrade, so a Warning on every resource in an install is the noise that teaches people to ignore
@@ -590,6 +595,15 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 			return controller.ExternalObservation{}, fmt.Errorf("error building call configuration")
 		}
 		response, err = apiCall(ctx, &http.Client{}, callInfo.Path, reqConfiguration)
+		// CHECKED BEFORE THE NOT-FOUND CLASSIFICATION, and the order is the point. A collecting walk that
+		// met a 404 on a LATER page carries that 404 as its cause, and not-found is the one answer the
+		// reconciler acts on by CREATING -- so classifying it first would duplicate, at the vendor, a
+		// collection that demonstrably existed a page earlier. IncompleteWalkError also refuses to Unwrap
+		// for the same reason, so this ordering is belt and braces rather than the only guard.
+		var incompleteWalk *restclient.IncompleteWalkError
+		if errors.As(err, &incompleteWalk) {
+			return controller.ExternalObservation{}, h.observeCollectingWalkIncomplete(ctx, mg, incompleteWalk, log)
+		}
 		notfound := restclient.IsNotFoundError(err)
 		if notfound && createInFlight(mg) {
 			log.Debug("External resource not found while a create is in flight", "kind", mg.GetKind())
@@ -1938,6 +1952,63 @@ func (h *handler) observePaginationTotalContradicted(ctx context.Context, mg *un
 		return err
 	}
 	return controller.ReadyAssessed(err)
+}
+
+// observeCollectingWalkIncomplete classifies a COLLECTING get whose walk did not reach the end of the
+// collection (issue 1379), the same shape as its two siblings above and differing in what it protects.
+//
+// WHAT IT PROTECTS IS THE STATUS THAT IS ALREADY THERE. A collecting get publishes a whole collection, so a
+// walk that stopped early holds a SHORT list -- and a short list that looks complete is worse than no list
+// at all. Returning an error here means the observed body is never projected, so the previous list stays
+// byte-for-byte as it was, and a first read that could not finish leaves the status ABSENT rather than
+// empty. Those two are different states and both are correct outcomes.
+//
+// THE REASON IS THE ONLY THING THAT DISTINGUISHES THE TWO CAUSES, because both leave the same status
+// behind: the bound was reached, or a page could not be read. Both are walk outcomes whose evidence is a
+// response, so both stay off plumbing's terminal table and read as converging.
+//
+// Everything else is deliberately identical to observePaginationTotalContradicted, including the error
+// being returned rather than nil (a nil from Observe means "does not exist" and would dispatch a create),
+// Synced being left to the runtime, and the persist-then-wrap ordering.
+func (h *handler) observeCollectingWalkIncomplete(ctx context.Context, mg *unstructured.Unstructured, incomplete *restclient.IncompleteWalkError, log logging.Logger) error {
+	var cond metav1.Condition
+	var evReason event.Reason
+	switch incomplete.Reason {
+	case restclient.ReasonPaginationIncompleteAtMaxPages:
+		cond = customcondition.PaginationIncompleteAtMaxPages(incomplete.Error())
+		evReason = reasonPaginationIncompleteAtMaxPages
+	case restclient.ReasonPaginationPageUnreadable:
+		cond = customcondition.PaginationPageUnreadable(incomplete.Error())
+		evReason = reasonPaginationPageUnreadable
+	default:
+		// The error type carries only the two reasons above. A third would mean the walk gained an outcome
+		// without this classifier learning about it, and the safe reading is the one that claims least: a
+		// page could not be read. Logged so it is not silent.
+		log.Info("Collecting walk reported an unrecognised reason; reporting it as unreadable",
+			"reason", incomplete.Reason, "kind", mg.GetKind(), "name", mg.GetName())
+		cond = customcondition.PaginationPageUnreadable(incomplete.Error())
+		evReason = reasonPaginationPageUnreadable
+	}
+
+	if serr := unstructuredtools.SetConditions(mg, cond); serr != nil {
+		log.Error(serr, "Setting condition")
+		return incomplete
+	}
+	h.eventRecorder.Event(mg, event.Warning(evReason, "Observe", incomplete))
+	log.Info("Collecting get did not finish: the previously published list is kept and no short list is written",
+		"kind", mg.GetKind(), "name", mg.GetName(), "pagesRead", incomplete.PagesRead, "reason", incomplete.Reason)
+	// DELIBERATELY tools.UpdateStatus, NOT updateStatusRetrying: see stopOnAuthorizationDenied.
+	if _, uerr := tools.UpdateStatus(ctx, mg, tools.UpdateOptions{
+		Pluralizer:    h.pluralizer,
+		DynamicClient: h.dynamicClient,
+	}); uerr != nil {
+		if apierrors.IsConflict(uerr) {
+			return uerr
+		}
+		log.Error(uerr, "Updating status")
+		return incomplete
+	}
+	return controller.ReadyAssessed(incomplete)
 }
 
 // stopOnAuthorizationDenied reports whether err is a permanent authorisation refusal, and if so records it
