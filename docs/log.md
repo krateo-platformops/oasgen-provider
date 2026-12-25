@@ -111,8 +111,8 @@ Stated because a release note that says only "verified on clusters" cannot be au
   control.
 - **rc3 and rc4 only**: the broader case set. No Go source changed between rc4 and the tag, which is why
   they were not repeated.
-- **The prepared way back was last exercised on rc3**, and on no candidate since. **It is not claimed for
-  1.22.0.** The *unprepared* way back is measured on rc5: exactly one write per resource with a `secretRef`.
+- **The prepared way back is measured on the published 1.22.0**, on 2026-12-25 — see the second
+  `Runtime verification` note below. It was last exercised on rc3 before that.
 - A refused change retries about six times a minute on 1.18.0, 1.21.0 **and** rc5 alike, so that rate is not
   new (#1374).
 
@@ -129,6 +129,30 @@ Stated because a release note that says only "verified on clusters" cannot be au
 > event is emitted; a label change on a resource with a `secretRef` wrote nothing in the four minutes
 > after it; a new value in the referenced Secret writes that resource once. Measured on 1.22.0-rc5, which
 > differs from 1.22.0 by four documentation files and no Go source.
+
+
+> `Runtime verification (2026-12-25)` — the azuredevops-provider-kog test on kind, published 1.22.0.
+> On a cluster that had already been switched between the two versions several times (one cluster, `helm
+> upgrade --install` in the order 1.21.0, 1.22.0, 1.21.0, 1.22.0, 1.21.0, 1.22.0, 1.21.0), with resources
+> carrying digests written by 1.22.0, against a made-up API, three generated kinds with `secretRef` and a
+> 30 s resync:
+>
+> - **The prepared way back works, and refuses to run unsafely.** With the controllers running,
+>   `hack/resolver-digest-wayback.py --apply` without `--force` exits 1 and clears nothing. With the
+>   provider and the controllers stopped, a dry run exits 0, counts 23 of 23 resources carrying a digest and
+>   writes nothing; `--apply` exits 0, leaves 0 digests and changed nothing else. Going back to 1.21.0 then
+>   sends **0 writes** at the 18 cleared resources that were counted.
+> - **Control, in the same run:** 5 resources whose digest the test had written back while the controllers
+>   were still stopped. 1.21.0 sent the password again at **5 of 5** — so the 0 above is a measurement and
+>   not an instrument that cannot see a write.
+> - **Unprepared, for comparison:** going back without the script wrote each of the 5 resources once (5 of
+>   5, one run). With the resources paused and cleared first: 0 of 5.
+>
+> The script used was identical to the one on `main`, checked with `cmp` on the day. **Not measured on the
+> published version:** the deliberate push with `v2:force`, last exercised on rc3.
+
+> `Runtime verification (2026-12-25)`. Parts E (update) and F (key unavailable) were repeated on the
+> published 1.22.0 on 2026-12-25; every row matches rc5.
 
 ### Known at release
 
