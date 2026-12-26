@@ -5,6 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -36,7 +40,34 @@ func TestANonOwnerDoesNotDeleteTheSharedRBAC(t *testing.T) {
 			deleted = append(deleted, obj.GetName())
 			return c.Delete(ctx, obj, opts...)
 		}
-		kube := fake.NewClientBuilder().WithScheme(newRepoScheme(t)).
+		// THESE OBJECTS MUST EXIST OR THE TEST PROVES NOTHING. kubecli.Uninstall does a Get first and
+		// returns nil on IsNotFound, so against an empty fake client it issues no Delete at all and
+		// "nothing was deleted" is trivially true. The first run of this test did exactly that: the
+		// subject arm passed while recording zero deletes, and only the owner control caught it.
+		sch := newRepoScheme(t)
+		if err := corev1.AddToScheme(sch); err != nil {
+			t.Fatal(err)
+		}
+		if err := rbacv1.AddToScheme(sch); err != nil {
+			t.Fatal(err)
+		}
+		if err := appsv1.AddToScheme(sch); err != nil {
+			t.Fatal(err)
+		}
+		shared := func(ns string) metav1.ObjectMeta {
+			return metav1.ObjectMeta{Name: sharedName, Namespace: ns}
+		}
+		own := metav1.ObjectMeta{Name: "repo-def" + ControllerResourceSuffix, Namespace: "ns-second"}
+		kube := fake.NewClientBuilder().WithScheme(sch).
+			WithObjects(
+				&corev1.ServiceAccount{ObjectMeta: shared("ns-second")},
+				&rbacv1.Role{ObjectMeta: shared("ns-second")},
+				&rbacv1.RoleBinding{ObjectMeta: shared("ns-second")},
+				&rbacv1.ClusterRole{ObjectMeta: shared("")},
+				&rbacv1.ClusterRoleBinding{ObjectMeta: shared("")},
+				&appsv1.Deployment{ObjectMeta: own},
+				&corev1.ConfigMap{ObjectMeta: own},
+			).
 			WithInterceptorFuncs(interceptor.Funcs{Delete: rec}).Build()
 
 		err := Undeploy(context.Background(), kube, UndeployOptions{
@@ -79,6 +110,12 @@ func TestANonOwnerDoesNotDeleteTheSharedRBAC(t *testing.T) {
 	t.Run("a non-owner leaves every shared name alone", func(t *testing.T) {
 		deleted := run(t, true)
 
+		// GUARD AGAINST A VACUOUS PASS: if nothing at all was deleted, "no shared name was deleted" is
+		// true for the wrong reason and this arm is measuring an inert fixture, not the code.
+		if len(deleted) == 0 {
+			t.Fatal("no DELETE reached the API server at all, so this arm proves nothing: the fixture is not " +
+				"exercising Undeploy's teardown")
+		}
 		if n := countShared(deleted); n != 0 {
 			t.Errorf("a refused copy asked the API server to delete %q %d time(s). Those names belong to the "+
 				"RestDefinition that OWNS the kind, so this revokes a live installation's access: %v",
