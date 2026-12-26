@@ -1921,7 +1921,9 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) (err error) 
 		// wants to survive, and the machinery that generated it is not that resource. notOwner already
 		// had exactly this shape, so orphan is a second reason to set the same flag rather than a
 		// parallel mechanism.
-		SkipCRD:        notOwner || !meta.ShouldDelete(cr),
+		SkipCRD: notOwner || !meta.ShouldDelete(cr),
+		// NOT `SkipCRD`: an orphaning definition owns its CRD and its RBAC may go, a non-owner's may not.
+		SkipSharedRBAC: notOwner,
 		SkipDeploy:     skipDeploy,
 		RBACFolderPath: RDCrbacConfigFolder,
 		KubeClient:     e.kube,
@@ -2001,7 +2003,15 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) (err error) 
 			"clusterRole", deploy.BackfillClusterRoleName(gvr), "error", berr.Error())
 	}
 
-	if terr := e.teardownAuthSecretRBAC(ctx, cr, gvr); terr != nil {
+	// AuthSecretRoleName IS GVR-DERIVED TOO, and this teardown deletes BY NAME in every namespace the
+	// definition recorded. A refused copy that recorded any namespace would therefore revoke the OWNER's
+	// credential read in it. Found by checking every teardown below this point after a consumer session
+	// asked which others share a name with the owner -- the answer was two, and both are credential grants.
+	if notOwner {
+		e.log.Debug("Leaving auth secret RBAC in place: its Role name is derived from the kind and is shared "+
+			"with the RestDefinition that owns the generated CRD",
+			"role", deploy.AuthSecretRoleName(gvr), "namespaces", cr.Status.AuthSecretRBACNamespaces)
+	} else if terr := e.teardownAuthSecretRBAC(ctx, cr, gvr); terr != nil {
 		// WARN, NOT DEBUG, AND THE COMPARISON IS THE ARGUMENT. Its counterpart syncAuthSecretRBAC is FATAL
 		// (returns an error, so the runtime conditions it and emits an event). This one cannot be: it runs
 		// in Delete, so by the time it executes there is no object left to carry a condition and an event
@@ -2028,7 +2038,14 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) (err error) 
 	// #510. Separate record, separate Role name, so this removes only what syncSecretRefRBAC provisioned.
 	// Delete is the last pass over this resource: a Role left here is permanent, and it grants read access
 	// on real Secrets to a ServiceAccount that is about to stop existing.
-	if terr := e.teardownSecretRefRBAC(ctx, cr, gvr); terr != nil {
+	// Same shape: SecretRefRoleName renders `{resource}-{group}-{version}-secretrefs`, shared with the
+	// owner. The comment above this call says "separate Role name" -- separate from the AUTH role, NOT
+	// per RestDefinition, which is exactly the kind of true-but-misread note that let this through.
+	if notOwner {
+		e.log.Debug("Leaving secretRef RBAC in place: its Role name is derived from the kind and is shared "+
+			"with the RestDefinition that owns the generated CRD",
+			"role", deploy.SecretRefRoleName(gvr), "namespaces", cr.Status.SecretRefRBACNamespaces)
+	} else if terr := e.teardownSecretRefRBAC(ctx, cr, gvr); terr != nil {
 		e.log.Warn("Removing secretRef RBAC failed (non-fatal); an orphaned Role may still grant secret "+
 			"access to a deleted ServiceAccount", "error", terr, "namespaces", cr.Status.SecretRefRBACNamespaces)
 	}
