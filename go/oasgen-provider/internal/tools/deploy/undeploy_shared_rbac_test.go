@@ -2,6 +2,8 @@ package deploy
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,7 +59,15 @@ func TestANonOwnerDoesNotDeleteTheSharedRBAC(t *testing.T) {
 		shared := func(ns string) metav1.ObjectMeta {
 			return metav1.ObjectMeta{Name: sharedName, Namespace: ns}
 		}
-		own := metav1.ObjectMeta{Name: "repo-def" + ControllerResourceSuffix, Namespace: "ns-second"}
+		// THESE NAMES COME FROM testdata/, WHICH DOES NOT NAME THESE TWO THE WAY THE SHIPPED TEMPLATES DO.
+		// testdata/deploy.yaml renders `{resource}-{apiVersion}-controller` and testdata/cm.yaml renders
+		// `{resource}-{apiVersion}-configmap`; the shipped assets/rdc templates render `{{ .name }}` and
+		// `{{ .name }}-configmap`, the RestDefinition's own name. A fixture has to match the templates it is
+		// GIVEN, and getting this wrong made two runs of this test delete nothing at all: Uninstall does a Get
+		// first, so it looked up names no object carried and issued no DELETE. The arm still "passed".
+		// TestTheShippedTemplatesStillSplitSharedFromOwnNames below pins the shipped naming itself.
+		depMeta := metav1.ObjectMeta{Name: "repositories-v1alpha1-controller", Namespace: "ns-second"}
+		cmMeta := metav1.ObjectMeta{Name: "repositories-v1alpha1-configmap", Namespace: "ns-second"}
 		kube := fake.NewClientBuilder().WithScheme(sch).
 			WithObjects(
 				&corev1.ServiceAccount{ObjectMeta: shared("ns-second")},
@@ -65,8 +75,8 @@ func TestANonOwnerDoesNotDeleteTheSharedRBAC(t *testing.T) {
 				&rbacv1.RoleBinding{ObjectMeta: shared("ns-second")},
 				&rbacv1.ClusterRole{ObjectMeta: shared("")},
 				&rbacv1.ClusterRoleBinding{ObjectMeta: shared("")},
-				&appsv1.Deployment{ObjectMeta: own},
-				&corev1.ConfigMap{ObjectMeta: own},
+				&appsv1.Deployment{ObjectMeta: depMeta},
+				&corev1.ConfigMap{ObjectMeta: cmMeta},
 			).
 			WithInterceptorFuncs(interceptor.Funcs{Delete: rec}).Build()
 
@@ -137,7 +147,7 @@ func TestANonOwnerDoesNotDeleteTheSharedRBAC(t *testing.T) {
 
 		// `<name>-controller`, unique to this RestDefinition: leaving these behind would be a leak with no
 		// upside, and skipping them would make the guard far too broad.
-		if !has(deleted, "repo-def"+ControllerResourceSuffix) {
+		if !has(deleted, "repositories-v1alpha1-controller") || !has(deleted, "repositories-v1alpha1-configmap") {
 			t.Errorf("the copy's OWN Deployment/ConfigMap are named from the RestDefinition and must still be "+
 				"removed; deletes seen: %v", deleted)
 		}
@@ -148,4 +158,59 @@ func TestANonOwnerDoesNotDeleteTheSharedRBAC(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestTheShippedTemplatesStillSplitSharedFromOwnNames pins the PREMISE the guard rests on.
+//
+// The guard is only correct because of how the shipped templates name things: the five RBAC objects from
+// the GVR, so they are shared with the owner and must not be touched by a copy; the Deployment and
+// ConfigMap from the RestDefinition, so they are this copy's own and must still go. If a future change
+// renamed the Deployment to a GVR-derived name, the guard would silently start leaving a copy's own
+// Deployment behind -- or worse, a copy would start deleting the owner's. Nothing else in the suite would
+// notice, because every other test here is given testdata/ templates, which name those two differently
+// from the shipped ones. That difference is exactly what made this test's first two runs measure nothing.
+func TestTheShippedTemplatesStillSplitSharedFromOwnNames(t *testing.T) {
+	const assets = "../../../../../helm/oasgen-provider/assets/rdc"
+
+	firstName := func(t *testing.T, rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(assets, rel))
+		if err != nil {
+			t.Skipf("shipped templates not reachable from here (%v); this test asserts chart content, not code", err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "name:") {
+				return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "name:"))
+			}
+		}
+		t.Fatalf("no name: field in %s", rel)
+		return ""
+	}
+
+	// Shared: every one of these must render from the GVR, which is why a non-owner must leave them.
+	for _, f := range []string{"rbac/serviceaccount.yaml", "rbac/clusterrole.yaml", "rbac/clusterrolebinding.yaml",
+		"rbac/role.yaml", "rbac/rolebinding.yaml"} {
+		got := firstName(t, f)
+		if !strings.Contains(got, ".resource") || !strings.Contains(got, ".apiGroup") {
+			t.Errorf("%s must still be named from the GVR, or the SkipSharedRBAC guard is guarding the wrong "+
+				"objects; got %q", f, got)
+		}
+		if strings.Contains(got, ".name") {
+			t.Errorf("%s now contains the RestDefinition name, which would make it unique per definition and "+
+				"the guard unnecessary for it; got %q", f, got)
+		}
+	}
+
+	// Own: these must render from the RestDefinition, which is why a non-owner must still delete them.
+	for _, f := range []string{"deployment.yaml", "configmap.yaml"} {
+		got := firstName(t, f)
+		if !strings.Contains(got, ".name") {
+			t.Errorf("%s must still be named from the RestDefinition; if it became GVR-derived, a refused copy "+
+				"would delete the OWNER's, and the guard does not cover it; got %q", f, got)
+		}
+		if strings.Contains(got, ".apiGroup") {
+			t.Errorf("%s is now GVR-derived and is NOT covered by SkipSharedRBAC: a refused copy would remove "+
+				"the owner's; got %q", f, got)
+		}
+	}
 }
