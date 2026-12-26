@@ -681,7 +681,7 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 		"Ready/CorrelationTokenMissing":        "failed",
 		"Ready/PaginationNotWalkable":          "failed",
 		"Ready/PaginationTotalContradicted":    "converging",
-		"Ready/PaginationIncompleteAtMaxPages": "failed",
+		"Ready/PaginationIncompleteAtMaxPages": "converging",
 		"Ready/PaginationPageUnreadable":       "converging",
 		"Ready/Pending":                        "converging",
 	}
