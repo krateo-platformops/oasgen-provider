@@ -131,6 +131,12 @@ func (h *handler) resolveDeleteOutcome(ctx context.Context, cs *clientSet, clien
 		log.Debug("Delete failed and deletion cannot be verified; holding finalizer", "kind", mg.GetKind())
 		return deleteErr
 	}
+	// Say WHY the get was not used. With absenceNotObservable the kind does declare a get; it is deliberately not
+	// consulted, and a line saying "no get verb" would tell an operator something false about their definition.
+	if deleteAbsenceNotObservable(clientInfo.Resource.VerbsDescription) {
+		log.Debug("The delete verb declares absenceNotObservable, so the get is not consulted; trusting the successful delete", "kind", mg.GetKind())
+		return nil
+	}
 	log.Debug("No get verb to verify deletion; trusting the successful delete")
 	return nil
 }
@@ -150,9 +156,11 @@ func deleteAbsenceNotObservable(verbs []getter.VerbsDescription) bool {
 // externalResourceStillExists probes whether the external resource is still present via the get verb, so a
 // RESTAction-delegated delete is only considered complete when the resource is verifiably gone — a RESTAction
 // returns HTTP 200 even if a teardown stage failed, so a bare success is not proof of deletion. It returns
-// (false, nil) when there is no usable get verb to check with, in which case the caller trusts the delete
+// (false, false, nil) -- unverifiable -- when there is no usable get verb to check with, when the resource is
+// not addressable, when the notFoundBody predicate fails, or when the delete verb declares
+// absenceNotObservable (issue 1370); in each case the caller trusts the delete
 // result (a documented limitation for resources with no get observe).
-// It returns (stillExists, verified, err). `verified` distinguishes "the get verb answered and the
+// `verified` distinguishes "the get verb answered and the
 // resource is absent" from "there was no way to check" -- both of which previously returned
 // (false, nil) and were indistinguishable to callers.
 //

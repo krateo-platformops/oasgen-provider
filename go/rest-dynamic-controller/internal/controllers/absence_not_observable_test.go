@@ -45,10 +45,13 @@ func quotaCR() *unstructured.Unstructured {
 	}}
 }
 
-// quotaGetClient is mockGetClient for the quota path. The shared mock declares only the Kmip fixture's
-// placeholders, so {tenant_id} would stay unresolved, the resource would read as NOT ADDRESSABLE, and every
-// arm here would release through the #261 branch instead of the one under test. The control arm (3) asserts
-// that the get is dialled, which is what proves this mock is addressing the object.
+// quotaGetClient is mockGetClient for the quota path, and it exists because of a trap worth knowing before
+// touching any fixture here. The shared mock's RequestedParams declares only the Kmip fixture's placeholders
+// (id, kmipId). With it, {tenant_id} stays unresolved, the resource reads as NOT ADDRESSABLE, and the deletion
+// check releases through the #261 branch instead of the one under test. Arm 1 would then pass without the
+// fix, and the control (arm 3) would release too: setup and subject would fail identically, so the result
+// could not be read at all. Arm 3 asserts that the get IS dialled (calls == 1), which is what proves this
+// mock addresses the object. Any new path in a fixture needs its placeholders declared the same way.
 type quotaGetClient struct{ *mockGetClient }
 
 func (q quotaGetClient) RequestedParams(httpMethod, path string) (stringset.StringSet, stringset.StringSet, stringset.StringSet, stringset.StringSet, error) {
