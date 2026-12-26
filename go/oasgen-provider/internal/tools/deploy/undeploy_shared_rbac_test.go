@@ -176,7 +176,13 @@ func TestTheShippedTemplatesStillSplitSharedFromOwnNames(t *testing.T) {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join(assets, rel))
 		if err != nil {
-			t.Skipf("shipped templates not reachable from here (%v); this test asserts chart content, not code", err)
+			// A SKIP HERE WOULD BE THE WORST OUTCOME. `go test` always runs with the package directory as
+			// the working directory, so this path is deterministic (verified: five levels up reaches
+			// helm/, four does not). Skipping on an unreadable template would make the whole test report
+			// ok while asserting nothing -- and since the unfiltered package run is not verbose, `ok` is
+			// all anyone would ever see. If the chart moves, this must fail loudly and be repointed.
+			t.Fatalf("cannot read the shipped template %s: %v -- this test exists to pin chart naming and "+
+				"must never pass by not finding it", rel, err)
 		}
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.HasPrefix(strings.TrimSpace(line), "name:") {
