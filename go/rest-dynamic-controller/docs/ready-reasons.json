@@ -30,7 +30,9 @@
     "terminal": "Not a row key in v1 (rows have exactly reason, type, status, writer, plus clearsBy when status is not True). Its definition and values are in docs/ready-reasons.md.",
     "verdict": "Not a row key in v1: a verdict is a READER's classification (the composition rollup's), not the writer's fact. The Ready rows' verdicts are in docs/ready-reasons.md. The rows in _nonReadyRows are outside the v1 contract and still carry theirs (always unevaluated).",
     "_inheritedFrom": "Rows another writer owns and this controller emits through unstructured-runtime, whose own released file at the named tag carries them. Names only, so a cross-repo registry does not count them twice under two writers; the completeness test reads both lists. reasons: Ready reason names. nonReadyReasons: non-Ready rows as Type/Reason. The two sets are kept apart so the guard can tell a missing Ready row from a missing Synced row. A NAME HERE MAY STAND FOR MORE THAN ONE ROW: the identity of a row is the (type, status, reason) triple, and unstructured-runtime emits Ready/ReconcilePaused at both True (paused, nothing pending) and Unknown (paused with a spec change pending), which its own file carries as two rows. These lists stay keyed by name because they are parsed downstream; the triple set is asserted in the completeness test (statusSplitReasons), so the precision is kept without changing how a row is addressed here.",
-    "_undetermined routes": "The values allowed in an _undetermined row's routes, sorted, at least two distinct. controller: a later pass clears it with nothing else changing. spec: an edit to the spec of this object or of one it is defined by (a RestDefinition edit counts for a reason written on a generated CR). metadata: an edit to this object's annotations or labels (does not bump metadata.generation). outside: a change outside Krateo objects (remote API state, a Secret's content, network, a provider upgrade). Unlike clearsBy there is no deliberate or undetermined route."
+    "_undetermined routes": "The values allowed in an _undetermined row's routes, sorted, at least two distinct. controller: a later pass clears it with nothing else changing. spec: an edit to the spec of this object or of one it is defined by (a RestDefinition edit counts for a reason written on a generated CR). metadata: an edit to this object's annotations or labels (does not bump metadata.generation). outside: a change outside Krateo objects (remote API state, a Secret's content, network, a provider upgrade). Unlike clearsBy there is no deliberate or undetermined route.",
+    "clearsBy: PaginationIncompleteAtMaxPages": "undetermined. The bound is the author's own, so raising it clears this -- but so does a collection that shrinks, with nothing edited. Never read as absence: on a get path absence is what dispatches a create.",
+    "clearsBy: PaginationPageUnreadable": "undetermined. One unreadable response, not a refusal to walk: the vendor may answer readably next pass, or the declared path may be wrong. Never read as absence, for the same reason."
   },
   "_undetermined": {
     "Ready/Pending": {
@@ -119,6 +121,20 @@
         "spec"
       ],
       "why": "undetermined: the declared total equalled the first page's item count and the next page came back non-empty, which is read off the RESPONSES and not off the declaration. A server that clamps the page size below the requested one produces it with a correct RestDefinition, so the next observe can clear it with nothing edited (controller); a vendor that stops clamping clears it too (outside); and a genuinely misdeclared total needs the field changed (spec). The reason cannot tell the three apart, which is why it is kept off the terminal table -- see issue 1266."
+    },
+    "Ready/PaginationIncompleteAtMaxPages": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the walk stopped at the bound its author declared, so the collection was not read to its end. Raising maxPages or narrowing the search is a RestDefinition edit, but a collection that later shrinks back below the bound clears it with no edit at all, and the reason cannot tell those apart. It is NOT PaginationNotWalkable, whose own note excludes an exhausted maxPages because a later pass may not repeat it."
+    },
+    "Ready/PaginationPageUnreadable": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "undetermined: the declared end signal was missing or unreadable on one response. A vendor that sends it again clears this with no edit; a declaration naming the wrong path needs one. Same exclusion as above: a header absent from a single response is not a declaration error."
     }
   },
   "_nonReadyRows": [
@@ -345,6 +361,20 @@
       "status": "False",
       "writer": "rest-dynamic-controller",
       "clearsBy": "spec"
+    },
+    {
+      "reason": "PaginationIncompleteAtMaxPages",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
+    },
+    {
+      "reason": "PaginationPageUnreadable",
+      "type": "Ready",
+      "status": "False",
+      "writer": "rest-dynamic-controller",
+      "clearsBy": "undetermined"
     },
     {
       "reason": "PaginationTotalContradicted",

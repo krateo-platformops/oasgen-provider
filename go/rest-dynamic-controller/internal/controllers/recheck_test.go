@@ -189,6 +189,11 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 		"no hint: settled (exists and up to date)":                                                              4,
 		"no hint: waits on a person (drift not converging, correlation token missing, spec change not applied)": 3,
 		"no hint: dispatch token not yet visible, issue 947":                                                    1,
+		// issue 1379: a paginated get that could not read the collection to its end -- the declared
+		// bound was reached, or a page was unreadable. It returns an EMPTY observation with the
+		// error, so it carries nothing: the one thing it must never do is answer "absent", which on
+		// a get path is what dispatches a create.
+		"no hint: the collecting walk did not read the collection to its end": 1,
 	}
 	create := map[string]int{
 		"hint: referent missing x2, no create verb with findby (gated), create requested x5": 8,
@@ -198,11 +203,6 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 		// issue 1107: the host-policy refusal (Requested:false, CreateFailed; waits on a person) and
 		// the helper's not-mine fall-through, which carries nothing.
 		"no hint: endpoint refused, and its not-mine fall-through": 2,
-		// issue 1379: a paginated get that could not read the collection to its end -- the declared
-		// bound was reached, or a page was unreadable. It returns an EMPTY observation with the
-		// error, so it carries nothing: the one thing it must never do is answer "absent", which on
-		// a get path is what dispatches a create.
-		"no hint: the collecting walk did not read the collection to its end": 1,
 	}
 	sum := func(m map[string]int) (n int) {
 		for _, v := range m {

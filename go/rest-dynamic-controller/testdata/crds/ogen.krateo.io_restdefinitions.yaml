@@ -3106,8 +3106,8 @@ spec:
                       - message: identifiersMatchPolicy can only be set for 'findby'
                           actions
                         rule: self.action == 'findby' || !has(self.identifiersMatchPolicy)
-                      - message: pagination can only be set for 'findby' actions
-                        rule: self.action == 'findby' || !has(self.pagination)
+                      - message: pagination can only be set for 'findby' or 'get' actions
+                        rule: self.action == 'findby' || self.action == 'get' || !has(self.pagination)
                       - message: correlation can only be set for 'dispatch' actions
                         rule: self.action == 'dispatch' || !has(self.correlation)
                       - message: 'a ''dispatch'' action requires correlation: a dispatch
