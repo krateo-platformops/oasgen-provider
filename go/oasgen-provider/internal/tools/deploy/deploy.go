@@ -60,11 +60,27 @@ type UndeployOptions struct {
 	// A GVR alone cannot be listed without a RESTMapper, and guessing the Kind from the plural would
 	// silently under-count -- which, for this particular check, means deleting production resources.
 	// Callers already hold it: they derive GVR from it.
-	GVK                    schema.GroupVersionKind
-	RBACFolderPath         string
-	Log                    func(msg string, keysAndValues ...any)
-	SkipCRD                bool
-	SkipDeploy             bool
+	GVK            schema.GroupVersionKind
+	RBACFolderPath string
+	Log            func(msg string, keysAndValues ...any)
+	SkipCRD        bool
+	SkipDeploy     bool
+	// SkipSharedRBAC leaves the five RBAC objects alone: the ServiceAccount, ClusterRole,
+	// ClusterRoleBinding, Role and RoleBinding. THEIR NAMES COME FROM THE GVR, not from the
+	// RestDefinition -- every one of them renders as `{resource}-{apiGroup}-{apiVersion}` -- so the owner
+	// of a kind and any refused copy of it produce BYTE-IDENTICAL names. A copy that tears them down
+	// therefore removes the WORKING installation's access, cluster-wide, and in the same namespace the
+	// namespaced pair with it. Measured on two clusters: generated controllers stopped becoming Ready.
+	//
+	// IT IS A SEPARATE FLAG FROM SkipCRD ON PURPOSE. SkipCRD is set for a non-owner AND for
+	// `deletion-policy: orphan`, and those two want OPPOSITE things here: an orphaning definition IS the
+	// owner, so its RBAC may go, while a non-owner's must not be touched. Folding this into SkipCRD would
+	// leave every orphaned definition's RBAC behind for ever.
+	//
+	// Deployment and ConfigMap are NOT covered, and must not be: they are named from the RestDefinition
+	// itself (`<name>-controller`), so they are unique to the copy being deleted and are safe to remove.
+	// That is the whole distinction -- own name, delete; shared name, leave.
+	SkipSharedRBAC         bool
 	DeploymentTemplatePath string
 	ConfigmapTemplatePath  string
 }
@@ -746,6 +762,16 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 	if err != nil {
 		opts.Log("Error uninstalling configmap", "name", cm.Name, "namespace", cm.Namespace, "error", err)
 		return err
+	}
+
+	if opts.SkipSharedRBAC {
+		// Leaving these in place can leak RBAC when the owner is gone, and that is the right trade: a
+		// leaked ClusterRole grants access to a kind whose controller no longer runs, while removing it
+		// here revokes a LIVE installation's access. The owner's own delete removes them.
+		opts.Log("Leaving shared RBAC in place: its names are derived from the kind and are shared with the "+
+			"RestDefinition that owns the generated CRD",
+			"gvr", opts.GVR.String(), "name", opts.NamespacedName.Name, "namespace", opts.NamespacedName.Namespace)
+		return nil
 	}
 
 	err = uninstallRBACResources(ctx, opts.KubeClient, clusterrole, clusterrolebinding, role, rolebinding, sa, opts.Log)

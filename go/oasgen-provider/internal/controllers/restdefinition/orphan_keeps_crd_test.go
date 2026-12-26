@@ -4,6 +4,7 @@ package restdefinition
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -116,7 +117,13 @@ func TestOrphanDecidesTheCRDUninstall(t *testing.T) {
 func TestTheOrphanGateIsWiredIntoSkipCRD(t *testing.T) {
 	src := readRestDefinitionSource(t)
 
-	assert.Contains(t, src, "SkipCRD:        notOwner || !meta.ShouldDelete(cr),",
+	// MATCHED WITHOUT PINNING THE WHITESPACE. This assertion used to carry the exact spacing of the
+	// aligned struct literal, and adding a LONGER field name to that literal made gofmt re-align the whole
+	// group -- `SkipCRD:        notOwner` became `SkipCRD: notOwner` -- so a correct change to a
+	// neighbouring line failed this test for a reason that has nothing to do with what it checks. The
+	// expression itself is still pinned in full, so the thing this test exists for (a Delete path that
+	// never consults ShouldDelete) still fails it.
+	assert.Regexp(t, regexp.MustCompile(`SkipCRD:\s+notOwner \|\| !meta\.ShouldDelete\(cr\),`), src,
 		"the CRD uninstall must be skipped when ShouldDelete says the resource is orphaned; without "+
 			"this line the table above tests a decision the Delete path never makes")
 

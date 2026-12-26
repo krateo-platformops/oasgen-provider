@@ -1921,7 +1921,9 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) (err error) 
 		// wants to survive, and the machinery that generated it is not that resource. notOwner already
 		// had exactly this shape, so orphan is a second reason to set the same flag rather than a
 		// parallel mechanism.
-		SkipCRD:        notOwner || !meta.ShouldDelete(cr),
+		SkipCRD: notOwner || !meta.ShouldDelete(cr),
+		// NOT `SkipCRD`: an orphaning definition owns its CRD and its RBAC may go, a non-owner's may not.
+		SkipSharedRBAC: notOwner,
 		SkipDeploy:     skipDeploy,
 		RBACFolderPath: RDCrbacConfigFolder,
 		KubeClient:     e.kube,
@@ -1940,7 +1942,29 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) (err error) 
 		return fmt.Errorf("uninstalling controller: %w", err)
 	}
 
-	if skipDeploy || opts.SkipCRD {
+	// ONLY skipDeploy MEANS "INSTANCES STILL EXIST". SkipCRD used to be a second reason to return this
+	// error, and that is what kept issue 1383 open after the counting half of it was fixed: SkipCRD is set
+	// for a non-owner and for deletion-policy: orphan, neither of which is a statement about instances.
+	// Observe returns this error (it ends with `return ..., e.Delete(ctx, cr)`), so a non-owner's Observe
+	// failed every time, the runtime requeued, and managedresource.krateo.io/finalizer was never released --
+	// the object stayed in Deleting for ever, which is the symptom 1383 was filed for.
+	//
+	// THE FIX I SHIPPED FIRST REMOVED AN EARLIER ERROR ON THIS SAME PATH, so the object travelled further
+	// and failed here instead. Found by a consumer session reading the published 1.23.0, confirmed on a
+	// cluster by a second, and visible in the source all along -- including in the comment at the notOwner
+	// block above, which asserts "the finalizer is still removed so the delete completes either way". That
+	// sentence has been false since this line was written (2025-04-30) and it is true again now.
+	//
+	// THE OWNER WITH LIVING INSTANCES IS STILL PROTECTED, by this same condition and by a second mechanism:
+	// manageFinalizers counts the instances and keeps restresourcesStillExistFinalizer when any live, which
+	// is exactly what makes skipDeploy true at the top of this function. An unreadable owner falls through
+	// to that count rather than being assumed unowned, so "could not read the owner, instances live" waits
+	// too -- through the count, not through this flag.
+	//
+	// Falling through is also what makes the `if notOwner` branch below reachable at all. It exists to skip
+	// the GVR-keyed backfill teardown for a non-owner, so its presence was already evidence that reaching
+	// it was intended.
+	if skipDeploy {
 		e.log.Debug(" RestResources still exist",
 			"Group", gvr.Group, "Resource", gvr.Resource)
 		return fmt.Errorf("restResources still exist")
@@ -1979,7 +2003,15 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) (err error) 
 			"clusterRole", deploy.BackfillClusterRoleName(gvr), "error", berr.Error())
 	}
 
-	if terr := e.teardownAuthSecretRBAC(ctx, cr, gvr); terr != nil {
+	// AuthSecretRoleName IS GVR-DERIVED TOO, and this teardown deletes BY NAME in every namespace the
+	// definition recorded. A refused copy that recorded any namespace would therefore revoke the OWNER's
+	// credential read in it. Found by checking every teardown below this point after a consumer session
+	// asked which others share a name with the owner -- the answer was two, and both are credential grants.
+	if notOwner {
+		e.log.Debug("Leaving auth secret RBAC in place: its Role name is derived from the kind and is shared "+
+			"with the RestDefinition that owns the generated CRD",
+			"role", deploy.AuthSecretRoleName(gvr), "namespaces", cr.Status.AuthSecretRBACNamespaces)
+	} else if terr := e.teardownAuthSecretRBAC(ctx, cr, gvr); terr != nil {
 		// WARN, NOT DEBUG, AND THE COMPARISON IS THE ARGUMENT. Its counterpart syncAuthSecretRBAC is FATAL
 		// (returns an error, so the runtime conditions it and emits an event). This one cannot be: it runs
 		// in Delete, so by the time it executes there is no object left to carry a condition and an event
@@ -2006,7 +2038,14 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) (err error) 
 	// #510. Separate record, separate Role name, so this removes only what syncSecretRefRBAC provisioned.
 	// Delete is the last pass over this resource: a Role left here is permanent, and it grants read access
 	// on real Secrets to a ServiceAccount that is about to stop existing.
-	if terr := e.teardownSecretRefRBAC(ctx, cr, gvr); terr != nil {
+	// Same shape: SecretRefRoleName renders `{resource}-{group}-{version}-secretrefs`, shared with the
+	// owner. The comment above this call says "separate Role name" -- separate from the AUTH role, NOT
+	// per RestDefinition, which is exactly the kind of true-but-misread note that let this through.
+	if notOwner {
+		e.log.Debug("Leaving secretRef RBAC in place: its Role name is derived from the kind and is shared "+
+			"with the RestDefinition that owns the generated CRD",
+			"role", deploy.SecretRefRoleName(gvr), "namespaces", cr.Status.SecretRefRBACNamespaces)
+	} else if terr := e.teardownSecretRefRBAC(ctx, cr, gvr); terr != nil {
 		e.log.Warn("Removing secretRef RBAC failed (non-fatal); an orphaned Role may still grant secret "+
 			"access to a deleted ServiceAccount", "error", terr, "namespaces", cr.Status.SecretRefRBACNamespaces)
 	}
