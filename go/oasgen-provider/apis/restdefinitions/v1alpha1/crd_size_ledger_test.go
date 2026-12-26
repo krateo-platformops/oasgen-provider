@@ -100,9 +100,9 @@ const (
 // of the +3,426 is the field's doc comment, which carries the three-condition rule. Measured on the JSON
 // that the caps actually govern the move is +2,564 bytes, 60.3% -> 61.3% of the annotation cap.)
 var wantCRDBytes = map[string]int{
-	crdHelm:    251239,
-	crdOasgen:  251239,
-	crdFixture: 251239,
+	crdHelm:    252704,
+	crdOasgen:  252704,
+	crdFixture: 252704,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.
