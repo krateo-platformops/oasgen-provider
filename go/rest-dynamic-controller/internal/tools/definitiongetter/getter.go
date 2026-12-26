@@ -767,22 +767,17 @@ func (g *dynamicGetter) Get(un *unstructured.Unstructured) (*Info, error) {
 		return nil, fmt.Errorf("getting GVR for '%v' in namespace: %s", un.GetKind(), un.GetNamespace())
 	}
 
-	gvrForDefinitions := schema.GroupVersionResource{
-		Group:    "ogen.krateo.io",
-		Version:  "v1alpha1",
-		Resource: "restdefinitions",
-	}
-
-	all, err := g.dynamicClient.Resource(gvrForDefinitions).
-		List(context.Background(), metav1.ListOptions{})
+	// THE OWNING DEFINITION, NOT THE FIRST MATCH (issue 1380). owner.go carries the measurement, and the
+	// reason the endpoint host policy cannot stand in for this check.
+	item, err := g.chooseDefinition(context.Background(), gvr, func(it *unstructured.Unstructured) bool {
+		kind, _, _ := unstructured.NestedString(it.Object, "spec", "resource", "kind")
+		group, _, _ := unstructured.NestedString(it.Object, "spec", "resourceGroup")
+		return kind == un.GetKind() && group == gvr.Group
+	})
 	if err != nil {
-		return nil, fmt.Errorf("getting definitions for '%v' in namespace: %s - %w", gvr.String(), un.GetNamespace(), err)
+		return nil, err
 	}
-	if len(all.Items) == 0 {
-		return nil, fmt.Errorf("%w for '%v' in namespace %s", ErrDefinitionNotFound, gvr, un.GetNamespace())
-	}
-
-	for _, item := range all.Items {
+	{
 		res, ok, err := unstructured.NestedFieldNoCopy(item.Object, "spec", "resource")
 		if !ok {
 			return nil, fmt.Errorf("missing spec.resource in definition for '%v' in namespace: %s", gvr, un.GetNamespace())
@@ -824,8 +819,13 @@ func (g *dynamicGetter) Get(un *unstructured.Unstructured) (*Info, error) {
 		if err != nil {
 			return nil, err
 		}
+		// UNREACHABLE BY CONSTRUCTION, kept as an assertion rather than deleted. chooseDefinition's
+		// predicate already required this match -- but the predicate and this body now live in different
+		// functions, so the invariant crossing that boundary is worth stating. (It was a loop control
+		// statement when this body iterated over every definition.)
 		if kind != un.GetKind() {
-			continue
+			return nil, fmt.Errorf("resolved RestDefinition %s/%s declares kind %q, not %q",
+				item.GetNamespace(), item.GetName(), kind, un.GetKind())
 		}
 
 		oasPath, ok, err := unstructured.NestedString(item.Object, "spec", "oasPath")
@@ -1212,22 +1212,16 @@ func RecoveryGracePeriod(ctx context.Context, g Getter, gvr schema.GroupVersionR
 // absenceIsAuthoritativeFor finds the RestDefinition whose kind resolves to gvr and returns its block, or
 // nil. It matches on group and on the pluralised kind, since the process knows its resource, not its kind.
 func (g *dynamicGetter) absenceIsAuthoritativeFor(ctx context.Context, gvr schema.GroupVersionResource) (*AbsenceIsAuthoritative, error) {
-	all, err := g.dynamicClient.Resource(schema.GroupVersionResource{
-		Group: "ogen.krateo.io", Version: "v1alpha1", Resource: "restdefinitions",
-	}).List(ctx, metav1.ListOptions{})
+	item, err := g.chooseDefinition(ctx, gvr, g.declaresGVR(gvr))
 	if err != nil {
-		return nil, fmt.Errorf("listing RestDefinitions to read absenceIsAuthoritative for %v: %w", gvr, err)
+		// A kind with no definition keeps its established meaning here -- absence is not authoritative --
+		// but an AMBIGUITY is an error and must not collapse into that same nil (issue 1380).
+		if errors.Is(err, ErrDefinitionNotFound) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	for _, item := range all.Items {
-		group, _, _ := unstructured.NestedString(item.Object, "spec", "resourceGroup")
-		kind, _, _ := unstructured.NestedString(item.Object, "spec", "resource", "kind")
-		if group != gvr.Group || kind == "" {
-			continue
-		}
-		got, err := g.pluralizer.GVKtoGVR(schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: kind})
-		if err != nil || got.Resource != gvr.Resource {
-			continue
-		}
+	{
 		raw, found, err := unstructured.NestedMap(item.Object, "spec", "resource", "absenceIsAuthoritative")
 		if err != nil {
 			return nil, fmt.Errorf("reading spec.resource.absenceIsAuthoritative of %q: %w", item.GetName(), err)
@@ -1245,5 +1239,6 @@ func (g *dynamicGetter) absenceIsAuthoritativeFor(ctx context.Context, gvr schem
 		}
 		return &block, nil
 	}
-	return nil, nil
+	// See the note in declaredVerbsFor: the not-found answer moved to the chooseDefinition error branch,
+	// so a trailing return here is unreachable.
 }

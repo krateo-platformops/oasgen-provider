@@ -3,11 +3,11 @@ package getter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/krateo-platformops/plumbing/managementpolicy"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -130,22 +130,16 @@ func DeclaredVerbs(ctx context.Context, g Getter, gvr schema.GroupVersionResourc
 }
 
 func (g *dynamicGetter) declaredVerbsFor(ctx context.Context, gvr schema.GroupVersionResource) ([]managementpolicy.Verb, error) {
-	all, err := g.dynamicClient.Resource(schema.GroupVersionResource{
-		Group: "ogen.krateo.io", Version: "v1alpha1", Resource: "restdefinitions",
-	}).List(ctx, metav1.ListOptions{})
+	item, err := g.chooseDefinition(ctx, gvr, g.declaresGVR(gvr))
 	if err != nil {
-		return nil, fmt.Errorf("listing RestDefinitions to read the declared verbs for %v: %w", gvr, err)
+		// "No definition declares this kind" keeps its established meaning -- no declared verbs -- while an
+		// ambiguity is an error, because choosing between duplicates is the defect (issue 1380).
+		if errors.Is(err, ErrDefinitionNotFound) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	for _, item := range all.Items {
-		group, _, _ := unstructured.NestedString(item.Object, "spec", "resourceGroup")
-		kind, _, _ := unstructured.NestedString(item.Object, "spec", "resource", "kind")
-		if group != gvr.Group || kind == "" {
-			continue
-		}
-		got, err := g.pluralizer.GVKtoGVR(schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: kind})
-		if err != nil || got.Resource != gvr.Resource {
-			continue
-		}
+	{
 		raw, found, err := unstructured.NestedMap(item.Object, "spec", "resource")
 		if err != nil || !found {
 			return nil, fmt.Errorf("reading spec.resource of %q to learn its declared verbs: found=%v: %v", item.GetName(), found, err)
@@ -164,5 +158,22 @@ func (g *dynamicGetter) declaredVerbsFor(ctx context.Context, gvr schema.GroupVe
 		}
 		return verbs, nil
 	}
-	return nil, nil
+	// No trailing "no definition" return: that case is now answered where chooseDefinition reports
+	// ErrDefinitionNotFound, above. Leaving one here was unreachable code, which `go vet` refuses -- and
+	// rightly, since a reader would take it for the not-found path and look in the wrong place.
+}
+
+// declaresGVR accepts a RestDefinition that declares the given resource: same group, and a declared kind
+// that pluralizes to the same resource. Shared by the two readers that ask about a RESOURCE rather than
+// about an instance's Kind, so they cannot drift apart in what they accept.
+func (g *dynamicGetter) declaresGVR(gvr schema.GroupVersionResource) func(item *unstructured.Unstructured) bool {
+	return func(item *unstructured.Unstructured) bool {
+		group, _, _ := unstructured.NestedString(item.Object, "spec", "resourceGroup")
+		kind, _, _ := unstructured.NestedString(item.Object, "spec", "resource", "kind")
+		if group != gvr.Group || kind == "" {
+			return false
+		}
+		got, err := g.pluralizer.GVKtoGVR(schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: kind})
+		return err == nil && got.Resource == gvr.Resource
+	}
 }
