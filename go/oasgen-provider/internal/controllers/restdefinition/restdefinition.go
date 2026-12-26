@@ -685,6 +685,53 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// NOTE the deliberate asymmetry with the !deployOk branch above, which keeps returning false:
 		// there the Deployment genuinely does NOT exist, and Create is what deploys it. Returning true
 		// there would be a real bug -- the controller would never be created at all.
+		// WHICH KIND OF UNREADY IS THIS? (issue 1394.) Everything above treats an unready controller as one
+		// that is still starting, and waits. But a controller whose rendered RBAC has been deleted can NEVER
+		// become ready: the readiness probe fails on an ownership Lease that only the namespaced Role grants,
+		// so waiting here is waiting forever -- and because this branch answered ResourceUpToDate: true, no
+		// Update ran, and Update is the only path that re-renders the set. The kind stayed broken for as long
+		// as the cluster stood. Measured on real damage: 82 minutes of Ready=True with no controller running,
+		// repaired only by deleting the Deployment by hand.
+		//
+		// The condition message above already tells an operator to "check the RBAC on its ServiceAccount".
+		// This asks that question instead of printing it.
+		//
+		// AN EXISTENCE CHECK, NOT A DIGEST, and this is the third instance of that shape in this one
+		// function: #473 was "a Role deleted by hand left this check satisfied and Update unreachable", and
+		// DigestKeySecretMissing records the second. A digest of what an object was BUILT FROM cannot express
+		// whether the object EXISTS, so every check derived from one is blind to deletion by construction.
+		probeOpts := e.deployOptions(cr, gvk, gvr, configurationGVR, false)
+		missingRBAC, rbacErr := deploy.RenderedRBACMissing(ctx, e.kube, probeOpts)
+		switch {
+		case errors.Is(rbacErr, deploy.ErrRBACUnrenderable):
+			// The probe could not build the set, so it knows nothing about the cluster. Fall through to the
+			// wait this branch already did: a DIAGNOSTIC MUST NOT BREAK THE PATH IT REPORTS ON. Logged at Info
+			// rather than Debug because an unreadable asset path is a real fault of this controller's own
+			// packaging -- it is simply not THIS fault, and not a reason to fail an otherwise fine Observe.
+			e.log.Info("Cannot check whether the generated controller's access objects exist; continuing to wait",
+				"name", obj.Name, "namespace", obj.Namespace, "reason", rbacErr.Error())
+		case rbacErr != nil:
+			// NOT "missing": a read failure reported as absence would redeploy the whole set on any API blip,
+			// manufacturing the state this check exists to detect.
+			return reconciler.ExternalObservation{}, rbacErr
+		}
+		if len(missingRBAC) > 0 {
+			e.log.Debug("Generated controller cannot become ready: rendered RBAC is missing",
+				"name", obj.Name, "namespace", obj.Namespace, "missing", missingRBAC)
+			cr.SetConditions(rtv1.Unavailable().
+				WithMessage(fmt.Sprintf(
+					"Dynamic Controller '%s' cannot become ready: %d of its access objects are missing (%v). "+
+						"They are being restored; this is not a rollout in progress.",
+					obj.Name, len(missingRBAC), missingRBAC)))
+			// ResourceExists is DELIBERATELY unchanged: reporting false here re-entered the create handshake
+			// and wedged the reconcile on errCreateIncomplete, as the comment above records. Only the verdict
+			// changes, so the runtime calls Update -> Deploy -> installRBACResources, which renders the set again.
+			return reconciler.ExternalObservation{
+				ResourceExists:   resourceExistsForController(deployOk, deployReady),
+				ResourceUpToDate: false,
+			}, nil
+		}
+
 		return reconciler.ExternalObservation{
 			ResourceExists:   resourceExistsForController(deployOk, deployReady),
 			ResourceUpToDate: true,
