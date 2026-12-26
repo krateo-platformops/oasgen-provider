@@ -26,6 +26,55 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-26 — 1.23.0
+
+One piece of work: the RestDefinition that owns a generated CRD is now the one that governs its kind. Two
+faults, reported by two consumer sessions within a day of each other, turned out to be one cause. Both
+components ship from one tag at identical versions.
+
+### The definition that owns the CRD is the one that governs the kind (PR #1387, issues #1380 and #1383)
+
+A generated controller resolved "which RestDefinition describes this kind?" by listing every RestDefinition
+in the cluster, matching on group and kind, and taking the first match in namespace-then-name order. One
+RestDefinition per group+kind is an invariant the provider already enforced at CRD apply, where a second
+definition for a kind someone else owns is refused by name. The refusal, however, was never consulted by the
+readers: a refused definition still sat in the list, and if its namespace sorted earlier it was the one the
+first match returned.
+
+A second install of the same package in another namespace therefore supplied the OpenAPI document for a kind
+it did not own. The generated CRD records its owner in the `krateo.io/owned-by-restdefinition` annotation,
+and that annotation is now read first: the owner governs, a recorded owner that has gone missing is an error
+rather than a cue to fall back, and an ambiguity with no owner recorded is refused by naming the candidates
+instead of resolved by sort order.
+
+The scope was wider than either report. **Three** lookup paths shared the defect, not one — so a substituted
+definition also decided which verbs counted as declared and whether the absence of a remote object was
+authoritative, not only which document was used. All three now go through one chooser.
+
+The second fault is the same cause seen from the other end. A definition refused as a non-owner counted the
+instances of the kind before deleting, found the owner's live instances, and concluded its own generated
+resources still existed. That count happens on the Observe path, and its error means Observe fails, so Delete
+is never called and the reconciler never releases its own finalizer — the refused definition stayed in
+Deleting for ever, measured at 35 minutes on a live cluster before it was removed by hand. A definition that
+does not own the CRD no longer counts instances of that kind at all.
+
+> `Note (2026-12-26).` The colliding condition is group plus **pluralized** kind, not group plus kind. Two
+> paths pluralize the declared kind before comparing it to the resource, so two differently-named kinds in
+> one group collide if they pluralize identically. A sweep comparing group and kind alone will report a
+> clean result it has not earned.
+
+> `Note (2026-12-26).` The request host policy does not stand in for this. It builds its permitted set from
+> the allowlist **plus the hosts of the document it was given**, and that document comes from the definition
+> that was chosen — so a substituted definition brings its own host along as permitted. The policy remains a
+> real control against a relocated request path; it was never a control against a substituted definition.
+
+> `Runtime verification (2026-12-26).` Both faults were measured on live clusters by consumer sessions
+> before the fix, against two real vendors. The fix itself is verified by build, vet and test of both
+> modules on a disposable machine: all eight ownership tests and all four finalizer tests ran and passed by
+> name, the whole affected package passes in each module, and the CEL cost budget holds with the regenerated
+> CRDs byte-identical, as they must be for a change that touches no API types. It has not yet been installed
+> on a cluster at this version.
+
 ## 2026-12-25 — 1.22.0
 
 One piece of work, verified on live clusters by two consumer sessions against two real vendors, plus a
