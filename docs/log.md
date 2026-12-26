@@ -26,6 +26,60 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-27 — 1.24.0
+
+Two faults, both in the same delete path, both preventing a RestDefinition that does not own its generated
+CRD from being removed safely. The second was found on real clusters by a consumer session while measuring
+the first, and it is the more serious of the two. Both components ship from one tag at identical versions.
+
+### A refused definition finishes deleting, and stops deleting the owner's RBAC (PR #1393, issue #1383)
+
+**Only a live-instance count may hold a delete open.** The condition that refused to finish also consulted
+`SkipCRD`, which is set for a definition that does not own the generated CRD and for one annotated
+`krateo.io/deletion-policy: orphan` — neither of which says anything about whether instances exist. Such a
+definition stayed in `Deleting` for ever holding `managedresource.krateo.io/finalizer`, and a user had to
+clear that finalizer by hand.
+
+The fix removes no finalizer itself. provider-runtime removes its own once `Observe` reports the resource
+gone without an error; an `Observe` that returns an error never reaches that branch, and that error was the
+whole hang. It also repairs a case nobody reported: `deletion-policy: orphan` hung the same way, which
+matters to anyone orphaning a CRD before renaming a release.
+
+**A refused copy no longer tears down the RBAC that serves the kind.** All five of those objects — the
+ServiceAccount, ClusterRole, ClusterRoleBinding, Role and RoleBinding — render their names as
+`{resource}-{apiGroup}-{apiVersion}`, with the RestDefinition's own name nowhere in them, so the owner of a
+kind and any refused copy of it produce byte-identical names. Once the delete path was reached, the copy's
+teardown removed the *working* installation's access, repeatedly, because the delete ended in an error and
+retried.
+
+> **Correction.** 1.23.0's notes said #1383 was repaired. It was not: only the counting half was, and the
+> release was published on tests that stopped inside the function they changed and so could not fail. The
+> teardown itself is byte-identical in 1.22.0 — 1.23.0 made it reachable, and reachable on every pass.
+
+`SkipSharedRBAC` is a separate flag from `SkipCRD` deliberately, because the two cases it conflated want
+opposite things: an orphaning definition *is* the owner and its RBAC may go, while a non-owner's must not be
+touched. Folding them together would leave every orphaned definition's RBAC behind for ever.
+
+Auditing every teardown below that point — code which had never executed in the non-owner role — found two
+more objects sharing a name with the owner, and **both are credential grants**: the auth-secret Role and the
+`secretRef` Role are GVR-derived too and are deleted by name in every namespace a definition recorded. Both
+are now skipped for a non-owner. Deployment and ConfigMap are named from the RestDefinition and are still
+removed; that split is now pinned by a test, because every other test in that package is handed fixture
+templates which name those two differently from the shipped ones.
+
+> **Scope.** This release PREVENTS the damage; it does not REPAIR a cluster already damaged. A generated
+> controller whose RBAC is missing cannot become Ready, and a controller that is not Ready is never repaired
+> — tracked as #1394, present in earlier versions too. Returning to an earlier version does not heal the
+> case where both copies share a namespace.
+
+> **Method.** Both fixes were verified in two arms, with the required result written into the run script
+> before the data came back: green with the fixes, red with the deletion condition restored (three failing
+> for the real reason, two controls still waiting), and red with the guard disabled (the shared name deleted
+> five times, reproducing the cluster measurement object for object). Three further times during this work a
+> test passed while measuring nothing; each was caught by a control rather than by reading the code.
+
+No CRD, schema, RBAC rule or chart value changed, so a user can pin back to 1.23.0 with nothing to migrate.
+
 ## 2026-12-26 — 1.23.0
 
 One piece of work: the RestDefinition that owns a generated CRD is now the one that governs its kind. Two
