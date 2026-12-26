@@ -65,6 +65,24 @@ does not own the CRD no longer counts instances of that kind at all.
 > clean result it has not earned.
 
 
+> `Correction (2026-12-26).` **The paragraph above about the second fault is wrong, and #1383 remains open.**
+> A definition refused as a non-owner does NOT finish deleting on 1.23.0. The counting half is fixed -- it no
+> longer counts the owner's instances -- but the delete path carries a SECOND reason to fail: it returns
+> `restResources still exist` for any definition that must leave the generated CRD alone, which includes every
+> non-owner. `Observe` returns that error, so the runtime never releases `managedresource.krateo.io/finalizer`
+> and the object stays in Deleting exactly as it did on 1.22.0.
+>
+> The fix published here removed an EARLIER error on the same path, so the object now travels further and
+> fails later. The hang is unchanged. The remaining line dates from April 2025 and is byte-identical at
+> 1.22.0: pre-existing, and masked by the half that is fixed.
+>
+> Found by a consumer session reading the published tag, after this entry was written. Two lessons are
+> recorded rather than the one: the tests shipped with the fix stopped at the function that was changed, so
+> they passed while the behaviour stayed broken; and a comment on that same path asserts "the finalizer is
+> still removed so the delete completes either way", which the code has defeated since before 1.22.0.
+>
+> The same path makes a RestDefinition annotated `krateo.io/deletion-policy: orphan` hang in the same way.
+
 > `Runtime verification (2026-12-26).` Both faults were measured on live clusters by consumer sessions
 > before the fix, against two real vendors. The fix itself is verified by build, vet and test of both
 > modules on a disposable machine: all eight ownership tests and all four finalizer tests ran and passed by
