@@ -147,6 +147,8 @@ func rdcConstructors() map[string][]metav1.Condition {
 		"UpdateFailed":                           {UpdateFailed("x")},
 		"AuthorizationDenied":                    {AuthorizationDenied("create")},
 		"PaginationNotWalkable":                  {PaginationNotWalkable("x")},
+		"PaginationIncompleteAtMaxPages":         {PaginationIncompleteAtMaxPages("x")},
+		"PaginationPageUnreadable":               {PaginationPageUnreadable("x")},
 		"PaginationTotalContradicted":            {PaginationTotalContradicted("x")},
 		"Observed":                               {Observed()},
 		"NotObserved":                            {NotObserved("x")},
@@ -667,19 +669,21 @@ func TestReadyReasonsTableIsComplete(t *testing.T) {
 	// Verdicts decided by the maintainer, pinned so a drive-by edit fails. Rows owned by the runtime
 	// (UpdateNotDeclared, CreateNotDeclared, ObserveFailed, ReconcilePaused) are in its file, not pinned here.
 	pinned := map[string]string{
-		"Ready/DriftNotConverging":            "failed",
-		"Ready/CreateFailed":                  "failed",
-		"Ready/UpdateFailed":                  "failed",
-		"Ready/AuthorizationDenied":           "failed",
-		"Ready/SpecChangeNoUpdateVerb":        "failed",
-		"Ready/SpecChangeOutsideCompareScope": "failed",
-		"Ready/NoCreateVerbDeclared":          "failed",
-		"Ready/ResourceNotUpToDate":           "converging",
-		"Ready/DispatchedButNotObserved":      "failed",
-		"Ready/CorrelationTokenMissing":       "failed",
-		"Ready/PaginationNotWalkable":         "failed",
-		"Ready/PaginationTotalContradicted":   "converging",
-		"Ready/Pending":                       "converging",
+		"Ready/DriftNotConverging":             "failed",
+		"Ready/CreateFailed":                   "failed",
+		"Ready/UpdateFailed":                   "failed",
+		"Ready/AuthorizationDenied":            "failed",
+		"Ready/SpecChangeNoUpdateVerb":         "failed",
+		"Ready/SpecChangeOutsideCompareScope":  "failed",
+		"Ready/NoCreateVerbDeclared":           "failed",
+		"Ready/ResourceNotUpToDate":            "converging",
+		"Ready/DispatchedButNotObserved":       "failed",
+		"Ready/CorrelationTokenMissing":        "failed",
+		"Ready/PaginationNotWalkable":          "failed",
+		"Ready/PaginationTotalContradicted":    "converging",
+		"Ready/PaginationIncompleteAtMaxPages": "converging",
+		"Ready/PaginationPageUnreadable":       "converging",
+		"Ready/Pending":                        "converging",
 	}
 	for k, v := range pinned {
 		if verdicts[k] != v {

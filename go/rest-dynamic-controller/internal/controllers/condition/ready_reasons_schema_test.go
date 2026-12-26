@@ -66,11 +66,14 @@ func (f schemaFile) undeterminedRows(t *testing.T) map[string]undeterminedRow {
 // the runtime constructs are NAMED in _inheritedFrom, not rows); the completeness test derives the same
 // number from the code, so this literal is a second, independent pin.
 const (
-	wantReadyRows = 18
+	// 18 -> 20 on 2026-12-26 (issue 1379): PaginationIncompleteAtMaxPages and PaginationPageUnreadable,
+	// the two outcomes of a collecting get that did not read the collection to its end. Both are
+	// undetermined, so wantUndetermined moves with them.
+	wantReadyRows = 20
 	// 13 -> 14 on 2026-12-24 (issue 1365): AdoptedWithoutComparison, the third state of
 	// ResolverDigestRecorded.
 	wantNonReadyRows = 15
-	wantUndetermined = 12
+	wantUndetermined = 14
 	// wantInherited counts NAMES, not rows. unstructured-runtime emits Ready/ReconcilePaused at two
 	// statuses (True and Unknown), so these 14 names stand for 15 (type, status, reason) triples. The
 	// triple is the real identity -- the runtime says so and its own file carries both as rows -- but
@@ -322,8 +325,11 @@ func TestClearsByPresentIffNotTrue(t *testing.T) {
 	// PaginationTotalContradicted out of PaginationNotWalkable: 4, 26, 15 and 11.)
 	// 4 -> 5 True rows on 2026-12-24 (issue 1365): AdoptedWithoutComparison is True, because two consumer
 	// displays treat every non-True condition as not-good and detection genuinely is in place from there on.
-	if trueRows != 5 || nonTrue != 28 || withClearsBy != 28-wantUndetermined || undet != wantUndetermined {
-		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 5, 28, %d, %d", trueRows, nonTrue, withClearsBy, undet, 28-wantUndetermined, wantUndetermined)
+	// 27 -> 28 -> 30 non-True on 2026-12-26 (issue 1379): PaginationIncompleteAtMaxPages and
+	// PaginationPageUnreadable, both False and both undetermined, so the derived count moves with
+	// wantUndetermined rather than against it.
+	if trueRows != 5 || nonTrue != 30 || withClearsBy != 30-wantUndetermined || undet != wantUndetermined {
+		t.Errorf("census: %d True, %d non-True, %d derived, %d undetermined; want 5, 30, %d, %d", trueRows, nonTrue, withClearsBy, undet, 30-wantUndetermined, wantUndetermined)
 	}
 	// Every _undetermined key names a real row.
 	have := map[string]bool{}

@@ -136,6 +136,11 @@ type Verb struct {
 	// and because the CRD cannot carry this one: as an XValidation it cost four rules, Pagination being
 	// embedded at two paths, and put the schema over the apiserver's CEL cost budget.
 	OffsetLimitWithoutStopRule bool
+	// ContinuationTokenWithoutMaxPages is set when the verb declares pagination.type continuationToken and
+	// its continuationToken block declares no maxPages. Carried separately from HasPagination for the same
+	// reason as the two flags above -- that field is presence only -- and it is only a DEFECT on a
+	// collecting get, which is why the check tests the action too (issue 1379).
+	ContinuationTokenWithoutMaxPages bool
 	// SuccessCodes are the status codes this verb's author declared as success, BEYOND the generator's
 	// default set. Without them a create that answers 202 has no response schema the generator can find:
 	// the default is {200, 201} and nothing could widen it, so an asynchronous create -- an ordinary

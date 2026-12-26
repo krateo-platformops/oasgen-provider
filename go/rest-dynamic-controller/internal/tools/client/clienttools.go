@@ -126,6 +126,12 @@ type UnstructuredClientInterface interface {
 	// copy of the loop -- and this loop's three-valued verdict must never collapse, because only
 	// Exhausted may become a 404 and the reconciler creates on 404.
 	WalkPaginated(ctx context.Context, cli *http.Client, path string, opts *RequestConfiguration, paginator pagination.Paginator, itemsPath string, verb *getter.VerbsDescription, label string, match PageMatchFunc) (Response, error)
+
+	// CollectPaginated reads EVERY page of a collection and returns the pages joined into one body, for a
+	// 'get' that mirrors a collection. It is deliberately NOT a mode of WalkPaginated: the two disagree at
+	// every terminal point -- a findby stops at the first match and turns the end of the collection into a
+	// synthesised 404, where this one reads on and treats the end as success, zero items included.
+	CollectPaginated(ctx context.Context, cli *http.Client, path string, opts *RequestConfiguration, getAction *getter.VerbsDescription) (Response, error)
 	// ServerURL is the EXTERNAL endpoint this client calls -- the document's servers[0].url. Here for the
 	// same reason UpdatableBodyPaths is: it was reachable only through the concrete type, and the C8
 	// audit emitter needs it from a caller holding the interface (#253).

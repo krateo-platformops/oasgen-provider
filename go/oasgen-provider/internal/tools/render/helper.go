@@ -105,9 +105,10 @@ func toDomainVerbs(verbs []definitionv1alpha1.VerbsDescription) []oas2jsonschema
 			// rather than a filter whose rule has to be kept in step with the consumer's (#444).
 			IdentifiersMatchPolicy: v.IdentifiersMatchPolicy,
 			// Presence only; see oas2jsonschema.Verb.HasPagination.
-			HasPagination:              v.Pagination != nil,
-			PageNumberWithoutEndSignal: pageNumberWithoutEndSignal(v.Pagination),
-			OffsetLimitWithoutStopRule: offsetLimitWithoutStopRule(v.Pagination),
+			HasPagination:                    v.Pagination != nil,
+			PageNumberWithoutEndSignal:       pageNumberWithoutEndSignal(v.Pagination),
+			OffsetLimitWithoutStopRule:       offsetLimitWithoutStopRule(v.Pagination),
+			ContinuationTokenWithoutMaxPages: continuationTokenWithoutMaxPages(v.Pagination),
 			// Copied for EVERY verb, not just create: the extractor merges them per verb, and a filter
 			// here would be a second rule to keep in step with the consumer's -- the same reasoning the
 			// comment above gives for IdentifiersMatchPolicy.
@@ -481,6 +482,22 @@ func observeStatusSchema(ref *definitionv1alpha1.ApiRef) map[string]string {
 // offsetLimitWithoutStopRule reports whether an offsetLimit block declares no usable stop rule, counting
 // BOTH failures the controller refuses: none declared, and both declared. See
 // oas2jsonschema.Verb.OffsetLimitWithoutStopRule for why this is not a CEL rule.
+// continuationTokenWithoutMaxPages reports a continuationToken block with no maxPages.
+//
+// Not a defect by itself: the bound is optional for this strategy on purpose, because token absence ends
+// the walk on its own and four live findby kinds rely on exactly that. The CALLER decides whether it
+// matters, and today only a collecting get does -- it has no early exit on a match, so it reads and
+// accumulates every page (issue 1379).
+func continuationTokenWithoutMaxPages(p *definitionv1alpha1.Pagination) bool {
+	if p == nil || p.Type != "continuationToken" {
+		return false
+	}
+	if p.ContinuationToken == nil {
+		return true // the block itself is missing, so there is no bound either
+	}
+	return p.ContinuationToken.MaxPages == 0
+}
+
 func offsetLimitWithoutStopRule(p *definitionv1alpha1.Pagination) bool {
 	if p == nil || p.Type != "offsetLimit" {
 		return false

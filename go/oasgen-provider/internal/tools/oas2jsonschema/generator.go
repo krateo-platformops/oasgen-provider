@@ -147,6 +147,12 @@ func (g *OASSchemaGenerator) Generate() (*GenerationResult, error) {
 	// paged: one page is read and the reconciler duplicates anything past it (issue 1240).
 	generationWarnings = append(generationWarnings, g.warnFindByPaginationNotDeclared()...)
 
+	// A collecting get -- a 'get' that declares pagination (issue 1379) -- that cannot be walked: no
+	// itemsPath to read the pages from and write the join back to, or a continuationToken walk with no
+	// bound. Both are checked here rather than in the CRD; see collecting_get.go for why.
+	generationWarnings = append(generationWarnings, g.warnCollectingGetWithoutItemsPath()...)
+	generationWarnings = append(generationWarnings, g.warnCollectingGetWithoutMaxPages()...)
+
 	// An observe addressed only by a status field the create response populates: unrecoverable if the
 	// status write after a successful create fails (issue 1184).
 	generationWarnings = append(generationWarnings, g.warnObserveAddressedByCreatePopulatedStatus(specSchema)...)

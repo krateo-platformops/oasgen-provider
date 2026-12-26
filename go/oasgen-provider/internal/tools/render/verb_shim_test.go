@@ -62,6 +62,19 @@ func everyFieldSetOffsetLimit() definitionv1alpha1.VerbsDescription {
 	return v
 }
 
+// everyFieldSetContinuationToken exists for ContinuationTokenWithoutMaxPages, which no other fixture can
+// make true: the other two declare offsetLimit and pageNumber, and a verb has ONE pagination type.
+//
+// The block is deliberately absent, exactly as the other two are. Note what this fixture does NOT assert:
+// a continuationToken without maxPages is not a defect by itself -- the bound is optional for that
+// strategy on purpose, because token absence ends the walk, and live findby kinds rely on that. It is a
+// defect only on a COLLECTING GET, which is why the check that consumes this flag tests the action too.
+func everyFieldSetContinuationToken() definitionv1alpha1.VerbsDescription {
+	v := everyFieldSet()
+	v.Pagination = &definitionv1alpha1.Pagination{Type: "continuationToken"}
+	return v
+}
+
 // TestEveryVerbFieldIsCarriedByTheShim is an anti-drift test, not a behaviour test.
 //
 // The #444 warning reads IdentifiersMatchPolicy off the findby verb. If the shim stopped copying it, a
@@ -74,8 +87,10 @@ func everyFieldSetOffsetLimit() definitionv1alpha1.VerbsDescription {
 // field added to the domain type is then wired or the test fails, which is the only version of this check
 // that survives the change it exists to catch.
 func TestEveryVerbFieldIsCarriedByTheShim(t *testing.T) {
-	got := toDomainVerbs([]definitionv1alpha1.VerbsDescription{everyFieldSet(), everyFieldSetOffsetLimit()})
-	require.Len(t, got, 2)
+	got := toDomainVerbs([]definitionv1alpha1.VerbsDescription{
+		everyFieldSet(), everyFieldSetOffsetLimit(), everyFieldSetContinuationToken(),
+	})
+	require.Len(t, got, 3)
 
 	// Non-zero in AT LEAST ONE fixture, not in a single chosen one: see everyFieldSetOffsetLimit for why a
 	// single verb cannot satisfy every field. An unwired field is zero in all of them and still fails.

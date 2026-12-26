@@ -242,6 +242,12 @@ func TestCreateProceedsWhenNotDeleting(t *testing.T) {
 // error rather than a zero Response means a test that unexpectedly reaches the paginated path fails
 // loudly instead of reading an empty result as "nothing matched" -- which on a dispatch kind would be
 // not-found, and not-found dispatches again.
+func (r *recordingClient) CollectPaginated(ctx context.Context, cli *http.Client, path string, opts *restclient.RequestConfiguration, getAction *getter.VerbsDescription) (restclient.Response, error) {
+	// Refuses rather than returning a zero Response: an empty body from a fake reads as "the
+	// collection is empty and the walk finished", which is a SUCCESS this fake has not earned.
+	return restclient.Response{}, fmt.Errorf("CollectPaginated is not implemented by recordingClient")
+}
+
 func (r *recordingClient) WalkPaginated(ctx context.Context, cli *http.Client, path string, opts *restclient.RequestConfiguration, paginator pagination.Paginator, itemsPath string, verb *getter.VerbsDescription, label string, match restclient.PageMatchFunc) (restclient.Response, error) {
 	return restclient.Response{}, fmt.Errorf("recordingClient: WalkPaginated is not implemented in this fake")
 }

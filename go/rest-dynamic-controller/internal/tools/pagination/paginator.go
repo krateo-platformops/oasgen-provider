@@ -235,3 +235,17 @@ func newPaginator(config *getter.Pagination) (Paginator, error) {
 		return nil, fmt.Errorf("unsupported pagination type: %s", config.Type)
 	}
 }
+
+// ErrMaxPagesReached reports that a walk stopped because it reached the bound its author declared, and
+// NOT because the collection ended.
+//
+// It exists so that a caller does not have to re-derive that fact from a page counter of its own. Both
+// outcomes arrive as Indeterminate -- "I was told to stop looking" and "I could not read the page" -- and
+// they leave the same status behind, so the only thing that separates them is which error came with the
+// verdict. A caller counting its own pages to tell them apart is a SECOND derivation of something this
+// package already knows, and two derivations of one fact disagree silently: this package counts
+// page.Index+1 while a caller naturally counts pages it has fetched, and the two are off by one at exactly
+// the moment the distinction is needed.
+//
+// Wrap it, never return it bare, so the message still says which strategy stopped and at what bound.
+var ErrMaxPagesReached = errors.New("the declared maxPages bound was reached, so the collection was not read to its end")
