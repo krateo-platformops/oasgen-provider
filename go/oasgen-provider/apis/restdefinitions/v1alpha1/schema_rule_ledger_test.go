@@ -53,7 +53,10 @@ const (
 	// NewPaginator's DeclarationError at reconcile time. The type XOR stayed because it is the ONLY check
 	// that catches an offsetLimit block left behind under a different pagination.type -- neither sibling
 	// case in NewPaginator looks for it. Net +2 rules on the two existing Pagination nodes, no new node.
-	wantRuleTotal = 82
+	// 82/39 -> 84/39 for issue 1370: absenceNotObservable adds one rule on each verbsDescription entry (only
+	// on a delete verb) and one on the resource (refused together with an absence signal). Both land on
+	// existing nodes, once each: VerbsDescription is not embedded at a second path.
+	wantRuleTotal = 84
 	wantRuleNodes = 39
 )
 

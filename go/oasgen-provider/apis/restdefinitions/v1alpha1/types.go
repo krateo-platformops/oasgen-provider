@@ -756,6 +756,7 @@ type ConflictNotCreatedProgram struct {
 	Entrypoint string `json:"entrypoint,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="self.action == 'delete' || !has(self.absenceNotObservable)",message="absenceNotObservable can only be set for 'delete' actions"
 // +kubebuilder:validation:XValidation:rule="self.action == 'findby' || !has(self.identifiersMatchPolicy)",message="identifiersMatchPolicy can only be set for 'findby' actions"
 // +kubebuilder:validation:XValidation:rule="self.action == 'findby' || !has(self.pagination)",message="pagination can only be set for 'findby' actions"
 // +kubebuilder:validation:XValidation:rule="self.action == 'dispatch' || !has(self.correlation)",message="correlation can only be set for 'dispatch' actions"
@@ -998,6 +999,12 @@ type VerbsDescription struct {
 	// a non-boolean result is a reconcile error.
 	// +optional
 	NotFoundBody *JQProgram `json:"notFoundBody,omitempty"`
+	// AbsenceNotObservable, on a delete verb only, states that the vendor cannot show a deleted object as
+	// gone: its get answers 2xx whether or not the delete took effect (Nova's quota set, issue 1370). The
+	// deletion check then treats the object as unverifiable: a 2xx delete releases the finalizer, a failed
+	// one still holds it. Refused together with any absence signal on the kind.
+	// +optional
+	AbsenceNotObservable bool `json:"absenceNotObservable,omitempty"`
 	// ConflictNotCreated lets the BODY of a 409 answer to this verb say "nothing was created". Only
 	// create (and dispatch) read it. Absent, a 409 stays ambiguous exactly as before: some vendors answer
 	// 409 BECAUSE the resource now exists, so the controller confirms with an existence check rather than
@@ -1336,6 +1343,7 @@ type QueryParam struct {
 // that always answers 200 is worse than no get: externalResourceStillExists would read the resource
 // as verifiably PRESENT after a successful delete and hold the finalizer forever (see issue 885).
 // +kubebuilder:validation:XValidation:rule="!has(self.createApiRef) || self.verbsDescription.exists(v, v.action == 'get' || v.action == 'findby') || (has(self.observeApiRef) && has(self.observeApiRef.notFoundExpr))",message="createApiRef requires a get or findby verb, or an observeApiRef with notFoundExpr, so the controller can verify the create converged (level-based convergence)"
+// +kubebuilder:validation:XValidation:rule="!self.verbsDescription.exists(v, v.action == 'delete' && has(v.absenceNotObservable) && v.absenceNotObservable) || !(self.verbsDescription.exists(v, v.action == 'findby' || (v.action == 'get' && (has(v.notFoundBody) || has(v.notFoundCodes)))) || (has(self.observeApiRef) && has(self.observeApiRef.notFoundExpr)))",message="absenceNotObservable on the delete verb contradicts an absence signal on this kind (notFoundBody or notFoundCodes on the get, a findby verb, or observeApiRef.notFoundExpr)"
 // +kubebuilder:validation:XValidation:rule="!has(self.compareScope) || self.compareScope != 'identifiersAndStatus' || (has(self.identifiers) && size(self.identifiers) > 0) || (has(self.additionalStatusFields) && size(self.additionalStatusFields) > 0)",message="compareScope 'identifiersAndStatus' requires at least one identifier or additionalStatusField to compare against"
 // +kubebuilder:validation:XValidation:rule="!has(self.compareScope) || self.compareScope != 'updatable' || self.verbsDescription.exists(v, v.action == 'update')",message="compareScope 'updatable' requires an update verb: with no update verb the set of updatable fields is empty, so nothing would ever be compared and the resource would silently never report drift"
 // +kubebuilder:validation:XValidation:rule="!(has(self.includedSpecFields) && has(self.excludedSpecFields))",message="declare at most one of includedSpecFields or excludedSpecFields: an allowlist and a blocklist over the same fields is a contradiction, not a merge"

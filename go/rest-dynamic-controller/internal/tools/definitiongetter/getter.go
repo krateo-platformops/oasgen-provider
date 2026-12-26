@@ -516,6 +516,11 @@ type VerbsDescription struct {
 	// is the RAW body: for get, the whole GET body (e.g. .items|length==0); for findby, the single matched
 	// item (a no-match already yields not-found), e.g. a tombstone .status == "deleted".
 	NotFoundBody *JQProgram `json:"notFoundBody,omitempty"`
+	// AbsenceNotObservable, on a delete verb only, states that the vendor cannot show a deleted object as gone
+	// (its get answers 2xx either way), so the deletion check treats the object as unverifiable and the
+	// delete result governs (issue 1370). Refused by the CRD on any other verb, and on a kind that declares
+	// an absence signal.
+	AbsenceNotObservable bool `json:"absenceNotObservable,omitempty"`
 	// ConflictNotCreated lists exact-equality tests against a 409 response body that mean "nothing was
 	// created" (issue 1013). Consulted only on a 409 answered to create or dispatch; nil is today's
 	// behaviour.
