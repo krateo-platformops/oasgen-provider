@@ -4,6 +4,7 @@ package restdefinition
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -151,4 +152,42 @@ func TestARightsReadFailureIsNotReportedAsAMissingRight(t *testing.T) {
 	upToDate, err := observeDirectly(t, l)
 	require.Error(t, err, "a read failure must surface as an error, never as a missing right")
 	require.False(t, upToDate, "an errored observation carries no verdict")
+}
+
+// A probe that cannot render the set knows nothing about the cluster, and must leave Observe exactly as it
+// found it.
+//
+// THIS TEST EXISTS BECAUSE ITS ABSENCE COST A CI ROUND. Wiring the probe in with one error path made every
+// render failure fail Observe, which broke TestObserveReportsAnUnreadyControllerAsExisting -- an older test
+// whose fixture ships no RBAC assets at all. That test still guards the behaviour, but only INCIDENTALLY:
+// it would stop covering this the moment someone gave its fixture assets, and nothing would say so. This
+// one states the requirement on purpose.
+//
+// Note the assertion is NOT merely "no error". It is that the verdict is the one the branch gave before
+// this probe existed -- still waiting, still up to date. "Did not crash" would also pass if the probe
+// started reporting a healthy set as missing whenever the assets were unreadable, which is the opposite
+// mistake and the more expensive one.
+func TestAnUnrenderableProbeLeavesTheObservationAsItWas(t *testing.T) {
+	l := newSecretRefLoop(t)
+	_, _ = l.reconcile()
+	makeControllerUnready(t, l)
+
+	// PREMISE: with the assets in place this fixture reaches the probe and finds the set complete, so the
+	// difference below is caused by the asset path and nothing else.
+	upToDateBefore, errBefore := observeDirectly(t, l)
+	require.NoError(t, errBefore, "premise: with assets present this fixture must observe cleanly")
+	require.True(t, upToDateBefore, "premise: an unready controller with its rights intact waits")
+
+	// Not t.Parallel: this is a package-level var and the tests in this file share the process.
+	restore := RDCrbacConfigFolder
+	t.Cleanup(func() { RDCrbacConfigFolder = restore })
+	RDCrbacConfigFolder = filepath.Join(t.TempDir(), "no-assets-here")
+
+	upToDate, err := observeDirectly(t, l)
+	require.NoError(t, err,
+		"an unreadable asset path made Observe fail. The probe is a diagnostic: it reports on the wait, it "+
+			"must not break it. Route render failures through deploy.ErrRBACUnrenderable and fall through.")
+	require.True(t, upToDate,
+		"the probe could not render the set, so it learned nothing -- and an unknown must not be reported as "+
+			"a missing right. Observe must give the same verdict it gave before the probe existed.")
 }

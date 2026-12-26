@@ -702,7 +702,15 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// whether the object EXISTS, so every check derived from one is blind to deletion by construction.
 		probeOpts := e.deployOptions(cr, gvk, gvr, configurationGVR, false)
 		missingRBAC, rbacErr := deploy.RenderedRBACMissing(ctx, e.kube, probeOpts)
-		if rbacErr != nil {
+		switch {
+		case errors.Is(rbacErr, deploy.ErrRBACUnrenderable):
+			// The probe could not build the set, so it knows nothing about the cluster. Fall through to the
+			// wait this branch already did: a DIAGNOSTIC MUST NOT BREAK THE PATH IT REPORTS ON. Logged at Info
+			// rather than Debug because an unreadable asset path is a real fault of this controller's own
+			// packaging -- it is simply not THIS fault, and not a reason to fail an otherwise fine Observe.
+			e.log.Info("Cannot check whether the generated controller's access objects exist; continuing to wait",
+				"name", obj.Name, "namespace", obj.Namespace, "reason", rbacErr.Error())
+		case rbacErr != nil:
 			// NOT "missing": a read failure reported as absence would redeploy the whole set on any API blip,
 			// manufacturing the state this check exists to detect.
 			return reconciler.ExternalObservation{}, rbacErr

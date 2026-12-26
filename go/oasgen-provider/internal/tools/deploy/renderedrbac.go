@@ -2,11 +2,27 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// ErrRBACUnrenderable reports that the probe could not even BUILD the set it wanted to look for, so it
+// learned nothing about the cluster either way.
+//
+// It exists because the two failures underneath this probe must not be answered alike. Reading the cluster
+// can fail transiently (an API blip), and treating that as "missing" would manufacture the very state the
+// probe detects. Rendering can fail because the YAML assets are not readable at all -- a controller whose
+// image or asset path is wrong. That is not a fact about the cluster's RBAC, so it must not change what
+// Observe concludes; it must leave the surrounding branch exactly as it found it.
+//
+// Measured, not reasoned: wiring this probe in with a single error path broke
+// TestObserveReportsAnUnreadyControllerAsExisting, an OLDER test whose fixture ships no RBAC assets. The
+// probe turned a readable Observe into a failing one. A diagnostic that can break the path it reports on
+// is worse than no diagnostic.
+var ErrRBACUnrenderable = errors.New("the RBAC set could not be rendered, so its presence is unknown")
 
 // RenderedRBACObjects returns the RBAC objects Deploy would install, AS RENDERED, with their names and
 // namespaces already set by the templates.
@@ -24,7 +40,7 @@ func RenderedRBACObjects(opts DeployOptions) ([]client.Object, error) {
 	sa, clusterrole, clusterrolebinding, role, rolebinding, err := createRBACResources(
 		opts.GVR, opts.NamespacedName, opts.ConfigurationGVR, opts.RBACFolderPath)
 	if err != nil {
-		return nil, fmt.Errorf("rendering the RBAC set: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrRBACUnrenderable, err)
 	}
 	return []client.Object{&sa, &clusterrole, &clusterrolebinding, &role, &rolebinding}, nil
 }
