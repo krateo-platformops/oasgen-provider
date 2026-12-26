@@ -35,7 +35,8 @@ components ship from one tag at identical versions.
 ### The definition that owns the CRD is the one that governs the kind (PR #1387, issues #1380 and #1383)
 
 A generated controller resolved "which RestDefinition describes this kind?" by listing every RestDefinition
-in the cluster, matching on group and kind, and taking the first match in namespace-then-name order. One
+in the cluster and matching on group and kind, without consulting the ownership it had already
+recorded. One
 RestDefinition per group+kind is an invariant the provider already enforced at CRD apply, where a second
 definition for a kind someone else owns is refused by name. The refusal, however, was never consulted by the
 readers: a refused definition still sat in the list, and if its namespace sorted earlier it was the one the
@@ -63,10 +64,6 @@ does not own the CRD no longer counts instances of that kind at all.
 > one group collide if they pluralize identically. A sweep comparing group and kind alone will report a
 > clean result it has not earned.
 
-> `Note (2026-12-26).` The request host policy does not stand in for this. It builds its permitted set from
-> the allowlist **plus the hosts of the document it was given**, and that document comes from the definition
-> that was chosen — so a substituted definition brings its own host along as permitted. The policy remains a
-> real control against a relocated request path; it was never a control against a substituted definition.
 
 > `Runtime verification (2026-12-26).` Both faults were measured on live clusters by consumer sessions
 > before the fix, against two real vendors. The fix itself is verified by build, vet and test of both
