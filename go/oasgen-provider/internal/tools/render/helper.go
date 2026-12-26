@@ -476,12 +476,6 @@ func observeStatusSchema(ref *definitionv1alpha1.ApiRef) map[string]string {
 	return out
 }
 
-// pageNumberWithoutEndSignal reports a pageNumber block that declares no response header or body signal.
-// The runtime refuses to walk it (a page shorter than the requested size is not an end signal), so
-// generation carries the fact to warn about it. Other strategies, and an absent block, are never flagged.
-// offsetLimitWithoutStopRule reports whether an offsetLimit block declares no usable stop rule, counting
-// BOTH failures the controller refuses: none declared, and both declared. See
-// oas2jsonschema.Verb.OffsetLimitWithoutStopRule for why this is not a CEL rule.
 // continuationTokenWithoutMaxPages reports a continuationToken block with no maxPages.
 //
 // Not a defect by itself: the bound is optional for this strategy on purpose, because token absence ends
@@ -498,6 +492,9 @@ func continuationTokenWithoutMaxPages(p *definitionv1alpha1.Pagination) bool {
 	return p.ContinuationToken.MaxPages == 0
 }
 
+// offsetLimitWithoutStopRule reports whether an offsetLimit block declares no usable stop rule, counting
+// BOTH failures the controller refuses: none declared, and both declared. See
+// oas2jsonschema.Verb.OffsetLimitWithoutStopRule for why this is not a CEL rule.
 func offsetLimitWithoutStopRule(p *definitionv1alpha1.Pagination) bool {
 	if p == nil || p.Type != "offsetLimit" {
 		return false
@@ -515,6 +512,9 @@ func offsetLimitWithoutStopRule(p *definitionv1alpha1.Pagination) bool {
 	return hasBody == endsEmpty
 }
 
+// pageNumberWithoutEndSignal reports a pageNumber block that declares no response header or body signal.
+// The runtime refuses to walk it (a page shorter than the requested size is not an end signal), so
+// generation carries the fact to warn about it. Other strategies, and an absent block, are never flagged.
 func pageNumberWithoutEndSignal(p *definitionv1alpha1.Pagination) bool {
 	if p == nil || p.Type != "pageNumber" {
 		return false
