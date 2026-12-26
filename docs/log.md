@@ -26,7 +26,163 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
-## 2026-12-27 — 1.24.0
+## 2026-12-26 — 1.25.0
+
+Three changes, with a consumer waiting on each. The generator now asks whether a generated controller's
+rendered access objects still exist before waiting on it again, so a kind broken by their deletion is
+repaired rather than waited on for ever. A delete verb can declare that its vendor cannot show a deleted
+object as gone, so such a kind can finish deleting at all. And a `get` verb can carry a `pagination` block
+and be walked to the end, so a kind whose status mirrors a collection is no longer silently short. Both
+components ship from one tag at identical versions.
+
+### A generated controller whose rendered RBAC was deleted is restored, not waited on (PR #1409, issue 1394)
+
+1.24.0's section closed by naming the scope it did not cover: "This release PREVENTS the damage; it does not
+REPAIR a cluster already damaged. A generated controller whose RBAC is missing cannot become Ready, and a
+controller that is not Ready is never repaired." This release repairs it.
+
+`Observe` treated every unready controller as one that is still starting, and answered
+`ResourceUpToDate: true`. That verdict is what made the state permanent: `Update` is the only path that
+re-renders the RBAC set, and a `true` verdict means `Update` never runs. The branch now probes whether the
+five rendered objects — ServiceAccount, ClusterRole, ClusterRoleBinding, Role and RoleBinding — are in the
+cluster, with a plain `Get` for each, and answers `ResourceUpToDate: false` when any is absent, so
+Update → Deploy → `installRBACResources` renders the set again. The `Unavailable` condition now names how
+many are missing and which, and says in as many words that this is not a rollout in progress. PR #1409
+records the damage it was built against: 82 minutes of `Ready=True` with no controller running, repaired
+only by deleting the Deployment by hand.
+
+**`ResourceExists` is deliberately unchanged.** Reporting `false` here re-enters the create handshake and
+wedges the reconcile on `errCreateIncomplete` — the defect the comment above that branch already records,
+and which a test in the package pins. Only the up-to-date verdict moved.
+
+**The probe RENDERS the set rather than naming it.** The names live in the YAML assets, not in Go, and this
+package already records a shipped bug where a Go format string and the template both read
+`<resource>-<apiGroup>-<apiVersion>` and bound different values. A third derivation could disagree with
+both, and disagree silently, so the probe and the installer read one render.
+
+The two failures underneath the probe are answered differently. A failed read of the cluster returns the
+error, because a blip reported as "missing" would manufacture the very state the check exists to detect. A
+set that cannot be RENDERED returns `ErrRBACUnrenderable`, is logged, and falls through to the wait this
+branch already did: the probe learned nothing about the cluster, and an unknown is not a missing right. That
+split was taught by CI rather than reasoned — the first wiring had one error path and broke an older test
+whose fixture ships no RBAC assets, by turning a readable `Observe` into a failing one, which would have hit
+any controller with a wrong asset path and not only a fixture.
+
+> `Note (2026-12-26).` The probe sits in the branch where the Deployment EXISTS and is NOT ready, which is
+> the state a deleted Role produces: the readiness probe fails on an ownership Lease that only the
+> namespaced Role grants. A controller that keeps passing its readiness check is not probed. This is a
+> repair for the unready case, not a continuous reconciler of the rendered RBAC set.
+
+> `Note (2026-12-26).` Third instance of one shape in this single `Observe` function: #473 (a Role deleted
+> by hand left the check satisfied and `Update` unreachable), the `DigestKeySecretMissing` case, and now
+> this one. A digest of what an object was BUILT FROM cannot express whether that object EXISTS, so every
+> check derived from one is blind to deletion by construction.
+
+> `Note (2026-12-26).` On how it was verified, as PR #1409 states it: the deleted-right test and the
+> read-failure test each failed BY NAME in CI on a commit carrying the probe with no call site, on their own
+> subject assertions, with the negative control passing alongside — while build, vet and static analysis
+> were green on that same commit. The third new test, for the unrenderable probe, has never failed; the
+> behaviour it guards is the one the older test's breakage measured.
+
+### `absenceNotObservable` on a delete verb, for a vendor that cannot show a deletion (PR #1410, issue #1370)
+
+**A new optional boolean on a `delete` verb, `absenceNotObservable`.** It states that the vendor cannot show
+a deleted object as gone: its get answers 2xx whether or not the delete took effect. The deletion check then
+treats the object as unverifiable and the delete result governs — a 2xx releases the finalizer, a failure
+still holds it. There is no default, and a definition that does not declare it behaves exactly as in 1.24.0.
+
+Nova's quota set is the case it was built for. Its get answers 200 for every existing project, so a reset
+quota set and one set equal to the defaults are indistinguishable, while the kind still needs its get for
+drift and update. Without the field such a CR stays `Terminating` for good.
+
+**Mutually exclusive with every absence signal by construction, not by convention.** Two CEL rules ship on
+the CRD: one refuses the field on any action but `delete`, and one refuses it on a kind that also declares
+an absence signal — `notFoundBody` or `notFoundCodes` on the get, a `findby` verb, or
+`observeApiRef.notFoundExpr`. A get on its own is still admitted, which is exactly what this case requires.
+
+In the rest-dynamic-controller the get is not called at all when the field is set: the existence check
+reports unverifiable before it reaches a client, so a vendor error on the get cannot stand in for the
+delete's own result either. It is routed into the unverifiable branch that a kind with no get already takes,
+rather than being a fourth outcome, and the single non-test caller gates on `verified` before reading
+`stillExists` — which is why a failed delete still holds the finalizer. The "no get verb to verify deletion"
+log line is no longer what such a kind prints: it DOES declare a get, and saying otherwise would tell an
+operator something false about their own definition.
+
+> `Note (2026-12-26).` Not covered: a `deleteApiRef`-only delete with no `delete` verb. The field is read
+> from the delete verb's own declaration, so a kind that delegates its delete to a RESTAction and declares
+> no delete verb has nowhere to put it.
+
+**What it costs the CRD.** The shipped CRD moves from 251,239 to 252,704 bytes, identically in all three
+copies the size ledger walks, and the schema rule count from 82 to 84 across the same 39 nodes — both new
+rules land on nodes that already carried rules, because `VerbsDescription` is not embedded at a second path.
+
+### A paginated `get` collects every page instead of stopping at the first (PR #1411, issue #1379)
+
+**A `get` verb may now carry a `pagination` block and be walked to the end.** A CMP requirement waits on
+this. Until now `pagination` was refused on anything but `findby`, so a kind whose status mirrors a
+collection read exactly one page and was silently short. The declaration is in oasgen-provider — the CRD
+field and the CEL rule — and the walk is in the rest-dynamic-controller, which is what makes this one
+lockstep change rather than two.
+
+**The rule WIDENS: `findby` becomes `findby` or `get`.** It admits more and refuses less, so **no
+RestDefinition accepted before this release can be refused after it.** The way back is not symmetric: with
+the 1.24.0 CRD over an object that already carries `pagination` on a `get`, the old rule refuses that entry.
+Whether an unrelated edit or a status write on such an object also fails is **unmeasured** — validation
+ratcheting may tolerate them — and is deliberately not claimed here in either direction.
+
+**Collecting is triggered by the `pagination` block and by nothing else.** A `get` without one takes the
+same `cli.Call` path it always has, so a get whose body happens to be an array is still projected as a
+single object, which every existing definition relies on. `itemsPath` alone does not trigger it: that field
+is already accepted on a `get` today, where it does nothing, so reading its presence as the switch would
+change the meaning of definitions that are already deployed.
+
+**Two new Ready reasons, both converging, neither terminal.**
+
+| reason | what it says | `clearsBy` |
+|---|---|---|
+| `PaginationPageUnreadable` | a page could not be read — the request failed, the body would not parse, or a declared end signal was missing or unreadable | `undetermined` |
+| `PaginationIncompleteAtMaxPages` | the walk stopped at the declared bound with the collection still going | `undetermined` |
+
+`PaginationIncompleteAtMaxPages` is **not terminal, and that is the point.** Raising `maxPages` is a spec
+edit, but a vendor serving fewer items per page than it did yesterday produces this reason from a
+declaration that is CORRECT, and a collection that later shrinks back below the bound clears it with nothing
+edited at all. A terminal reading would send an operator to fix a field that is right — the mistake issue
+#1266 exists to record. Both reasons therefore stay off plumbing's terminal table, each with the routes
+`outside` and `spec`.
+
+> `Note (2026-12-26).` **Nothing degrades for a consumer that has not yet learned the two new strings.** That
+> table is a set of reasons which ARE terminal, so a name absent from it is not read as a failure and a
+> waiter keeps waiting — which is the converging verdict both of these carry anyway. The fall-back is the
+> correct answer here, not a gap.
+
+**Neither outcome publishes a short list.** The walk returns an error, so the observed body is never
+projected: a list already published stays byte-for-byte as it was, and a FIRST read that could not finish
+leaves the status ABSENT rather than empty. The incomplete-walk error is also classified BEFORE the
+not-found check, and refuses to unwrap, because a 404 met on a LATER page would otherwise read as "the
+collection does not exist" — and not-found is the one answer the reconciler acts on by creating, which would
+duplicate at the vendor a collection that demonstrably existed a page earlier.
+
+Two declarations a collecting walk cannot use are reported as generation warnings rather than refused at
+admission: `CollectingGetWithoutItemsPath`, and `CollectingGetWithoutMaxPages` for a `continuationToken`
+walk with no bound — optional for a `findby`, which exits early on a match, and not optional for a walk that
+reads to the end. They are warnings because `pagination` is embedded at two schema paths, so one more
+`XValidation` on `verbsDescription` is instantiated several times against CEL cost headroom the schema has
+little of, and a rule that takes the install down is worse than one landing a step later. `CollectPaginated`
+refuses the same shapes at runtime, so nothing is unguarded in between.
+
+**What it costs the CRD.** The ledger moves again, 252,704 → 252,763 bytes in all three copies: +33 for the
+widened rule and its message, then +26 for controller-gen's re-wrap of that message. **No new rule**, so the
+count stays at 84 across the same 39 nodes and the CEL cost budget is untouched — widening an existing
+disjunction is the one way to admit a verb without paying for another rule at that path.
+
+**Upgrading.** Both API changes are additive — one new optional field, and one rule that admits strictly
+more than it did — so every 1.24.0 RestDefinition is admitted unchanged and there is nothing to migrate.
+Pinning back to 1.24.0 is safe for a definition that uses neither `absenceNotObservable` nor `pagination` on
+a `get`. For one that sets `absenceNotObservable` the older CRD has no such field, and the delete that
+cannot finish comes back; for one with `pagination` on a `get` the older rule refuses that entry. The RBAC
+repair changes no CRD, schema, RBAC rule or chart value at all.
+
+## 2026-12-26 — 1.24.0
 
 Two faults, both in the same delete path, both preventing a RestDefinition that does not own its generated
 CRD from being removed safely. The second was found on real clusters by a consumer session while measuring
