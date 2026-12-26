@@ -384,12 +384,6 @@ func PaginationNotWalkable(detail string) metav1.Condition {
 	}
 }
 
-// PaginationTotalContradicted returns Ready=False for a findby whose declared total was contradicted by
-// the pages themselves: the total equalled the first page's item count and the next page was non-empty.
-//
-// DELIBERATELY WORDED WITHOUT "THIS WILL NOT CLEAR ON ITS OWN", which PaginationNotWalkable's message
-// carries. This one MAY clear on its own -- a clamped page size produces it from a correct declaration --
-// so a message promising otherwise would send an operator to edit a field that is right (issue 1266).
 // PaginationIncompleteAtMaxPages reports a COLLECTING walk that stopped at the declared page bound with
 // the collection still going (issue 1379). The previous status is kept untouched, so this reason is the
 // only thing that distinguishes it from a page that could not be read.
@@ -434,6 +428,12 @@ func PaginationPageUnreadable(detail string) metav1.Condition {
 	}
 }
 
+// PaginationTotalContradicted returns Ready=False for a findby whose declared total was contradicted by
+// the pages themselves: the total equalled the first page's item count and the next page was non-empty.
+//
+// DELIBERATELY WORDED WITHOUT "THIS WILL NOT CLEAR ON ITS OWN", which PaginationNotWalkable's message
+// carries. This one MAY clear on its own -- a clamped page size produces it from a correct declaration --
+// so a message promising otherwise would send an operator to edit a field that is right (issue 1266).
 func PaginationTotalContradicted(detail string) metav1.Condition {
 	msg := "the findby's declared total was contradicted by the pages read, so the search is refused rather than guessed"
 	if detail != "" {
