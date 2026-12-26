@@ -65,7 +65,14 @@ func TestAnUnreadyControllerWithItsRightsIntactStillWaits(t *testing.T) {
 	// stopped creating them would fail HERE rather than making the next two tests vacuous.
 	var crs rbacv1.ClusterRoleList
 	require.NoError(t, l.e.kube.List(context.Background(), &crs))
-	require.NotEmpty(t, crs.Items, "the harness created no ClusterRole, so these tests prove nothing")
+	backfill := deploy.BackfillClusterRoleName(targetGVRForTest(l.cr))
+	var generated int
+	for _, cr := range crs.Items {
+		if cr.Name != backfill {
+			generated++
+		}
+	}
+	require.Equal(t, 1, generated, "the harness created no generated ClusterRole, so these tests prove nothing")
 
 	upToDate, err := observeDirectly(t, l)
 	require.NoError(t, err)
@@ -87,10 +94,24 @@ func TestAnUnreadyControllerWithADeletedRightRequestsWork(t *testing.T) {
 	// DELETE WHAT THE SYSTEM PRODUCED, not a name rebuilt here. The names live in the YAML assets, and a
 	// name retyped in this test could pass while matching nothing -- the test would then delete an object
 	// that never existed and assert against a state it never created.
+	// The cluster holds MORE than the generated ClusterRole: the backfill one is created too. The first
+	// version of this test asserted a count of one and failed HERE, in its own setup, before reaching the
+	// subject -- which is what the control was for. Excluded by its exported name helper rather than by a
+	// name retyped here, so this cannot drift from what the backfill code actually creates.
 	var crs rbacv1.ClusterRoleList
 	require.NoError(t, l.e.kube.List(context.Background(), &crs))
-	require.Len(t, crs.Items, 1, "expected exactly one generated ClusterRole; a changed set must fail here rather than let this test pick the wrong object")
-	victim := crs.Items[0].DeepCopy()
+	backfill := deploy.BackfillClusterRoleName(targetGVRForTest(l.cr))
+	var generated []rbacv1.ClusterRole
+	var seen []string
+	for _, cr := range crs.Items {
+		seen = append(seen, cr.Name)
+		if cr.Name != backfill {
+			generated = append(generated, cr)
+		}
+	}
+	require.Len(t, generated, 1,
+		"expected exactly one generated ClusterRole besides the backfill %q; found %v -- a changed set must fail here rather than let this test delete the wrong object", backfill, seen)
+	victim := generated[0].DeepCopy()
 	require.NoError(t, l.e.kube.Delete(context.Background(), victim))
 
 	// POSITIVE CONTROL on the setup: it is really gone, so the probe below has something to find.
