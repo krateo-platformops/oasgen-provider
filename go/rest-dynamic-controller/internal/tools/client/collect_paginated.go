@@ -174,8 +174,21 @@ func (u *UnstructuredClient) CollectPaginated(
 			Index:    pagesRead - 1,
 		})
 		if verr != nil {
+			// NOT every error here is an unreadable page. The paginator reports its own declared bound as
+			// Indeterminate WITH an error -- "I was told to stop looking" -- and this block used to answer
+			// all of them with PaginationPageUnreadable, which is what
+			// TestCollectPaginatedStopsAtDeclaredMaxPages caught on its first ever execution. The two leave
+			// the same status behind, so the reason is the only thing that separates them.
+			//
+			// It is told apart HERE, not in the verdict switch below, because this return fires first: an
+			// error from Next never reaches that switch at all. Putting the check there instead looks right,
+			// compiles, and is unreachable -- which is how it was first written.
+			reason := ReasonPaginationPageUnreadable
+			if errors.Is(verr, pagination.ErrMaxPagesReached) {
+				reason = ReasonPaginationIncompleteAtMaxPages
+			}
 			return Response{}, &IncompleteWalkError{
-				Reason:    ReasonPaginationPageUnreadable,
+				Reason:    reason,
 				PagesRead: pagesRead,
 				Inner:     fmt.Errorf("determining whether more pages exist after page %d: %w", pagesRead, verr),
 			}

@@ -99,10 +99,14 @@ const (
 // -> 251,239 (issue 1314's verbsDescription[].omitUnchanged: a []string at ONE path, so all but ~40 bytes
 // of the +3,426 is the field's doc comment, which carries the three-condition rule. Measured on the JSON
 // that the caps actually govern the move is +2,564 bytes, 60.3% -> 61.3% of the annotation cap.)
+// -> 252,737 (issue 1379: the pagination CEL rule now admits `get` as well as `findby`. +33 bytes, and
+// all of it is the rule and its message -- `|| self.action == 'get'` plus "or 'get'" in the text. NO new
+// rule, so the rule ledger does not move and the CEL cost budget is untouched: widening an existing
+// rule's disjunction is the one way to admit a verb without paying for another rule at this path.)
 var wantCRDBytes = map[string]int{
-	crdHelm:    252704,
-	crdOasgen:  252704,
-	crdFixture: 252704,
+	crdHelm:    252737,
+	crdOasgen:  252737,
+	crdFixture: 252737,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.
