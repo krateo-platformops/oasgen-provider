@@ -3,6 +3,7 @@ package restclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -201,10 +202,13 @@ func (u *UnstructuredClient) CollectPaginated(
 				statusCode:   response.statusCode,
 			}, nil
 		default: // pagination.Indeterminate
-			// The paginator could not tell. Two causes, and they are told apart by whether we stopped where
-			// the author said to: at the declared bound it is the bound, otherwise the end signal was
-			// missing or unreadable. Neither may become "the collection ended".
-			if declaredMax > 0 && pagesRead >= declaredMax {
+			// The paginator could not tell. Two causes, and they are told apart BY THE ERROR IT RETURNED,
+			// not by a page count of our own: the paginator counts page.Index+1 and this loop counts pages
+			// fetched, and the two are off by one at exactly the moment the distinction is needed. That
+			// off-by-one is why TestCollectPaginatedStopsAtDeclaredMaxPages read PaginationPageUnreadable
+			// for a walk stopped by its own bound -- a second derivation of a fact the paginator already
+			// had. Neither cause may become "the collection ended".
+			if errors.Is(verr, pagination.ErrMaxPagesReached) {
 				return Response{}, &IncompleteWalkError{
 					Reason:    ReasonPaginationIncompleteAtMaxPages,
 					PagesRead: pagesRead,

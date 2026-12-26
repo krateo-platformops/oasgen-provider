@@ -86,9 +86,9 @@ func (p *continuationTokenPaginator) Next(page Page) (PageResult, error) {
 	if p.config.MaxPages > 0 && pagesFetched >= p.config.MaxPages {
 		p.nextToken = ""
 		return Indeterminate, fmt.Errorf(
-			"continuationToken: stopped after the configured maxPages=%d; more pages exist but were not "+
+			"%w: continuationToken: stopped after the configured maxPages=%d; more pages exist but were not "+
 				"scanned, so this is NOT a conclusion that the resource is absent -- raise maxPages or "+
-				"narrow the search", p.config.MaxPages)
+				"narrow the search", ErrMaxPagesReached, p.config.MaxPages)
 	}
 
 	p.nextToken = token
