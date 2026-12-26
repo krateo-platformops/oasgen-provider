@@ -198,6 +198,11 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 		// issue 1107: the host-policy refusal (Requested:false, CreateFailed; waits on a person) and
 		// the helper's not-mine fall-through, which carries nothing.
 		"no hint: endpoint refused, and its not-mine fall-through": 2,
+		// issue 1379: a paginated get that could not read the collection to its end -- the declared
+		// bound was reached, or a page was unreadable. It returns an EMPTY observation with the
+		// error, so it carries nothing: the one thing it must never do is answer "absent", which on
+		// a get path is what dispatches a create.
+		"no hint: the collecting walk did not read the collection to its end": 1,
 	}
 	sum := func(m map[string]int) (n int) {
 		for _, v := range m {
@@ -205,13 +210,13 @@ func TestEveryReturnSiteIsClassified(t *testing.T) {
 		}
 		return
 	}
-	assert.Equal(t, 116, obs, "ExternalObservation sites in production source")
+	assert.Equal(t, 117, obs, "ExternalObservation sites in production source")
 	assert.Equal(t, sum(observe), obs, "an ExternalObservation return site is unclassified: decide hint or no hint and add it to this table")
 	assert.Equal(t, 32, cre, "CreateResult sites in production source")
 	assert.Equal(t, sum(create), cre, "a CreateResult return site is unclassified: decide hint or no hint and add it to this table")
 	hint := 4 + 8
-	assert.Equal(t, 148, obs+cre)
-	assert.Equal(t, 136, obs+cre-hint, "hint + no-hint must equal the total")
+	assert.Equal(t, 149, obs+cre)
+	assert.Equal(t, 137, obs+cre-hint, "hint + no-hint must equal the total")
 }
 
 // BEHAVIOUR, NOT SOURCE TEXT: the value arrives in the struct the runtime reads. The narrowest reachable

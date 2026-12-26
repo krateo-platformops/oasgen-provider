@@ -147,6 +147,8 @@ func rdcConstructors() map[string][]metav1.Condition {
 		"UpdateFailed":                           {UpdateFailed("x")},
 		"AuthorizationDenied":                    {AuthorizationDenied("create")},
 		"PaginationNotWalkable":                  {PaginationNotWalkable("x")},
+		"PaginationIncompleteAtMaxPages":         {PaginationIncompleteAtMaxPages("x")},
+		"PaginationPageUnreadable":               {PaginationPageUnreadable("x")},
 		"PaginationTotalContradicted":            {PaginationTotalContradicted("x")},
 		"Observed":                               {Observed()},
 		"NotObserved":                            {NotObserved("x")},
