@@ -135,6 +135,18 @@ func (h *handler) resolveDeleteOutcome(ctx context.Context, cs *clientSet, clien
 	return nil
 }
 
+// deleteAbsenceNotObservable reports whether the delete verb declares that this vendor cannot show a deleted
+// object as gone (issue 1370). Only the delete verb's own declaration counts: the CRD refuses the field on
+// any other verb, and this reader does not second-guess that by looking elsewhere.
+func deleteAbsenceNotObservable(verbs []getter.VerbsDescription) bool {
+	for _, v := range verbs {
+		if strings.EqualFold(v.Action, string(apiaction.Delete)) {
+			return v.AbsenceNotObservable
+		}
+	}
+	return false
+}
+
 // externalResourceStillExists probes whether the external resource is still present via the get verb, so a
 // RESTAction-delegated delete is only considered complete when the resource is verifiably gone — a RESTAction
 // returns HTTP 200 even if a teardown stage failed, so a bare success is not proof of deletion. It returns
@@ -150,6 +162,16 @@ func (h *handler) resolveDeleteOutcome(ctx context.Context, cs *clientSet, clien
 // without a get verb would release the finalizer and orphan the resource, which is the bug #77 exists
 // to prevent (#101).
 func (h *handler) externalResourceStillExists(ctx context.Context, cs *clientSet, clientInfo *getter.Info, mg *unstructured.Unstructured, log logging.Logger) (stillExists bool, verified bool, err error) {
+	// A vendor that cannot show a deleted object as gone (issue 1370). Its get answers 2xx whether or not the
+	// delete took effect, so calling it here could only ever say "still present" and hold the finalizer
+	// forever. Report it unverifiable, the branch a kind with no get already takes: the caller then trusts a
+	// successful delete and still holds the finalizer on a failed one. The get is not called at all, so a
+	// vendor error on it cannot stand in for the delete's own result either.
+	if deleteAbsenceNotObservable(clientInfo.Resource.VerbsDescription) {
+		log.Debug("The delete verb declares absenceNotObservable; the delete result governs", "kind", mg.GetKind())
+		return false, false, nil
+	}
+
 	// The GET verb's OWN document, not the delete verb's. Taking the set rather than a client is what makes
 	// that possible: this read runs an action its caller did not name (#220).
 	cli, err := cs.For(ctx, string(apiaction.Get))

@@ -1255,6 +1255,13 @@ spec:
                       CRD-install time -- taking the whole CRD down rather than just the validation (#169).
                     items:
                       properties:
+                        absenceNotObservable:
+                          description: |-
+                            AbsenceNotObservable, on a delete verb only, states that the vendor cannot show a deleted object as
+                            gone: its get answers 2xx whether or not the delete took effect (Nova's quota set, issue 1370). The
+                            deletion check then treats the object as unverifiable: a 2xx delete releases the finalizer, a failed
+                            one still holds it. Refused together with any absence signal on the kind.
+                          type: boolean
                         action:
                           description: Name of the action to perform when this api
                             is called [create, update, get, delete, findby, dispatch]
@@ -3093,6 +3100,9 @@ spec:
                       - path
                       type: object
                       x-kubernetes-validations:
+                      - message: absenceNotObservable can only be set for 'delete'
+                          actions
+                        rule: self.action == 'delete' || !has(self.absenceNotObservable)
                       - message: identifiersMatchPolicy can only be set for 'findby'
                           actions
                         rule: self.action == 'findby' || !has(self.identifiersMatchPolicy)
@@ -3125,6 +3135,13 @@ spec:
                   rule: '!has(self.createApiRef) || self.verbsDescription.exists(v,
                     v.action == ''get'' || v.action == ''findby'') || (has(self.observeApiRef)
                     && has(self.observeApiRef.notFoundExpr))'
+                - message: absenceNotObservable on the delete verb contradicts an
+                    absence signal on this kind (notFoundBody or notFoundCodes on
+                    the get, a findby verb, or observeApiRef.notFoundExpr)
+                  rule: '!self.verbsDescription.exists(v, v.action == ''delete'' &&
+                    has(v.absenceNotObservable) && v.absenceNotObservable) || !(self.verbsDescription.exists(v,
+                    v.action == ''findby'' || (v.action == ''get'' && (has(v.notFoundBody)
+                    || has(v.notFoundCodes)))) || (has(self.observeApiRef) && has(self.observeApiRef.notFoundExpr)))'
                 - message: compareScope 'identifiersAndStatus' requires at least one
                     identifier or additionalStatusField to compare against
                   rule: '!has(self.compareScope) || self.compareScope != ''identifiersAndStatus''
