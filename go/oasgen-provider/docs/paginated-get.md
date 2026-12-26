@@ -4,7 +4,9 @@ A read-only kind whose status is a list of everything the caller may see — eve
 every permission — needs a `get` that reads **past the first page**. This describes how to declare one and,
 more importantly, what it does when it cannot finish.
 
-Issue 1379. Available from 1.23.0.
+Issue 1379. **Available from 1.25.0.** On 1.23.0 and 1.24.0 a `pagination` block on a `get` is refused
+by the CRD itself — their rule is `self.action == 'findby' || !has(self.pagination)` — so a definition
+written against this page will not be admitted on those versions.
 
 ## Declaring it
 
