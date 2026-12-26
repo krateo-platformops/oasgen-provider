@@ -117,6 +117,8 @@ one is `unevaluated`: a rollup reads `Ready` only).
 | `Ready/AuthorizationDenied` | failed |
 | `Ready/PaginationNotWalkable` | failed |
 | `Ready/PaginationTotalContradicted` | converging |
+| `Ready/PaginationIncompleteAtMaxPages` | failed |
+| `Ready/PaginationPageUnreadable` | converging |
 | `Ready/NoIdentifierRecorded` | failed |
 | `Ready/AssumedUpToDate` | healthy |
 | `Ready/NoCreateVerbDeclared` | failed |
