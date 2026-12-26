@@ -103,10 +103,14 @@ const (
 // all of it is the rule and its message -- `|| self.action == 'get'` plus "or 'get'" in the text. NO new
 // rule, so the rule ledger does not move and the CEL cost budget is untouched: widening an existing
 // rule's disjunction is the one way to admit a verb without paying for another rule at this path.)
+// -> 252,763 (issue 1379 again, same day: controller-gen WRAPS that message and I had written it as
+// one line, so the drift guard failed on layout alone. +26 bytes, all of it the fold. The bytes are
+// COPIED from the guard's own diff, not reasoned out: I predicted the wrap at column 80 and it is 81,
+// and I predicted +25 and measured +26. Nothing here is a byte count I worked out by hand.)
 var wantCRDBytes = map[string]int{
-	crdHelm:    252737,
-	crdOasgen:  252737,
-	crdFixture: 252737,
+	crdHelm:    252763,
+	crdOasgen:  252763,
+	crdFixture: 252763,
 }
 
 // findCRDCopies walks the repository for every file with the CRD's name, returning repo-relative paths.
