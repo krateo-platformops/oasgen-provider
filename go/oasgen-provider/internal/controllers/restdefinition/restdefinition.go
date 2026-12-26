@@ -1940,7 +1940,29 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) (err error) 
 		return fmt.Errorf("uninstalling controller: %w", err)
 	}
 
-	if skipDeploy || opts.SkipCRD {
+	// ONLY skipDeploy MEANS "INSTANCES STILL EXIST". SkipCRD used to be a second reason to return this
+	// error, and that is what kept issue 1383 open after the counting half of it was fixed: SkipCRD is set
+	// for a non-owner and for deletion-policy: orphan, neither of which is a statement about instances.
+	// Observe returns this error (it ends with `return ..., e.Delete(ctx, cr)`), so a non-owner's Observe
+	// failed every time, the runtime requeued, and managedresource.krateo.io/finalizer was never released --
+	// the object stayed in Deleting for ever, which is the symptom 1383 was filed for.
+	//
+	// THE FIX I SHIPPED FIRST REMOVED AN EARLIER ERROR ON THIS SAME PATH, so the object travelled further
+	// and failed here instead. Found by a consumer session reading the published 1.23.0, confirmed on a
+	// cluster by a second, and visible in the source all along -- including in the comment at the notOwner
+	// block above, which asserts "the finalizer is still removed so the delete completes either way". That
+	// sentence has been false since this line was written (2025-04-30) and it is true again now.
+	//
+	// THE OWNER WITH LIVING INSTANCES IS STILL PROTECTED, by this same condition and by a second mechanism:
+	// manageFinalizers counts the instances and keeps restresourcesStillExistFinalizer when any live, which
+	// is exactly what makes skipDeploy true at the top of this function. An unreadable owner falls through
+	// to that count rather than being assumed unowned, so "could not read the owner, instances live" waits
+	// too -- through the count, not through this flag.
+	//
+	// Falling through is also what makes the `if notOwner` branch below reachable at all. It exists to skip
+	// the GVR-keyed backfill teardown for a non-owner, so its presence was already evidence that reaching
+	// it was intended.
+	if skipDeploy {
 		e.log.Debug(" RestResources still exist",
 			"Group", gvr.Group, "Resource", gvr.Resource)
 		return fmt.Errorf("restResources still exist")
