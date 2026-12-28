@@ -26,6 +26,48 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-28 — 1.24.2
+
+**Use this instead of 1.24.1.** 1.24.1's code was right and its packaging was not: the charts were stamped
+`version: 1.24.1` with `appVersion: 1.25.0`, so installing them ran 1.25.0's images. A published version is
+immutable, so the correction is a new number rather than a replacement. The repair for long definition names
+is the same one, unchanged, and still the only functional change on this line since 1.24.0.
+
+### A chart stamped 1.24.1 deployed 1.25.0's images (PR #1427)
+
+**Every image tag defaults to `.Chart.AppVersion`,** in the provider's own Deployment and in the template
+used for every generated controller, so an appVersion that disagrees with the chart version silently
+installs a different build. Chart 1.24.1 started `oasgen-provider:1.25.0` and
+`rest-dynamic-controller:1.25.0` — exactly what a repair on the 1.24 line exists to avoid. Read from the
+published artifacts, with controls: 1.24.1 → appVersion 1.25.0, 1.24.0 → 1.24.0, 1.25.0 → 1.25.0.
+
+**The cause was an empty input meaning "guess".** On a tag push the caller passed no `app_version`, and the
+shared release workflow's default for that is *the latest semver tag of this repository* — 1.25.0, because
+1.24.1 was tagged on `release/1.24` while 1.25.0 already existed. For a release cut from `main` the default
+is correct, since the tag being pushed is the highest one. For a repair on an older line it names the
+version the release is specifically avoiding. The caller now passes the pushed tag.
+
+**That workflow already refused this, and the guard could not fire.** Its error text describes the fault
+almost exactly — "the version this release REPLACES, not the one being released ... and every consumer arm
+run against them would pass" — but it is conditioned on the event being a manual dispatch. The knowledge was
+in the file; the event condition assumed a tag push always releases the repository's highest tag.
+
+**Nothing caught it because every signal agreed with the wrong version.** The release run succeeded. The
+shared `verify-images` gate passed, because it probed the images of the version it had resolved, 1.25.0,
+which exist. All five artifacts pulled. A consumer's own test round would have passed too, against the
+wrong binary — which is why this release also adds a check that reads the **published** charts' own
+`Chart.yaml` out of the registry, anonymously, and fails when the chart version, the appVersion or the
+existence of the images at that version disagree. It cannot prevent the fault, since a published version
+cannot be rewritten; it makes it impossible to miss. It fails on 1.24.1 and passes on 1.24.0.
+
+**Also known, and not fixed here:** the chart and the images are published by two workflows that the same
+tag starts in parallel, so the charts can go live before the images exist. At 1.24.1 they did, for about 25
+minutes. Ordering them, and the `verify-images` gate probing the version being released rather than the one
+it resolved, belong to the shared workflow and are filed there.
+
+**Still not fixed, as in 1.24.1:** a definition name of exactly 62 characters, or any longer name whose 63rd
+byte is a `-`, `_` or `.`, still cannot deploy. See the 1.24.1 section below.
+
 ## 2026-12-28 — 1.24.1
 
 One repair, on the 1.24 line only, so a platform that has already tested 1.24.0 can take it without any of
