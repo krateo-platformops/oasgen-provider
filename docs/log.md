@@ -69,6 +69,13 @@ end in a separator. Repairing either needs a migration, not a patch.
 still found by name and its key preserved rather than regenerated — otherwise every resolved credential
 would count as changed once.
 
+**WHAT THIS RELEASE DOES NOT FIX: a definition name of exactly 62 characters still cannot deploy.** Measured
+on 1.18.0 by a consumer across names of 30, 52, 53, 62, 63 and 100 characters: only 62 fails, and it fails on
+the *ConfigMap*, whose label `<name>-` ends in a hyphen — "must start and end with an alphanumeric character".
+The ConfigMap is created before the Deployment, so such a definition never gets a Deployment or a controller
+at all. 1.24.1 repairs the digest-key Secret's label only, so this length behaves exactly as it did on
+1.18.0. The same is expected of any longer name whose 63rd byte is a `-`, `_` or `.`.
+
 ## 2026-12-27 — 1.24.0
 
 Two faults, both in the same delete path, both preventing a RestDefinition that does not own its generated
