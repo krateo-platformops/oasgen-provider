@@ -1,0 +1,52 @@
+# Does the version we just published actually deploy its own images?
+#
+# 1.24.1 published three charts stamped 1.24.1 whose appVersion was 1.25.0, so installing it started
+# 1.25.0's images -- including in the template for every generated controller. Every signal was green:
+# the release run succeeded, the shared `verify-images` gate passed (it probed 1.25.0, which exists),
+# and all five artifacts pulled. Nothing compared the chart's stamp against the images it would run.
+#
+# This cannot PREVENT that -- a published version is immutable, so prevention lives in the app_version
+# the caller passes. What it does is make the disagreement impossible to miss, instead of leaving it to
+# be found by a consumer installing the wrong binary.
+name: published-chart-agrees
+
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to check (default: this ref's tag)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  agrees:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The chart and the images are published by two workflows that the same tag starts in parallel, so
+      # a check that ran once would be racing them. It retries rather than reporting a disagreement that
+      # is only "not published yet" -- the distinction this repo has read wrong eight times in one day.
+      - name: Wait for the release to finish publishing, then compare
+        env:
+          VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: |
+          set -uo pipefail
+          for attempt in $(seq 1 20); do
+            out="$(python3 -I hack/published-chart-agrees.py "${VERSION}" 2>&1)"; rc=$?
+            echo "attempt ${attempt}: rc=${rc}"
+            echo "${out}"
+            # rc=2 is VOID (something is not readable yet, usually because publishing is still running).
+            # rc=0 and rc=1 are both ANSWERS, so stop on either: a disagreement does not become agreement
+            # by waiting, and retrying it would only delay the report.
+            if [ "${rc}" -ne 2 ]; then exit "${rc}"; fi
+            sleep 45
+          done
+          echo "::error::still could not read ${VERSION} from the registry after 20 attempts. NOT a pass: "
+          echo "::error::this says nothing about whether the published version agrees with itself."
+          exit 1
