@@ -182,6 +182,56 @@ a `get`. For one that sets `absenceNotObservable` the older CRD has no such fiel
 cannot finish comes back; for one with `pagination` on a `get` the older rule refuses that entry. The RBAC
 repair changes no CRD, schema, RBAC rule or chart value at all.
 
+## 2026-12-28 — 1.24.1
+
+One repair, on the 1.24 line only, so a platform that has already tested 1.24.0 can take it without any of
+1.25.0. `release/1.24` was branched from the 1.24.0 commit and carries this one commit, which is why the
+testing already done against 1.24.0 stays valid. Both components ship from one tag at identical versions.
+
+### A definition name over 52 characters could not deploy at all (PR #1421, issue #1420)
+
+**The resolver digest-key Secret was labelled with the generated controller's full name,
+`<restdefinition>-controller`.** That string is a legal object *name* at any length up to 253 and an illegal
+label *value* past 63 bytes, so the Secret write was refused outright. Because that Secret is created
+*before* the Deployment that names it — deliberately, so the controller never starts against a Secret that
+does not exist — the refusal aborted the pass before the Deployment was updated, and the generated controller
+went on running its previous image while the definition sat `Ready=False`.
+
+**The boundary is exact: `-controller` is eleven characters, so 52 works and 53 does not.** A consumer
+measured 6 of 60 definitions stuck this way on two clusters after upgrading from 1.18.0, each controller
+still on the 1.18.0 image. It reaches anyone whose release name carries a generated suffix — installing a
+provider as an ordinary Composition adds eight characters — which is why test suites using short release
+names never saw it. The Secret arrived in 1.22.0 (PR #1372), so 1.22.0, 1.23.0, 1.24.0 and 1.25.0 are all
+affected.
+
+**The asset templates already guarded this and the one place the map was built in Go did not.** Every label
+in `assets/rdc/deployment.yaml` and `assets/rdc/configmap.yaml` passes through `trunc 63`. The working
+exemplar was two directories from the defect.
+
+`SafeLabelValue` returns the value untouched whenever Kubernetes would accept it, so **every name deployed
+today keeps a byte-identical label**, and otherwise shortens it. Two properties plain truncation does not
+have: the digest is taken over the *whole* input, so two names agreeing up to the cut stay distinct; and the
+prefix is trimmed of trailing separators, because a value must end alphanumeric and cutting
+`<name>-controller` at 63 bytes lands on the `-` when the definition name is exactly 62 characters long.
+
+**The Deployment's own `app.kubernetes.io/name` is deliberately untouched.** It sits in
+`spec.selector.matchLabels`, a Deployment's selector is immutable, and recomputing it would make the
+apiserver refuse every update to every generated controller that already exists. It is already within the
+limit and was never the blocker. Two faults in it are therefore recorded rather than repaired: two
+definition names agreeing in their first 63 characters collapse to one selector, and its `trunc 63` can also
+end in a separator. Repairing either needs a migration, not a patch.
+
+**Upgrading keeps the key.** The Secret's name is unchanged, so one written by 1.22.0 through 1.25.0 is
+still found by name and its key preserved rather than regenerated — otherwise every resolved credential
+would count as changed once.
+
+**WHAT THIS RELEASE DOES NOT FIX: a definition name of exactly 62 characters still cannot deploy.** Measured
+on 1.18.0 by a consumer across names of 30, 52, 53, 62, 63 and 100 characters: only 62 fails, and it fails on
+the *ConfigMap*, whose label `<name>-` ends in a hyphen — "must start and end with an alphanumeric character".
+The ConfigMap is created before the Deployment, so such a definition never gets a Deployment or a controller
+at all. 1.24.1 repairs the digest-key Secret's label only, so this length behaves exactly as it did on
+1.18.0. The same is expected of any longer name whose 63rd byte is a `-`, `_` or `.`.
+
 ## 2026-12-26 — 1.24.0
 
 Two faults, both in the same delete path, both preventing a RestDefinition that does not own its generated
