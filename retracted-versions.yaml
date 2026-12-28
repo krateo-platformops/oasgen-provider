@@ -346,6 +346,42 @@
 # event-stream census held by a third session. Neither end of this file would have found it.
 
 retracted:
+  - version: "1.24.1"
+    charts:
+      - oasgen-provider
+      - oasgen-provider-crds
+      - controller-render-service
+    use: "1.24.2"
+    reason: >-
+      THE CHARTS ARE STAMPED 1.24.1 AND DEPLOY 1.25.0'S IMAGES, so pinning 1.24.1 installs a version the
+      pinning consumer did not choose and is specifically avoiding. All three charts carry
+      `appVersion: 1.25.0`. Every image tag defaults to `.Chart.AppVersion` -- the provider's own
+      Deployment and the template used for every generated controller -- so the chart starts
+      oasgen-provider:1.25.0 and rest-dynamic-controller:1.25.0.
+      MEASURED ON THE PUBLISHED ARTIFACTS, with controls, by rendering each chart rather than reading the
+      pipeline: chart 1.24.1 renders both images at 1.25.0, while 1.24.0 renders 1.24.0 and 1.24.2 renders
+      1.24.2. Two consumer sessions found it independently -- one by pulling the chart and reading its
+      appVersion, one by rendering all three charts -- after this session had already announced 1.24.1 as
+      published and verified on the strength of all five artifacts existing. Existence was the wrong
+      question.
+      WHY IT IS ACTIVELY HARMFUL AND NOT MERELY SUPERSEDED, which is this file's test for an entry. 1.24.1
+      exists only because 1.25.0 is held back: the 1.24 line carries one repair without anything from
+      1.25.0. A consumer pinning 1.24.1 to avoid 1.25.0 gets 1.25.0, silently, and every signal agrees with
+      them -- the release run was green, all five artifacts pull, and the chart version in their own pin
+      file reads 1.24.1. Nothing in a cluster would show the discrepancy except the image tag on a running
+      pod.
+      CAUSE, for anyone auditing neighbouring versions: on a tag push the caller passed an empty
+      `app_version`, whose default in the shared release workflow is the repository's newest semver tag --
+      1.25.0, because 1.24.1 was tagged on release/1.24 while 1.25.0 already existed. This can only affect a
+      release whose tag is NOT the repository's highest, so no release cut from main is exposed, and 1.24.1
+      is the only such release this repo has published. Fixed for this repo in PR #1427, which passes the
+      pushed tag, and upstream in .github#288, which does not reach here until the workflow pin moves off
+      3.5.1.
+      WHAT THIS ENTRY IS NOT ABOUT. 1.24.1'S CODE IS NOT DEFECTIVE: the source at that tag is correct and
+      1.24.2 is the same code with the packaging corrected. The long-name repair, the only functional change
+      on this line, is identical in both. This retraction is about what the chart deploys, not about what
+      the tag contains -- which is why the replacement is a new number rather than a code fix: a published
+      version is immutable and 1.24.1 could not be corrected in place.
   - version: "1.8.0"
     charts:
       - oasgen-provider
