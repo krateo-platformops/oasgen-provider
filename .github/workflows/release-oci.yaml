@@ -82,7 +82,21 @@ jobs:
       packages: write
     with:
       chart_version: ${{ github.event.inputs.chart_version || '' }}
-      app_version: ${{ github.event.inputs.app_version || '' }}
+      # WHY THIS NAMES THE PUSHED TAG INSTEAD OF LEAVING THE INPUT EMPTY.
+      #
+      # Empty means "use the default", and the shared reusable's default is the LATEST semver tag of this
+      # repository -- not the tag being released. For a release cut from main those are the same value. For a
+      # repair published on an older line they are NOT: 1.24.1 was tagged on release/1.24 while 1.25.0 was the
+      # newest tag, so all three charts published carrying `appVersion: 1.25.0`. Every image tag defaults to
+      # .Chart.AppVersion, including the template for the generated controllers, so chart 1.24.1 installed
+      # 1.25.0 -- the exact thing that release existed to avoid. Measured on the published artifact: chart
+      # 1.24.1 -> appVersion 1.25.0, against 1.24.0 -> 1.24.0 and 1.25.0 -> 1.25.0 as controls.
+      #
+      # The reusable ALREADY refuses this, with an error that describes it exactly ("the version this release
+      # REPLACES, not the one being released ... and every consumer arm run against them would pass"), but only
+      # when the event is workflow_dispatch. That condition assumes a tag push always releases the repository's
+      # highest tag. Naming the tag here makes the assumption unnecessary rather than relying on it.
+      app_version: ${{ github.event.inputs.app_version || (github.ref_type == 'tag' && github.ref_name) || '' }}
       # WHY dry_run IS PASSED AT ALL, AND WHY IT IS NEVER AN EMPTY EXPRESSION.
       #
       # The shared reusable resolves `auto` BY EVENT: a tag push publishes, and every other event --
