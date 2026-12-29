@@ -130,6 +130,11 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.serviceAccountName
+            # #1371: cross-namespace configurationRef consent. Absent or unparseable means OFF, so this
+            # entry being missing is the same as it being false -- an older asset and a newer binary
+            # agree. It references no other variable, so its position in the list is not load-bearing.
+            - name: CROSS_NAMESPACE_CONFIGURATION_CONSENT
+              value: {{ .Values.rdc.crossNamespaceConfigurationConsent | default false | quote }}
           {{- if .Values.rdc.otel.nodeLocalEndpoint }}
           # Node-local OTLP endpoint for the C8 audit trail (#253).
           #
