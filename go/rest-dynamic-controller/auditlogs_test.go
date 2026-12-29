@@ -49,6 +49,72 @@ func TestTheAuditQueueIsFlushedBeforeExitOnALostLease(t *testing.T) {
 		t.Error("flushAudit() is called AFTER os.Exit(1) in the controller.Run error branch, " +
 			"so it never runs: os.Exit does not return")
 	}
+
+	// The count of what could NOT be sent is only useful if it leaves the process. flushAudit makes the
+	// queue record krateo.audit.queue.not_sent, but that counter sits in the metrics provider, whose
+	// shutdown is deferred and so does not run before os.Exit. Without an explicit shutdown here the
+	// loss is reported to a provider that is then abandoned -- on exactly the path where records are
+	// most likely to be lost. Found by observability before it was measured.
+	metrics := strings.Index(string(branch), "flushMetrics()")
+	if metrics == -1 {
+		t.Error("the controller.Run error branch does not call flushMetrics(): the audit queue's " +
+			"not-sent counter is recorded and never exported, so nothing outside the process can say " +
+			"HOW MANY records were lost")
+	}
+	if metrics != -1 && metrics > exit {
+		t.Error("flushMetrics() is called AFTER os.Exit(1), so it never runs")
+	}
+	if metrics != -1 && flush != -1 && metrics < flush {
+		t.Error("flushMetrics() is called BEFORE flushAudit(): the not-sent count does not exist " +
+			"until the queue has given up, so shutting the metrics provider first exports nothing")
+	}
+}
+
+// TestTheImageBuildCompilesEveryFileOfThisPackage guards the release image, which no Go tool checks.
+//
+// `go build ./...`, `go vet ./...` and `go test ./...` all build the PACKAGE. The Dockerfile used to
+// copy a NAMED LIST of root files and build the file target `./main.go`, which compiles only the files
+// named. While main.go was the package's only root file those were indistinguishable from building the
+// package; adding a second file broke the image build with an undefined symbol while every other check
+// stayed green, and it would have failed at release time. Two independent causes, so this asserts both.
+func TestTheImageBuildCompilesEveryFileOfThisPackage(t *testing.T) {
+	df, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		t.Fatalf("reading Dockerfile: %v", err)
+	}
+	text := string(df)
+
+	// 1. The build target must be the package, not a file list. (?s) is required, not stylistic: the
+	// build command is split over a line continuation, so `go build` and its -o are on different lines
+	// and a [^\n] form matches nothing and fails the test on a CORRECT Dockerfile.
+	build := regexp.MustCompile(`(?s)go build.*?-o\s+\S+\s+(\S+)`).FindStringSubmatch(text)
+	if build == nil {
+		t.Fatal("could not find the `go build -o <out> <target>` line in the Dockerfile; " +
+			"if it was restructured, re-point this test rather than deleting it")
+	}
+	if strings.HasSuffix(build[1], ".go") {
+		t.Errorf("the Dockerfile builds the file target %q instead of the package; a symbol defined "+
+			"in a sibling file of the same package is undefined even when that file is in the build "+
+			"context", build[1])
+	}
+
+	// 2. Every non-test .go file at the package root must actually be copied in.
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("listing the package root: %v", err)
+	}
+	copiesAll := regexp.MustCompile(`(?m)^COPY\s+\*\.go\s`).MatchString(text)
+	for _, e := range entries {
+		n := e.Name()
+		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+			continue
+		}
+		if copiesAll || strings.Contains(text, "COPY "+n+" ") {
+			continue
+		}
+		t.Errorf("%s is part of this package but the Dockerfile never copies it, so the image build "+
+			"compiles without it and fails with an undefined symbol at release time", n)
+	}
 }
 
 // TestBoundedAuditFlushRunsOnceAndHonoursItsLimit covers the behaviour the call site above depends
@@ -57,7 +123,7 @@ func TestTheAuditQueueIsFlushedBeforeExitOnALostLease(t *testing.T) {
 func TestBoundedAuditFlushRunsOnceAndHonoursItsLimit(t *testing.T) {
 	t.Run("it calls shutdown", func(t *testing.T) {
 		var calls atomic.Int32
-		flush := boundedAuditFlush(func(context.Context) error {
+		flush := boundedAuditFlush(auditFlushLimit, func(context.Context) error {
 			calls.Add(1)
 			return nil
 		}, nil)
@@ -69,7 +135,7 @@ func TestBoundedAuditFlushRunsOnceAndHonoursItsLimit(t *testing.T) {
 
 	t.Run("twice is once", func(t *testing.T) {
 		var calls atomic.Int32
-		flush := boundedAuditFlush(func(context.Context) error {
+		flush := boundedAuditFlush(auditFlushLimit, func(context.Context) error {
 			calls.Add(1)
 			return nil
 		}, nil)
@@ -85,7 +151,7 @@ func TestBoundedAuditFlushRunsOnceAndHonoursItsLimit(t *testing.T) {
 	t.Run("the context carries a deadline", func(t *testing.T) {
 		var deadline time.Time
 		var ok bool
-		flush := boundedAuditFlush(func(ctx context.Context) error {
+		flush := boundedAuditFlush(auditFlushLimit, func(ctx context.Context) error {
 			deadline, ok = ctx.Deadline()
 			return nil
 		}, nil)
@@ -104,7 +170,7 @@ func TestBoundedAuditFlushRunsOnceAndHonoursItsLimit(t *testing.T) {
 	t.Run("an error reaches the reporter", func(t *testing.T) {
 		want := errors.New("collector refused")
 		var got error
-		flush := boundedAuditFlush(
+		flush := boundedAuditFlush(auditFlushLimit,
 			func(context.Context) error { return want },
 			func(err error) { got = err },
 		)
@@ -139,10 +205,11 @@ func TestTheAuditFlushLimitFitsThePodsGracePeriod(t *testing.T) {
 		t.Fatalf("parsing terminationGracePeriodSeconds %q: %v", m[1], err)
 	}
 
-	need := runtimeDrainDefault + auditFlushLimit
+	need := runtimeDrainDefault + auditFlushLimit + metricsFlushLimit
 	if got := time.Duration(grace) * time.Second; got < need {
 		t.Errorf("terminationGracePeriodSeconds is %v, but the drain (%v) plus the audit flush (%v) "+
+			"plus the metrics shutdown (%v) "+
 			"needs at least %v; the flush would be SIGKILLed mid-send",
-			got, runtimeDrainDefault, auditFlushLimit, need)
+			got, runtimeDrainDefault, auditFlushLimit, metricsFlushLimit, need)
 	}
 }

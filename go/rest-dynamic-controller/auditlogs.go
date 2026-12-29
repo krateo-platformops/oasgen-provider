@@ -29,6 +29,19 @@ import (
 // components side by side sees one convention rather than two numbers.
 const auditFlushLimit = 15 * time.Second
 
+// metricsFlushLimit bounds the metrics provider's own shutdown on the exit paths that call os.Exit.
+//
+// The audit queue counts what it could not send in krateo.audit.queue.not_sent, and that counter is
+// only of use if it leaves the process. It attaches to the global MeterProvider, whose shutdown is
+// DEFERRED -- and a deferred shutdown does not run before os.Exit, so on those paths the count was
+// recorded and never exported. The reading it is meant to supply ("exactly how many records were
+// lost") was therefore unavailable in precisely the case where records are lost.
+//
+// Short on purpose. It runs AFTER the audit flush, so the pod's grace period has to cover
+// 30s drain + auditFlushLimit + metricsFlushLimit, and TestTheAuditFlushLimitFitsThePodsGracePeriod
+// asserts the Deployment declares at least that. It only has to push one counter, not a queue.
+const metricsFlushLimit = 5 * time.Second
+
 // setupAuditLogs builds the transport the C8 audit emitter writes through, and returns the Logger to
 // hand audit.New plus a shutdown that drains what is still queued.
 //
@@ -107,7 +120,7 @@ func setupAuditLogs(ctx context.Context, enabled bool, serviceName, serviceVersi
 	return lp.Logger(auditScopeName), lp.Shutdown, nil
 }
 
-// boundedAuditFlush wraps shutdown so it runs AT MOST ONCE and for AT MOST auditFlushLimit, and
+// boundedAuditFlush wraps shutdown so it runs AT MOST ONCE and for AT MOST limit, and
 // returns a function safe to call from both a defer and an exit path.
 //
 // ONCE, BECAUSE IT IS CALLED FROM TWO PLACES. The deferred call covers an ordinary return; the
@@ -119,11 +132,11 @@ func setupAuditLogs(ctx context.Context, enabled bool, serviceName, serviceVersi
 // context.Background(), which cannot know how much of the pod's grace period is left -- so a
 // collector that accepts the connection and then stalls could hold the process until SIGKILL, and the
 // records would be lost anyway after looking like they were being sent.
-func boundedAuditFlush(shutdown func(context.Context) error, onErr func(error)) func() {
+func boundedAuditFlush(limit time.Duration, shutdown func(context.Context) error, onErr func(error)) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), auditFlushLimit)
+			ctx, cancel := context.WithTimeout(context.Background(), limit)
 			defer cancel()
 			if err := shutdown(ctx); err != nil && onErr != nil {
 				onErr(err)

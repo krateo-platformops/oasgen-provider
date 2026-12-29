@@ -62,7 +62,13 @@ RUN for i in 1 2 3; do \
 
 # COPY apis/ apis/
 COPY internal/ internal/
-COPY main.go main.go
+# EVERY .go FILE AT THE PACKAGE ROOT, NOT A NAMED LIST. main.go was for a long time the only one, so
+# `COPY main.go main.go` was indistinguishable from "copy the package" -- until a second file was added
+# and the image build failed with an undefined symbol while every other check stayed green. `go build
+# ./...`, `go vet ./...` and `go test ./...` all build the PACKAGE and so compile files this COPY never
+# delivered; only the image build saw the difference, and only at release time. Test files are copied
+# too and ignored by the build below; that costs a little context and removes the whole failure class.
+COPY *.go ./
 
 # Build
 ARG BUILD_VERSION
@@ -71,6 +77,11 @@ ARG BUILD_VERSION
 # which would pass every check here and ship an amd64 binary inside the arm64 manifest entry.
 ARG TARGETOS
 ARG TARGETARCH
+# THE TARGET IS `.`, THE PACKAGE -- NOT `./main.go`. A file-list target compiles ONLY the files named,
+# so a symbol defined in a sibling file of the same package is undefined even when that file is present
+# in the build context. That is a second, independent way to get the same failure as a too-narrow COPY,
+# and fixing only one of them leaves the build broken.
+#
 # TWO ASSERTIONS AROUND THE BUILD, because the failure they catch SHIPS instead of failing.
 # If TARGETARCH is empty -- the ARG declared outside this stage, or above its FROM -- go build falls
 # back to the BUILDER's architecture and SUCCEEDS, putting an amd64 binary inside the arm64 entry of
@@ -89,7 +100,7 @@ ARG TARGETARCH
 # Suggested by aruba-provider-kog.
 RUN : "${TARGETARCH:?empty -- ARG TARGETARCH must be declared INSIDE this stage, after its FROM}" && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build -a \
-      -ldflags="-s -w -X 'main.Build=${BUILD_VERSION}'" -o /bin/controller ./main.go && \
+      -ldflags="-s -w -X 'main.Build=${BUILD_VERSION}'" -o /bin/controller . && \
     go version -m /bin/controller | grep "GOARCH=${TARGETARCH}$" >/dev/null
 
 # Deployment environment

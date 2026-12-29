@@ -451,7 +451,17 @@ func main() {
 		log.Error(err, "Cannot initialize OpenTelemetry metrics")
 		os.Exit(1)
 	}
-	defer telemetryShutdown(context.Background())
+	// Bounded and once-only for the same reason as the audit flush below: the deferred call covers an
+	// ordinary return, and the exit paths call it explicitly because os.Exit runs no deferred functions.
+	//
+	// REGISTERED BEFORE flushAudit, AND THAT ORDER IS LOAD-BEARING. Deferred calls run last-registered
+	// first, so flushAudit runs before this one and the audit queue's not-sent counter is recorded while
+	// the meter provider is still up. Swap these two registrations and the count is lost on every path,
+	// silently and with every test still green.
+	flushMetrics := boundedAuditFlush(metricsFlushLimit, telemetryShutdown, func(err error) {
+		log.Error(err, "Shutting the metrics provider down before exit.", "limit", metricsFlushLimit.String())
+	})
+	defer flushMetrics()
 
 	// OTLP logs, which is the transport the audit emitter writes through. The Logger is returned as a
 	// HANDLE rather than taken from the global provider, because this transport is audit's alone: see
@@ -473,7 +483,7 @@ func main() {
 	// BOTH CALL SITES ARE NEEDED AND THEY ARE NOT REDUNDANT. The defer covers an ordinary return; the
 	// explicit calls on the exit paths below cover os.Exit, which runs no deferred functions at all.
 	// flushAudit is once-only, so whichever arrives first wins and the other is a no-op.
-	flushAudit := boundedAuditFlush(auditShutdown, func(err error) {
+	flushAudit := boundedAuditFlush(auditFlushLimit, auditShutdown, func(err error) {
 		log.Error(err, "Flushing the audit queue before exit.", "limit", auditFlushLimit.String())
 	})
 	defer flushAudit()
@@ -824,6 +834,15 @@ func main() {
 		// auditFlushLimit. That distinction is the whole reason this is safe to do while a successor may
 		// already hold the lease.
 		flushAudit()
+		// AND THEN THE COUNTER ITSELF. flushAudit makes the audit queue write krateo.audit.queue.not_sent
+		// for whatever it still could not send; that counter lives in the metrics provider, whose shutdown
+		// is deferred and therefore never runs here. Without this call the queue reports the loss to a
+		// provider that is then abandoned, so the one number that says HOW MANY records were lost does not
+		// leave the process on the one path where records are most likely to be lost. The log line carried
+		// the count already; this makes the metric agree with it.
+		//
+		// Strictly after flushAudit, never before: the count does not exist until the queue has given up.
+		flushMetrics()
 		os.Exit(1)
 	}
 }

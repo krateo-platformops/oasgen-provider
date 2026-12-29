@@ -88,9 +88,10 @@ spec:
       # Kubernetes' own default here is 30 s, which is exactly the drain's own budget and leaves the
       # flush nothing: it is declared explicitly for that reason rather than left to the default.
       #
-      # 75 = 30 (drain) + 15 (flush) + 30 of margin. Lowering it below 45, or raising auditFlushLimit
-      # without raising this, puts the flush back outside the budget -- and that fails only on a real
-      # stop, which is why TestTheAuditFlushLimitFitsThePodsGracePeriod asserts the sum in CI.
+      # 75 = 30 (drain) + 15 (audit flush) + 5 (metrics shutdown, which exports the not-sent count) +
+      # 25 of margin. Lowering it below 50, or raising auditFlushLimit or metricsFlushLimit without
+      # raising this, puts the flush back outside the budget -- and that fails only on a real stop,
+      # which is why TestTheAuditFlushLimitFitsThePodsGracePeriod asserts the sum in CI.
       terminationGracePeriodSeconds: 75
       securityContext:
         {{- toYaml .Values.rdc.podSecurityContext | nindent 8 }}
