@@ -22,7 +22,6 @@ import (
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/metrics/server"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/telemetry"
-	logglobal "go.opentelemetry.io/otel/log/global"
 
 	restResources "github.com/krateo-platformops/rest-dynamic-controller/internal/controllers"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/health"
@@ -454,20 +453,30 @@ func main() {
 	}
 	defer telemetryShutdown(context.Background())
 
-	// OTLP logs, which is the transport the audit emitter writes through. SetupOTLPLogs installs a
-	// GLOBAL LoggerProvider, so the emitter is built from logglobal rather than from a handle returned
-	// here; a disabled config installs nothing and the emitter degrades to a no-op.
+	// OTLP logs, which is the transport the audit emitter writes through. The Logger is returned as a
+	// HANDLE rather than taken from the global provider, because this transport is audit's alone: see
+	// setupAuditLogs for why sharing it with ordinary log lines is unsafe, and why the shared helper
+	// telemetry.SetupOTLPLogs loses records whenever the collector is replaced.
+	//
+	// Built AFTER telemetry.Setup above, and that order is load-bearing: the queue's not-sent counter
+	// attaches to otel.GetMeterProvider() at construction, which telemetry.Setup has just installed.
 	//
 	// Hard-fails on error rather than continuing, matching the metrics setup above. An audit trail that
 	// silently is not being written is worse than a pod that will not start: the whole point of C8 is
 	// that an external write leaves a record, and "no records" and "no writes" are indistinguishable
 	// after the fact.
-	logsShutdown, err := telemetry.SetupOTLPLogs(context.Background(), *otelLogsEnabled, *otelServiceName)
+	auditLogger, auditShutdown, err := setupAuditLogs(context.Background(), *otelLogsEnabled, *otelServiceName, serviceVersion, slog.New(slogHandler))
 	if err != nil {
 		log.Error(err, "Cannot initialize OpenTelemetry logs")
 		os.Exit(1)
 	}
-	defer logsShutdown(context.Background())
+	// BOTH CALL SITES ARE NEEDED AND THEY ARE NOT REDUNDANT. The defer covers an ordinary return; the
+	// explicit calls on the exit paths below cover os.Exit, which runs no deferred functions at all.
+	// flushAudit is once-only, so whichever arrives first wins and the other is a no-op.
+	flushAudit := boundedAuditFlush(auditShutdown, func(err error) {
+		log.Error(err, "Flushing the audit queue before exit.", "limit", auditFlushLimit.String())
+	})
+	defer flushAudit()
 
 	// Distributed reconcile traces (gated OTEL_TRACING_ENABLED). Installs the W3C
 	// propagator even when disabled so an inbound traceparent is honored; returns a
@@ -545,9 +554,12 @@ func main() {
 		log.Debug("The handler does not accept a resolver digest key grace; the flag has no effect")
 	}
 
-	// The C8 audit emitter (#253). Built from the GLOBAL LoggerProvider that SetupOTLPLogs installed,
-	// because that is the handle it publishes; with -otel-logs-enabled off nothing was installed, the
-	// global is a no-op provider, and audit.Emitter is nil-safe regardless.
+	// The C8 audit emitter (#253). Built from the Logger setupAuditLogs returned -- audit's OWN
+	// provider, not the global one, so that a burst of ordinary logging can never evict an audit record
+	// from its queue. With -otel-logs-enabled off that Logger is a no-op and audit.Emitter is nil-safe
+	// regardless, so this block is wired unconditionally.
+	//
+	// THE SCOPE IS STILL auditScopeName; it is applied where the Logger is taken, in setupAuditLogs.
 	if h, ok := handler.(interface {
 		SetAuditEmitter(*audit.Emitter)
 	}); ok {
@@ -590,7 +602,7 @@ func main() {
 		//
 		// It also makes the schema's Check meaningful for this process: with a writer declared, Check
 		// knows which keys a controller MUST write, which is what audit_conformance_test.go asserts.
-		h.SetAuditEmitter(audit.New(logglobal.GetLoggerProvider().Logger(auditScopeName), restResources.AuditEmitterOptions()...))
+		h.SetAuditEmitter(audit.New(auditLogger, restResources.AuditEmitterOptions()...))
 	}
 
 	// Wire the snowplow client used to resolve observeApiRef RESTActions under the controller's own authn
@@ -800,6 +812,18 @@ func main() {
 	err = controller.Run(ctx, *workers)
 	if err != nil {
 		log.Error(err, "Running controller.")
+		// SEND WHAT IS QUEUED BEFORE EXITING, because os.Exit runs no deferred functions, so the deferred
+		// flush above cannot cover this path. After the workers have started, the only error Run can
+		// report is a lost ownership lease, which is an everyday event rather than a fault: the records
+		// waiting here are already written and describe completed external writes, so they belong in the
+		// trail whatever made the process stop.
+		//
+		// THIS DOES NOT EXTEND THE TIME THIS PROCESS MAY CHANGE ANYTHING. Run has already closed the
+		// worker loop, shut the queue and cancelled the reconcile context before returning
+		// ErrOwnershipLost, so no write can be in flight here; only sending continues, and only for
+		// auditFlushLimit. That distinction is the whole reason this is safe to do while a successor may
+		// already hold the lease.
+		flushAudit()
 		os.Exit(1)
 	}
 }

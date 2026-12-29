@@ -78,6 +78,20 @@ spec:
         ogen.krateo.io/api-group: {{ "{{" }} regexReplaceAll "[^a-zA-Z0-9]+$" (trunc 63 .apiGroup) "" {{ "}}" }}
     spec:
       serviceAccountName: {{ "{{" }} .serviceAccountName {{ "}}" }}
+      # THE STOP HAS TO FIT TWO THINGS, NOT ONE, AND THEY RUN IN SEQUENCE.
+      #
+      # On SIGTERM the controller first drains its in-flight reconciles -- up to 30 s, the runtime's
+      # default, which this binary does not override -- and only THEN sends whatever audit records are
+      # still queued, for up to auditFlushLimit (15 s). The flush cannot start while the drain is still
+      # running, because it is the process exit that triggers it.
+      #
+      # Kubernetes' own default here is 30 s, which is exactly the drain's own budget and leaves the
+      # flush nothing: it is declared explicitly for that reason rather than left to the default.
+      #
+      # 75 = 30 (drain) + 15 (flush) + 30 of margin. Lowering it below 45, or raising auditFlushLimit
+      # without raising this, puts the flush back outside the budget -- and that fails only on a real
+      # stop, which is why TestTheAuditFlushLimitFitsThePodsGracePeriod asserts the sum in CI.
+      terminationGracePeriodSeconds: 75
       securityContext:
         {{- toYaml .Values.rdc.podSecurityContext | nindent 8 }}
       containers:
