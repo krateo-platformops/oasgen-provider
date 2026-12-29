@@ -31,11 +31,10 @@ const auditFlushLimit = 15 * time.Second
 
 // metricsFlushLimit bounds the metrics provider's own shutdown on the exit paths that call os.Exit.
 //
-// The audit queue counts what it could not send in krateo.audit.queue.not_sent, and that counter is
+// The audit queue reports what it could not send in krateo.audit.queue.not_sent, and that counter is
 // only of use if it leaves the process. It attaches to the global MeterProvider, whose shutdown is
-// DEFERRED -- and a deferred shutdown does not run before os.Exit, so on those paths the count was
-// recorded and never exported. The reading it is meant to supply ("exactly how many records were
-// lost") was therefore unavailable in precisely the case where records are lost.
+// DEFERRED, and a deferred shutdown does not run before os.Exit -- so on those paths the counter is
+// recorded and never exported, and the queue's own account of its work does not reach a reader.
 //
 // Short on purpose. It runs AFTER the audit flush, so the pod's grace period has to cover
 // 30s drain + auditFlushLimit + metricsFlushLimit, and TestTheAuditFlushLimitFitsThePodsGracePeriod

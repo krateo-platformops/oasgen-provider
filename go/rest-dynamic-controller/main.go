@@ -465,8 +465,8 @@ func main() {
 
 	// OTLP logs, which is the transport the audit emitter writes through. The Logger is returned as a
 	// HANDLE rather than taken from the global provider, because this transport is audit's alone: see
-	// setupAuditLogs for why sharing it with ordinary log lines is unsafe, and why the shared helper
-	// telemetry.SetupOTLPLogs loses records whenever the collector is replaced.
+	// setupAuditLogs for why the audit trail gets its own provider rather than sharing one with
+	// ordinary log lines, and what audit library 0.36.0's queue gives it that a batch processor does not.
 	//
 	// Built AFTER telemetry.Setup above, and that order is load-bearing: the queue's not-sent counter
 	// attaches to otel.GetMeterProvider() at construction, which telemetry.Setup has just installed.
