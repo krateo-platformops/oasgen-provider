@@ -26,6 +26,77 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2026-12-31 — 1.26.0
+
+One crash fix outweighs everything else here: a whole number inside a collected item took down the whole
+controller, not the single resource that read it. The release also carries the first half of the
+cross-namespace configuration consent work, off by default, the audit queue change, and the digest-key label
+repair that the 1.25 line did not have. Both components ship from one tag at identical versions.
+
+### A vendor integer inside a collected item panicked the whole controller (PR #1444, issue 1379)
+
+**The blast radius is the process, not the resource.** `joinedBody` is the only place in the controller that
+deep-copies a vendor body into an unstructured map, and `unstructured.SetNestedSlice` deep-copies through
+`runtime.DeepCopyJSONValue`, which *panics* on a plain Go `int` rather than returning an error. A panic in a
+reconcile takes the controller down, so one kind whose vendor returns a whole number inside a row stopped
+every other kind served by the same controller.
+
+**Every response body has always carried plain `int` for vendor integers.** `handleResponse` decodes the body
+as JSON and then round-trips it through `gopkg.in/yaml.v3`, and yaml.v3 renders an integral number as a Go
+`int` where `encoding/json` gives `float64`. The dangerous value was never rare; what is new is a caller that
+deep-copies it. The collecting walk is the first such caller, which is why a latent property of every
+response surfaced only now.
+
+**Two things that look like the cause and are not.** The jq engine is innocent: `jqengine.Run` ends in
+`canonicalJSON`, so its output is already JSON-canonical. And `responseTransform` runs once on the joined
+body at the caller, downstream of the panic site, so a transform can neither cause it nor prevent it. Both
+were excluded before the decoder was read.
+
+**The repair routes the collected value through `jqengine.Canonical`** — whose own doc comment already asked
+callers that write arbitrary values into an unstructured map to do exactly that — and returns
+`SetNestedSlice`'s error instead of discarding it. The repo's local `deepcopy` converter was the other
+candidate and was rejected: it maps a whole float to `int64`, so it would turn a vendor's `10.0` into `10`,
+and a response body must equal what `encoding/json` would have produced from the vendor's bytes.
+
+> `Note (2026-12-31).` The seven other non-test `unstructured.SetNested*` call sites were audited and are all
+> protected by that same local converter, which maps `int` to `int64`. This is one site, not a class.
+
+**Measured with a positive control:** the package's tests pass with the repair and panic inside `joinedBody`
+without it, against the identical pre-repair file, with the multi-page join exercised rather than assumed.
+
+### A Configuration is asked whether a namespace may use it, before it is read (PR #1435, issue 1371)
+
+**Off by default — `rdc.crossNamespaceConfigurationConsent: false`.** A `configurationRef` may name any
+namespace, so whoever can create a resource can use any of the provider's Configurations. This release adds
+the consent check that asks first. It is the first half of the design in issue 1371, and a cluster that does
+not switch it on behaves exactly as 1.25.0 did. The namespace is the unit of consent: the grant covers every
+service account of the consuming namespace, because almost every such resource is created by Krateo's own
+machinery rather than by a person. A refusal deliberately does not say whether the Configuration exists.
+
+### Audit records go through the library's queue (PR #1433)
+
+The controller sends its audit records through the library's queue, on audit library 0.36.0. Audit records
+carry `service.version`. The controller is given more time to stop (75 s).
+
+### The digest-key Secret's label, repaired on this line (PR #1421, PR #1422, issue 1420)
+
+A definition name over 52 characters made the digest-key Secret's label illegal. 1.24.2 carried the repair on
+the 1.24 line and **1.25.0 did not have it**, so this is the first release on this line where a name over 52
+characters works.
+
+> `Known issue (2026-12-31, issue 1431).` A name of exactly 62 characters, and any longer name whose 63rd
+> character is a separator, are still not covered: trailing separators in generated labels are not trimmed
+> yet.
+
+### Smaller changes
+
+- The chart serves its icon from a commit rather than from a branch (PR #1434).
+- OpenTelemetry exporters updated (PRs #1436, #1437, #1438, #1439, #1440, #1442). All four in the provider
+  are at 1.48.0. In the controller, `otlploghttp` is at 0.24.0 and `otlptrace` and `otlptracehttp` at 1.48.0;
+  its `otlpmetrichttp` stays at 1.47.0, which is deliberate — no change raised it and minimal version
+  selection did not either.
+- 1.24.1 is listed in `retracted-versions.yaml`, so a pinning consumer's CI refuses it (PR #1430).
+
 ## 2026-12-26 — 1.25.0
 
 Three changes, with a consumer waiting on each. The generator now asks whether a generated controller's
