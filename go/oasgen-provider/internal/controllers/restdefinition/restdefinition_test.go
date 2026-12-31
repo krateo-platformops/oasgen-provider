@@ -111,6 +111,7 @@ func (l *fakelogger) WithValues(keysAndValues ...interface{}) logging.Logger {
 }
 
 func TestLifecycle_Simple(t *testing.T) {
+	t.Attr("okf-feature", "rest-api-to-crd")
 	os.Setenv("DEBUG", "1")
 
 	var handler reconciler.ExternalClient
@@ -295,6 +296,7 @@ func TestLifecycle_Simple(t *testing.T) {
 }
 
 func TestLifecycle_GitHubWorkflows(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	os.Setenv("DEBUG", "1")
 
 	var handler reconciler.ExternalClient
@@ -518,6 +520,7 @@ func TestLifecycle_GitHubWorkflows(t *testing.T) {
 }
 
 func TestLifecycle_ArubaCloudSubnet(t *testing.T) {
+	t.Attr("okf-feature", "rest-api-to-crd")
 	os.Setenv("DEBUG", "1")
 
 	var handler reconciler.ExternalClient

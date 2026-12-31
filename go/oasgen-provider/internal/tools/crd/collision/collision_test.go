@@ -89,6 +89,7 @@ func existingCRD(name, group, plural string) *apiextensionsv1.CustomResourceDefi
 
 // The reported case: GitHub's document contains "deployment", and `deployments` is in apps/v1.
 func TestCheck_RefusesTheReportedCollision(t *testing.T) {
+	t.Attr("okf-feature", "kind-collision")
 	b := discoverWith(t, clusterResources())
 
 	err := b.Check(generatedCRD("deployments.github.krateo.io", "github.krateo.io", "Deployment", "deployments", "deployment"))
@@ -122,6 +123,7 @@ func TestCheck_CoversNonCoreGroups(t *testing.T) {
 // Singulars are checked too. The authn sibling case shadows a singular and returns a WRONG ANSWER
 // rather than an error, which is the worse failure of the two.
 func TestCheck_CoversSingulars(t *testing.T) {
+	t.Attr("okf-feature", "kind-collision")
 	b := discoverWith(t, clusterResources())
 
 	// A kind whose plural is free but whose singular is `service`.

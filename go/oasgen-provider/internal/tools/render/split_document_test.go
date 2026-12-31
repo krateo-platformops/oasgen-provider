@@ -155,6 +155,7 @@ func specProperties(t *testing.T, crd *apiextensionsv1.CustomResourceDefinition)
 // `path '/cloudServers' not found in OpenAPI spec` for the POST, because the 1.0 document has no POST on
 // that path -- rather than generating something subtly wrong.
 func TestSplitDocumentResourceGenerates(t *testing.T) {
+	t.Attr("okf-feature", "openapi-sources")
 	cr := splitCR()
 	docs := parseSplitSet(t)
 

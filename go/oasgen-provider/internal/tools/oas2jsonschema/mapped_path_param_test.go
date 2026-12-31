@@ -67,6 +67,7 @@ func flavorGetWith(entries ...FieldMappingEntry) Verb {
 // supply a value that does not exist yet, and `spec.id: Required value` blocks the create path entirely.
 // Measured on five generated CRDs, five for five.
 func TestMappedPathParamIsNotDemandedOfTheAuthor(t *testing.T) {
+	t.Attr("okf-feature", "field-mapping")
 	doc, err := NewLibOASParser().Parse([]byte(mappedParamDoc))
 	require.NoError(t, err)
 

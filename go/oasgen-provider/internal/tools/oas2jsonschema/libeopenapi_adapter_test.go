@@ -238,6 +238,7 @@ func TestSchemaConversion(t *testing.T) {
 }
 
 func TestLibOASDocumentAdapter(t *testing.T) {
+	t.Attr("okf-feature", "openapi-versions")
 	t.Run("FindPath should return correct PathItem", func(t *testing.T) {
 		// Mock high-level libopenapi structures
 		pathItems := orderedmap.New[string, *v3.PathItem]()

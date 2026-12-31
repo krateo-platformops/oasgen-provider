@@ -52,6 +52,7 @@ func TestPathValidation(t *testing.T) {
 }
 
 func TestCallWithRecorder(t *testing.T) {
+	t.Attr("okf-feature", "resource-lifecycle")
 	tests := []struct {
 		name          string
 		handler       http.HandlerFunc
@@ -498,6 +499,7 @@ func TestCallAdditionalCases(t *testing.T) {
 }
 
 func TestFindBy(t *testing.T) {
+	t.Attr("okf-feature", "findby-search")
 	tests := []struct {
 		name             string
 		handler          http.HandlerFunc
@@ -1084,6 +1086,7 @@ func TestFindItemInList(t *testing.T) {
 }
 
 func TestIsItemMatch(t *testing.T) {
+	t.Attr("okf-feature", "findby-search")
 	tests := []struct {
 		name      string
 		client    *UnstructuredClient
@@ -1309,6 +1312,7 @@ func TestIsItemMatch(t *testing.T) {
 }
 
 func TestCall_TolerateCodes(t *testing.T) {
+	t.Attr("okf-feature", "status-code-mapping")
 	handler404 := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
@@ -1342,6 +1346,7 @@ func TestCall_TolerateCodes(t *testing.T) {
 }
 
 func TestCall_NotFoundCodes(t *testing.T) {
+	t.Attr("okf-feature", "status-code-mapping")
 	handler410 := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusGone) // 410

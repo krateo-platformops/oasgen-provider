@@ -26,6 +26,7 @@ import (
 // call count: a request can fail before it is ever attempted, and a test that cannot tell those apart
 // passes for the wrong reason.
 func TestAGuardedMappingMakesNoVendorCall(t *testing.T) {
+	t.Attr("okf-feature", "dependent-lookups")
 	const lookupName = "projectByName"
 
 	info := &getter.Info{URL: "http://vendor.invalid"}
@@ -124,6 +125,7 @@ func TestWithTwoLookupsOnlyTheGuardedOneIsNotCalled(t *testing.T) {
 // THE CONTROL. Without a guard, the same lookup IS dialled. Otherwise the assertion above would pass
 // against a runner that never calls anything -- which is the shape that makes a zero meaningless.
 func TestWithoutAGuardTheVendorCallIsMade(t *testing.T) {
+	t.Attr("okf-feature", "dependent-lookups")
 	const lookupName = "projectByName"
 
 	info := &getter.Info{URL: "http://vendor.invalid"}

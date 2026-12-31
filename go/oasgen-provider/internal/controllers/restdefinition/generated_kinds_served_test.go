@@ -69,6 +69,7 @@ const (
 )
 
 func TestGeneratedKindsServed(t *testing.T) {
+	t.Attr("okf-feature", "rest-api-to-crd")
 	cases := []struct {
 		name        string
 		mapper      apimeta.RESTMapper

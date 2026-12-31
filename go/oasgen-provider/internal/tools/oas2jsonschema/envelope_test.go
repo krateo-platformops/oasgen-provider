@@ -39,6 +39,7 @@ func item() *Schema {
 // above where they live, so their types degraded to string and CodeIdentifierNotResolvable fired
 // identically for a valid identifier and a genuinely absent one (#110).
 func TestUnwrapFindByItems_Envelope(t *testing.T) {
+	t.Attr("okf-feature", "findby-search")
 	envelope := obj(
 		prop("total", scalar("integer")),
 		prop("values", arr(item())),
@@ -72,6 +73,7 @@ func TestUnwrapFindByItems_BareArray(t *testing.T) {
 // author can still fix it, instead of forever and invisibly. A guess that loses reports not-found, and
 // the reconciler creates on not-found.
 func TestUnwrapFindByItems_AmbiguousIsRefused(t *testing.T) {
+	t.Attr("okf-feature", "findby-search")
 	jsonapi := obj(
 		prop("data", arr(item())),
 		prop("included", arr(obj(prop("id", scalar("string"))))),
@@ -90,6 +92,7 @@ func TestUnwrapFindByItems_AmbiguousIsRefused(t *testing.T) {
 
 // Declaring itemsPath resolves the ambiguity, in either direction.
 func TestUnwrapFindByItems_DeclaredPath(t *testing.T) {
+	t.Attr("okf-feature", "findby-search")
 	jsonapi := obj(
 		prop("data", arr(item())),
 		prop("included", arr(obj(prop("id", scalar("string"))))),

@@ -47,6 +47,7 @@ func TestFindbyNoMatchWithoutTheBlockKeepsTheErrorAndItsMessage(t *testing.T) {
 }
 
 func TestFindbyNoMatchWithTheBlockIsAnAbsentAnswer(t *testing.T) {
+	t.Attr("okf-feature", "absence-declarations")
 	exists, err := existenceAnswer(logging.NewNopLogger(), withBlock(), apiaction.FindBy, noMatch())
 	assert.NoError(t, err)
 	assert.False(t, exists)
@@ -54,6 +55,7 @@ func TestFindbyNoMatchWithTheBlockIsAnAbsentAnswer(t *testing.T) {
 
 // Only a successful no-match is covered. Each of these must behave identically with and without the block.
 func TestTheBlockDoesNotTouchAnythingThatIsNotASuccessfulNoMatch(t *testing.T) {
+	t.Attr("okf-feature", "absence-declarations")
 	cases := map[string]error{
 		"5xx":       &restclient.StatusError{StatusCode: http.StatusServiceUnavailable, Inner: errors.New("unavailable")},
 		"transport": errors.New("dial tcp: connection refused"),

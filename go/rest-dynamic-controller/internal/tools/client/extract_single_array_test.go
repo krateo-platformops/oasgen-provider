@@ -36,6 +36,7 @@ func findByAgainst(t *testing.T, body string) (Response, error) {
 
 // ARM 1, wrapper envelope: the envelope has no `name`, so the array is the collection.
 func TestFindByWrapperEnvelopeIsUnwrapped(t *testing.T) {
+	t.Attr("okf-feature", "findby-search")
 	resp, err := findByAgainst(t, `{"total":2,"values":[{"id":"1","name":"other"},{"id":"2","name":"widget"}]}`)
 	require.NoError(t, err)
 	assert.Equal(t, "2", resp.ResponseBody.(map[string]interface{})["id"])
@@ -114,6 +115,7 @@ func TestExtractItemsFromResponseForSingleArrayRules(t *testing.T) {
 
 // THE BODY-TYPE BRANCH STILL WINS: a response that IS a JSON array is unaffected.
 func TestFindByBareArrayIsUnaffected(t *testing.T) {
+	t.Attr("okf-feature", "findby-search")
 	resp, err := findByAgainst(t, `[{"name":"other"},{"name":"widget","id":"9"}]`)
 	require.NoError(t, err)
 	assert.Equal(t, "9", resp.ResponseBody.(map[string]interface{})["id"])

@@ -27,6 +27,7 @@ func mapTo(inPath, inCR string) definitionv1alpha1.FieldMappingItem {
 // stops being read. Measured on one chart: ten findby-less kinds split SIX exposed and FOUR not,
 // and listing all ten would have sent operators to do manual work on four kinds that need none.
 func TestUnanswerableExistence(t *testing.T) {
+	t.Attr("okf-feature", "existence-answerable")
 	cases := []struct {
 		name       string
 		res        definitionv1alpha1.Resource
@@ -161,6 +162,7 @@ func TestTheDeprecatedMappingFieldIsReadToo(t *testing.T) {
 // TestTheConditionNamesTheKindTheParamAndTheWayOut. A warning an operator cannot act on is noise,
 // and this one lands in a channel a consumer reads across every RestDefinition.
 func TestTheConditionNamesTheKindTheParamAndTheWayOut(t *testing.T) {
+	t.Attr("okf-feature", "existence-answerable")
 	c := existenceUnanswerableCondition("GitPush", "pushId", "status.pushId")
 
 	if c.Type == rtv1.TypeSynced {

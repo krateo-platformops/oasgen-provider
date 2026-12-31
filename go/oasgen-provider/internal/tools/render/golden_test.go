@@ -38,6 +38,7 @@ var updateGolden = flag.Bool("update-golden", false, "rewrite the golden file fr
 // The diff is the point. A golden file whose updates are not read is just a slower way of changing
 // behaviour silently.
 func TestCRDsMatchGolden(t *testing.T) {
+	t.Attr("okf-feature", "rest-api-to-crd")
 	const golden = "testdata/github-repo.crds.json"
 
 	rdYAML, err := os.ReadFile("../../../../../examples/github-repo/restdefinition.yaml")

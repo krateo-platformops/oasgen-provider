@@ -135,6 +135,7 @@ func TestAKindDeclaringNoUpdateVerbStaysUpdateNotDeclaredPastTheDriftLatch(t *te
 // at maxDriftRepeats, report Ready=False/DriftNotConverging, and keep its bookkeeping. If the skip were
 // unconditional the subject above would still pass; only this fails.
 func TestControlTheSameDriftWithUpdateDeclaredStillLatchesAndReportsDriftNotConverging(t *testing.T) {
+	t.Attr("okf-feature", "unfixable-drift")
 	p := driftingProbe(t, "get", "create", "update", "delete")
 	var hist readyHistory
 	run := runController(t, p, func(r *dvRun) bool {

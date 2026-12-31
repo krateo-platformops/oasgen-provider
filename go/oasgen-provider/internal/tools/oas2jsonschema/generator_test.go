@@ -665,6 +665,7 @@ func TestGenerateSpecSchema(t *testing.T) {
 }
 
 func TestGenerateStatusSchema(t *testing.T) {
+	t.Attr("okf-feature", "status-fields")
 
 	t.Run("should generate a status schema from the get action response", func(t *testing.T) {
 		// Arrange

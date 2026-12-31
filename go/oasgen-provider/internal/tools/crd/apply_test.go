@@ -131,6 +131,7 @@ func TestApplyOrUpdateCRD_InPlaceBreaking(t *testing.T) {
 }
 
 func TestApplyOrUpdateCRD_AppendNewVersion(t *testing.T) {
+	t.Attr("okf-feature", "api-versions")
 	// live: single version v1-0-0 (served+storage), no vacuum yet.
 	live := genCRD("g", "K", "widgets", "v1-0-0", "A")
 	cli := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(live).Build()

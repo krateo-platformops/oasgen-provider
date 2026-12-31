@@ -38,6 +38,7 @@ func TestNormalizeResponseBody_PerFieldJQ(t *testing.T) {
 }
 
 func TestNormalizeResponseBody_DocumentResponseTransform(t *testing.T) {
+	t.Attr("okf-feature", "jq-transforms")
 	// Whole-body normalizer (branchprotection-style): unwrap {enabled}, strip server-only field, and map
 	// app_id null->-1 across an array — the plugin-killer path.
 	body := map[string]interface{}{
@@ -130,6 +131,7 @@ func TestNormalizeResponseBody_TwoPhaseLiftOrdering(t *testing.T) {
 }
 
 func TestNormalizeResponseBody_DefaultIfAbsent(t *testing.T) {
+	t.Attr("okf-feature", "field-mapping")
 	// The API omits allPipelines when authorized:false; inject the default so the observed body carries it
 	// and the drift compare against a spec that sets it converges (Azure DevOps case).
 	verbs := getVerb(getter.FieldMappingItem{
@@ -164,6 +166,7 @@ func TestNormalizeResponseBody_DefaultIfAbsent_Scalar(t *testing.T) {
 // landed the field was parsed, validated and materialized, then never run — the request went out as if it
 // were absent.
 func TestApplyRequestTransform(t *testing.T) {
+	t.Attr("okf-feature", "jq-transforms")
 	ctx := context.Background()
 
 	t.Run("rewrites the assembled body", func(t *testing.T) {

@@ -489,6 +489,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestController(t *testing.T) {
+	t.Attr("okf-feature", "resource-lifecycle")
 	var handler controller.ExternalClient
 	var cli dynamic.Interface
 	f := features.New("Setup").

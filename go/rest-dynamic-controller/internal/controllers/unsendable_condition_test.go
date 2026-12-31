@@ -135,6 +135,7 @@ func conditionOfType(mg *unstructured.Unstructured, typ string) (metav1.Conditio
 
 // ARM 1: the update schema omits `properties`. The report fires and names it, with N of M.
 func TestUnsendableFiresForATopLevelObjectTheUpdateSchemaOmits(t *testing.T) {
+	t.Attr("okf-feature", "unfixable-drift")
 	ci := unsendableCallInfo(t, unsendableDocOmitting, nil)
 	mg := pruneMG(unsendableSpec())
 	h, _ := latchedHandler(t, mg)

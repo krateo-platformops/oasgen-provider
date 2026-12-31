@@ -206,6 +206,7 @@ func TestANestedIdentifierIsResolvedThroughItsPath(t *testing.T) {
 // The wiring arm: every assertion above calls the method directly, so all of them would pass if Generate
 // never called it.
 func TestTheMatchabilityWarningReachesGenerationWarnings(t *testing.T) {
+	t.Attr("okf-feature", "schema-warnings")
 	resourceConfig := &ResourceConfig{
 		Identifiers: []string{"uuid", "name"},
 		Verbs: []Verb{

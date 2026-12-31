@@ -161,6 +161,7 @@ func TestRemoveExcludedSpecFields(t *testing.T) {
 }
 
 func TestRemoveConfiguredFields(t *testing.T) {
+	t.Attr("okf-feature", "configuration-fields")
 	baseSchema := func() *Schema {
 		return &Schema{
 			Type: []string{"object"},

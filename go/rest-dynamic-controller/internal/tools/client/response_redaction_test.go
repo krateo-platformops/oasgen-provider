@@ -42,6 +42,7 @@ func echoServer(t *testing.T, body string, hdr map[string]string) *httptest.Serv
 // did not cover: the defect was found in dumpResponseWithPrettyJSON, and httputil.DumpResponse leaked
 // identically, so a fix to one would have looked complete.
 func TestTheResponseBodyIsRedactedOnBothDumpPaths(t *testing.T) {
+	t.Attr("okf-feature", "log-redaction")
 	for _, pretty := range []bool{false, true} {
 		t.Run(fmt.Sprintf("PrettyJSON=%v", pretty), func(t *testing.T) {
 			srv := echoServer(t, `{"id":"c1","secret":"hunter2"}`, nil)
@@ -80,6 +81,7 @@ func TestTheResponseBodyIsRedactedOnBothDumpPaths(t *testing.T) {
 // because it never ran on the response path a credential header came back untouched. Not in the original
 // report -- the same single omission causes it.
 func TestResponseHeadersAreRedacted(t *testing.T) {
+	t.Attr("okf-feature", "log-redaction")
 	for _, pretty := range []bool{false, true} {
 		t.Run(fmt.Sprintf("PrettyJSON=%v", pretty), func(t *testing.T) {
 			srv := echoServer(t, `{"ok":true}`, map[string]string{"X-Api-Key": "leaked-key-value"})
@@ -327,6 +329,7 @@ func errorServer(t *testing.T, body string) *httptest.Server {
 // every failed call, with no krateo.io/connector-verbose required -- so it was the wider of the two leaks
 // even though its content is narrower than a full dump.
 func TestTheVendorErrorSnippetIsRedacted(t *testing.T) {
+	t.Attr("okf-feature", "log-redaction")
 	srv := errorServer(t, `{"error":"invalid value for 'secret': hunter2 is too short"}`)
 
 	doc, err := libopenapi.NewDocument([]byte(findByCollectionSpec))

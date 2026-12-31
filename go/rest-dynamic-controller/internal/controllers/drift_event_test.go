@@ -33,6 +33,7 @@ func observeN(t *testing.T, h *handler, mg *unstructured.Unstructured, n int) {
 
 // THE CADENCE AND THE REASON: 11 observes (5 to latch, 6 latched) emit ONE event.
 func TestDriftLatchEmitsOneEventNotOnePerObserve(t *testing.T) {
+	t.Attr("okf-feature", "unfixable-drift")
 	mg := driftMG(1, nil)
 	h, evs := driftEventHandler(t, mg)
 

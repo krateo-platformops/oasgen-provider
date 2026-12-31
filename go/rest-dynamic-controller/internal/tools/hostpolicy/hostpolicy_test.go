@@ -25,6 +25,7 @@ func mustURL(t *testing.T, raw string) *url.URL {
 // "configuration error": requiring the value would turn every single-host provider into a config error on
 // upgrade for a capability it does not use.
 func TestEmptyAllowlistPermitsTheDocumentsHostAndNothingElse(t *testing.T) {
+	t.Attr("okf-feature", "endpoint-policy")
 	p, _, err := Parse(nil, []string{"https://api.github.com"}, false)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -52,6 +53,7 @@ func TestNilAndZeroPolicyRefuse(t *testing.T) {
 }
 
 func TestMatching(t *testing.T) {
+	t.Attr("okf-feature", "endpoint-policy")
 	cases := []struct {
 		name      string
 		allowlist []string
@@ -153,6 +155,7 @@ func TestARelocatedHostIsRefusedWhateverProducedIt(t *testing.T) {
 // the channel that needs NO CR write at all, and the one a URL-validation design cannot close, because
 // the redirect target is never parsed by our own code.
 func TestARedirectToAnUnpermittedHostIsRefused(t *testing.T) {
+	t.Attr("okf-feature", "endpoint-policy")
 	var attackerHits int32
 	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&attackerHits, 1)
@@ -243,6 +246,7 @@ func TestDenyIP(t *testing.T) {
 // Even with allowAnyHost, the dial-time denies still apply -- otherwise "allow any host" would hand the
 // credential to the cloud-metadata endpoint.
 func TestAllowAnyHostStillCannotReachLinkLocal(t *testing.T) {
+	t.Attr("okf-feature", "endpoint-policy")
 	if err := denyIP(mustIP(t, "169.254.169.254")); err == nil {
 		t.Error("link-local must be denied at the dial regardless of the host list")
 	}

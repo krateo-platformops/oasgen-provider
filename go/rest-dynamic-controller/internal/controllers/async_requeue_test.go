@@ -35,6 +35,7 @@ func TestAsyncOperationInFlight(t *testing.T) {
 }
 
 func TestPollAsyncOnce(t *testing.T) {
+	t.Attr("okf-feature", "async-operations")
 	// A clientInfo with no get verb: pollAsyncOnce falls back to binding only {operationId}, which is all the
 	// mock needs to answer. This exercises the classify-from-status path without a full builder setup.
 	clientInfo := &getter.Info{Resource: getter.Resource{VerbsDescription: []getter.VerbsDescription{}}}

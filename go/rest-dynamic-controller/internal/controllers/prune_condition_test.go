@@ -78,6 +78,7 @@ func bodyConfig(t *testing.T, conf *restclient.RequestConfiguration) map[string]
 // BACKWARD COMPATIBILITY: an absent pruneUpdateBody prunes exactly as before the field existed. This arm
 // asserts only on the body, so it is meaningful against the code that predates the field.
 func TestAbsentPruneUpdateBodyStillPrunes(t *testing.T) {
+	t.Attr("okf-feature", "update-body-pruning")
 	ci := pruneCallInfoWith(t, nil)
 	conf := confFor(t, ci, pruneMG(specLeavesOnly))
 	cfg := bodyConfig(t, conf)
@@ -86,6 +87,7 @@ func TestAbsentPruneUpdateBodyStillPrunes(t *testing.T) {
 }
 
 func TestConditionNamesThePrunedPathWithItsDenominator(t *testing.T) {
+	t.Attr("okf-feature", "update-body-pruning")
 	ci := pruneCallInfoWith(t, nil)
 	mg := pruneMG(specLeavesOnly)
 	h, _ := latchedHandler(t, mg)
@@ -135,6 +137,7 @@ func TestConditionIsNeverCleanWhenNothingWasInspected(t *testing.T) {
 }
 
 func TestOptOutSendsTheFullBodyAndSaysThePruneIsOff(t *testing.T) {
+	t.Attr("okf-feature", "update-body-pruning")
 	ci := pruneCallInfoWith(t, boolPtr(false))
 	mg := pruneMG(specLeavesOnly)
 	h, _ := latchedHandler(t, mg)

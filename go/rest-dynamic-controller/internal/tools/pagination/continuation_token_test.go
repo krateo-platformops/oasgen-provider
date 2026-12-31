@@ -10,6 +10,7 @@ import (
 )
 
 func TestContinuationTokenPaginator(t *testing.T) {
+	t.Attr("okf-feature", "pagination")
 	t.Run("Init", func(t *testing.T) {
 		// Pre-set values to check they get reset
 		p := &continuationTokenPaginator{

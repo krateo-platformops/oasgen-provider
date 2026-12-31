@@ -73,6 +73,7 @@ func errorsOf(resp Response) []Problem {
 }
 
 func TestHealthz(t *testing.T) {
+	t.Attr("okf-feature", "preview")
 	rec := httptest.NewRecorder()
 	New(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -107,6 +108,7 @@ func TestRender_ListsAreNeverNull(t *testing.T) {
 }
 
 func TestRender_MissingDocumentNamesTheOASPath(t *testing.T) {
+	t.Attr("okf-feature", "preview")
 	resp := decode(t, post(t, New(nil), map[string]any{
 		"restDefinitions": []any{restDefinition("gh-repo", "Repo")},
 		"oas":             map[string]string{"configmap://gh-system/repo/other.yaml": repoDoc(t)},
@@ -153,6 +155,7 @@ func TestRender_AsyncPollPathIsAFieldError(t *testing.T) {
 // ValidateSchemas findings are warnings: the controller logs them and applies anyway, so render still
 // returns the CRD. A get path the document lacks makes the create-vs-get comparison fail.
 func TestRender_ValidateSchemasFindingsAreWarnings(t *testing.T) {
+	t.Attr("okf-feature", "preview")
 	create := map[string]any{"action": "create", "method": "POST", "path": "/orgs/{org}/repos"}
 	get := map[string]any{"action": "get", "method": "GET", "path": "/not/in/the/document"}
 	resp := decode(t, post(t, New(nil), map[string]any{
@@ -185,6 +188,7 @@ func TestRender_TwoRestDefinitionsOneCRDIsRefused(t *testing.T) {
 }
 
 func TestRender_OneBadRestDefinitionDoesNotSinkTheBatch(t *testing.T) {
+	t.Attr("okf-feature", "preview")
 	resp := decode(t, post(t, New(nil), map[string]any{
 		"restDefinitions": []any{map[string]any{"kind": "ConfigMap"}, restDefinition("gh-repo", "Repo")},
 		"oas":             map[string]string{oasPath: repoDoc(t)},
@@ -210,6 +214,7 @@ func noStatusRender(t *testing.T) Response {
 }
 
 func TestRender_EveryProblemCarriesACode(t *testing.T) {
+	t.Attr("okf-feature", "preview")
 	get := map[string]any{"action": "get", "method": "GET", "path": "/not/in/the/document"}
 	create := map[string]any{"action": "create", "method": "POST", "path": "/orgs/{org}/repos"}
 	cases := map[string]map[string]any{

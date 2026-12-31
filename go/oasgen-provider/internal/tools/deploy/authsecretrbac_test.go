@@ -61,6 +61,7 @@ func secretRef(ns, name, key string) map[string]interface{} {
 }
 
 func TestCollectAuthSecretRefs_AcrossInstancesAndNamespaces(t *testing.T) {
+	t.Attr("okf-feature", "secret-rbac")
 	s := newConfigScheme(t)
 	tokenRef := secretRef("ns2", "gh-token", "token")
 	userRef := secretRef("ns1", "gh-creds", "username")
@@ -118,6 +119,7 @@ func rbacScheme(t *testing.T) *runtime.Scheme {
 }
 
 func TestSyncAuthSecretRBAC_ProvisionsPerNamespace(t *testing.T) {
+	t.Attr("okf-feature", "secret-rbac")
 	kube := fake.NewClientBuilder().WithScheme(rbacScheme(t)).Build()
 	sa := types.NamespacedName{Namespace: "rdc-system", Name: "rdc"}
 
@@ -150,6 +152,7 @@ func TestSyncAuthSecretRBAC_ProvisionsPerNamespace(t *testing.T) {
 }
 
 func TestSyncAuthSecretRBAC_RemovesStaleNamespaces(t *testing.T) {
+	t.Attr("okf-feature", "secret-rbac")
 	kube := fake.NewClientBuilder().WithScheme(rbacScheme(t)).Build()
 	sa := types.NamespacedName{Namespace: "rdc-system", Name: "rdc"}
 	roleName := "widgets-v1alpha1-authsecrets"
@@ -181,6 +184,7 @@ func TestSyncAuthSecretRBAC_RemovesStaleNamespaces(t *testing.T) {
 }
 
 func TestDeleteAllAuthSecretRBAC(t *testing.T) {
+	t.Attr("okf-feature", "secret-rbac")
 	kube := fake.NewClientBuilder().WithScheme(rbacScheme(t)).Build()
 	sa := types.NamespacedName{Namespace: "rdc-system", Name: "rdc"}
 	roleName := "widgets-v1alpha1-authsecrets"

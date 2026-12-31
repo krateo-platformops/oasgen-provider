@@ -33,6 +33,7 @@ import (
 // fetches the document through filegetter exactly as it does in a cluster. The render side gets the same
 // bytes inline under the same oasPath key.
 func TestRenderMatchesControllerCreate(t *testing.T) {
+	t.Attr("okf-feature", "rest-api-to-crd")
 	ctx := context.Background()
 
 	rdYAML, err := os.ReadFile("../../../../../examples/github-repo/restdefinition.yaml")

@@ -73,6 +73,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestDeploy(t *testing.T) {
+	t.Attr("okf-feature", "rest-api-to-crd")
 	os.Setenv("DEBUG", "1")
 
 	f := features.New("Setup").

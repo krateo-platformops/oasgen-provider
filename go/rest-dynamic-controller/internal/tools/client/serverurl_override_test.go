@@ -85,6 +85,7 @@ func buildWithServerURL(t *testing.T, doc, serverURL string, cfg hostpolicy.Conf
 }
 
 func TestServerURLReplacesTheDocumentsServerIncludingItsPath(t *testing.T) {
+	t.Attr("okf-feature", "server-url")
 	u, err := buildWithServerURL(t, serverURLTestDoc, "https://ghe.corp.example.com/api/v3", hostpolicy.Config{})
 	require.NoError(t, err)
 
@@ -95,6 +96,7 @@ func TestServerURLReplacesTheDocumentsServerIncludingItsPath(t *testing.T) {
 }
 
 func TestServerURLToleratesATrailingSlash(t *testing.T) {
+	t.Attr("okf-feature", "server-url")
 	u, err := buildWithServerURL(t, serverURLTestDoc, "https://ghe.corp.example.com/api/v3/", hostpolicy.Config{})
 	require.NoError(t, err)
 	assert.Equal(t, "https://ghe.corp.example.com/api/v3/", u.Server)
@@ -175,6 +177,7 @@ func TestAPathCarryingServerURLIsNotRefusedAsAnOperatorEntry(t *testing.T) {
 // documents, so either would ship unexercised. Silently picking one sends requests to a host the
 // operator did not name, which is what spec.serverURL exists to prevent.
 func TestServerURLIsRefusedWhenAnOperationDeclaresItsOwnServers(t *testing.T) {
+	t.Attr("okf-feature", "server-url")
 	_, err := buildWithServerURL(t, serverURLTestDocPerOperation, "https://ghe.corp.example.com/api/v3", hostpolicy.Config{})
 	require.Error(t, err, "a document with a per-operation servers[0] and a spec.serverURL is ambiguous and must be refused")
 
@@ -195,6 +198,7 @@ func TestServerURLIsRefusedWhenAnOperationDeclaresItsOwnServers(t *testing.T) {
 }
 
 func TestWithoutServerURLTheDocumentsOwnServerStands(t *testing.T) {
+	t.Attr("okf-feature", "server-url")
 	u, err := buildWithServerURL(t, serverURLTestDoc, "", hostpolicy.Config{})
 	require.NoError(t, err)
 	assert.Equal(t, "https://api.github.com", u.Server,
@@ -207,6 +211,7 @@ func TestWithoutServerURLTheDocumentsOwnServerStands(t *testing.T) {
 // would still be right while the POLICY silently kept the vendor's host -- the strictly worse failure,
 // because it reads as working.
 func TestTheOverrideReachesThePolicyAndNotOnlyTheServerField(t *testing.T) {
+	t.Attr("okf-feature", "server-url")
 	u, err := buildWithServerURL(t, serverURLTestDoc, "https://ghe.corp.example.com/api/v3", hostpolicy.Config{})
 	require.NoError(t, err)
 

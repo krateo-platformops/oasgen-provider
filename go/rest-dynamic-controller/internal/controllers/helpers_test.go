@@ -10,6 +10,7 @@ import (
 )
 
 func TestIsCRUpdated(t *testing.T) {
+	t.Attr("okf-feature", "drift-comparison")
 	tests := []struct {
 		name         string
 		mg           *unstructured.Unstructured
@@ -275,6 +276,7 @@ func TestIsCRUpdated(t *testing.T) {
 }
 
 func TestPopulateStatusFields(t *testing.T) {
+	t.Attr("okf-feature", "status-fields")
 	tests := []struct {
 		name       string
 		clientInfo *getter.Info
@@ -910,6 +912,7 @@ func TestPopulateStatusFields(t *testing.T) {
 }
 
 func TestClearCRStatusFields(t *testing.T) {
+	t.Attr("okf-feature", "status-fields")
 	tests := []struct {
 		name     string
 		mg       *unstructured.Unstructured

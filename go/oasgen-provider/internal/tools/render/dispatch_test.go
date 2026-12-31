@@ -69,6 +69,7 @@ func TestValidateDispatchCorrelationAcceptsADeclaredCollection(t *testing.T) {
 // The failure this prevents is the expensive one: with no collection to look the token up in, Observe
 // can never report the invocation as existing, so the dispatch fires again on every single reconcile.
 func TestValidateDispatchCorrelationRefusesAnUndeclaredCollectionPath(t *testing.T) {
+	t.Attr("okf-feature", "dispatch")
 	err := validateDispatchCorrelation(dispatchCR("/repos/{owner}/{repo}/actions/run", "GET", "inputs.correlationId"), dispatchDocs())
 
 	require.Error(t, err)

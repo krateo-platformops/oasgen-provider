@@ -26,6 +26,7 @@ func keyed(path string, keys ...string) *Comparer {
 // identical data still is. The second half is what makes the first half mean anything -- otherwise a
 // comparison that returned equal for everything would pass.
 func TestReorderedObjectsAreEqualOnlyWhenTheKeysAreDeclared(t *testing.T) {
+	t.Attr("okf-feature", "array-and-map-comparison")
 	mg := map[string]interface{}{"rules": []interface{}{
 		obj("name", "alpha", "action", "allow"),
 		obj("name", "beta", "action", "deny"),
@@ -51,6 +52,7 @@ func TestReorderedObjectsAreEqualOnlyWhenTheKeysAreDeclared(t *testing.T) {
 // by its KEYS -- which is the point of matching by key, since an index is meaningless in an array
 // whose order is arbitrary.
 func TestADifferenceInsideAMatchedElementIsReportedWithItsKeys(t *testing.T) {
+	t.Attr("okf-feature", "array-and-map-comparison")
 	mg := map[string]interface{}{"rules": []interface{}{
 		obj("name", "alpha", "action", "allow"),
 		obj("name", "beta", "action", "deny"),

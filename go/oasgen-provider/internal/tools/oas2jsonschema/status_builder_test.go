@@ -10,6 +10,7 @@ import (
 )
 
 func TestComposeStatusSchema(t *testing.T) {
+	t.Attr("okf-feature", "status-fields")
 	// Arrange: Define a complex, nested response schema to test against.
 	responseSchema := &Schema{
 		Type: []string{"object"},

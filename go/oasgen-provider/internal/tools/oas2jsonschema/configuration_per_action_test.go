@@ -84,6 +84,7 @@ func keysOf(m map[string]any) []string {
 // defaulting to "1" — against an endpoint that requires "1.1". Nothing refused the resulting Configuration:
 // the field was not marked required, so omitting it was admitted, and the wrong version went on the wire.
 func TestConfigurationFieldTakesEachActionsOwnDocument(t *testing.T) {
+	t.Attr("okf-feature", "configuration-fields")
 	raw, err := apiVersionGenerator().BuildConfigurationSchema()
 	require.NoError(t, err)
 	require.NotNil(t, raw)

@@ -84,6 +84,7 @@ func TestSchemaWarningsSurviveTheStatusSnapshot(t *testing.T) {
 // These warnings are deliberately non-fatal. Nothing about carrying them may touch readiness, because
 // failing a working install over a declaration that names a missing field is worse than the warning.
 func TestSchemaWarningsDoNotTouchReadiness(t *testing.T) {
+	t.Attr("okf-feature", "schema-warnings")
 	cr := &definitionv1alpha1.RestDefinition{}
 	before := cr.Status.ConditionedStatus.DeepCopy()
 
@@ -97,6 +98,7 @@ func TestSchemaWarningsDoNotTouchReadiness(t *testing.T) {
 // Issue 1258: a coded warning's field path must reach status.schemaWarnings, not only the structured
 // channel. One renderer serves status, the Event and the log, so each channel gets its own assertion.
 func TestRenderWarningsCarriesTheFieldPath(t *testing.T) {
+	t.Attr("okf-feature", "schema-warnings")
 	inner := errors.New(`spec fields "x" are not sendable`)
 	got := renderWarnings([]error{
 		oas2jsonschema.WithCodeAt(oas2jsonschema.CodeSpecFieldNotSendableByUpdate, "spec.resource.verbsDescription[2]", inner),

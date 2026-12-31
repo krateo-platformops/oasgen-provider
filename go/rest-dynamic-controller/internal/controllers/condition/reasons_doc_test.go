@@ -21,6 +21,7 @@ import (
 // "DigestFieldAbsent" -- so a check written against Go names would pass while the documented strings
 // were wrong, which is the only thing the consumer's parser actually reads.
 func TestEveryReasonAppearsInTheDoc(t *testing.T) {
+	t.Attr("okf-feature", "condition-reasons")
 	// EVERY reason this package defines, by wire value. Adding a constant above without adding it
 	// here makes this list stale rather than the test wrong, which is why the count is asserted too.
 	wire := []string{

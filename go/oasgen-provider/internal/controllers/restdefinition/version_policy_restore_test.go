@@ -47,6 +47,7 @@ func policyAPIServed(ctx context.Context, kube client.Client) bool {
 // the call actually RESTORES a policy against a real apiserver, which is the user-facing claim: before
 // this fix, deleting the policy left it deleted until somebody edited the OAS or the resource spec.
 func TestVersionPolicyIsRestoredAfterDeletion(t *testing.T) {
+	t.Attr("okf-feature", "api-versions")
 	name := policy.PolicyName(restoreTestGroup)
 
 	f := features.New("version policy is restored after deletion").

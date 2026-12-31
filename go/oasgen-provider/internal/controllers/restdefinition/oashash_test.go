@@ -14,6 +14,7 @@ import (
 // TestOASContentDigest guards the content hash used for OAS drift detection: it must be deterministic for
 // identical bytes and change for different bytes (otherwise an edited OAS would never be seen as drift).
 func TestOASContentDigest(t *testing.T) {
+	t.Attr("okf-feature", "openapi-sources")
 	a := oasContentDigest([]byte("openapi: 3.0.0\n"))
 	b := oasContentDigest([]byte("openapi: 3.0.0\n"))
 	c := oasContentDigest([]byte("openapi: 3.1.0\n"))
@@ -33,6 +34,7 @@ func TestOASContentDigest(t *testing.T) {
 // to the OAS ConfigMap (with oasPath unchanged) must change the resolved OAS content hash, so Observe reports
 // drift. It exercises the real fetch path (configmap://) against a fake client, then mutates the ConfigMap.
 func TestFetchOASBytes_ConfigMapDriftDetection(t *testing.T) {
+	t.Attr("okf-feature", "openapi-sources")
 	ctx := context.Background()
 
 	scheme := runtime.NewScheme()

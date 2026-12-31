@@ -105,6 +105,7 @@ func TestDriveAsync_DeleteSkipsPostGet(t *testing.T) {
 // TestDriveAsync_HeaderHandleEmptyBody proves the canonical 202-Accepted async shape works: an operation
 // handle read from a response header (Operation-Location) with no body at all, refined by jq to an id.
 func TestDriveAsync_HeaderHandleEmptyBody(t *testing.T) {
+	t.Attr("okf-feature", "async-operations")
 	cli := &mockAsyncClient{pollBodies: []map[string]interface{}{{"status": "succeeded"}}}
 	headers := http.Header{}
 	headers.Set("Operation-Location", "https://dev.azure.com/org/_apis/operations/op-hdr?api-version=7.0")
@@ -157,6 +158,7 @@ func asyncCfg(postGet bool) *getter.AsyncConfig {
 }
 
 func TestDriveAsync_PollsToTerminalSuccess(t *testing.T) {
+	t.Attr("okf-feature", "async-operations")
 	cli := &mockAsyncClient{pollBodies: []map[string]interface{}{{"status": "succeeded"}}}
 	trigger := restclient.Response{ResponseBody: map[string]interface{}{"id": "op-123", "status": "queued"}}
 	triggerReq := &restclient.RequestConfiguration{Parameters: map[string]string{"organization": "acme"}}
@@ -169,6 +171,7 @@ func TestDriveAsync_PollsToTerminalSuccess(t *testing.T) {
 }
 
 func TestDriveAsync_TerminalFailure(t *testing.T) {
+	t.Attr("okf-feature", "async-operations")
 	cli := &mockAsyncClient{pollBodies: []map[string]interface{}{{"status": "failed"}}}
 	trigger := restclient.Response{ResponseBody: map[string]interface{}{"id": "op-9"}}
 

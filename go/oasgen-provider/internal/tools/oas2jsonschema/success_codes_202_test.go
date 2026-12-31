@@ -23,6 +23,7 @@ import (
 // Their document was correct -- Nova's POST /servers genuinely returns 202 Accepted -- so the fix had to
 // be here rather than in the OAS.
 func TestAVerbsSuccessCodesWidenTheGeneratorsSet(t *testing.T) {
+	t.Attr("okf-feature", "status-code-mapping")
 	created := &Schema{Type: []string{"object"}, Properties: []Property{
 		{Name: "id", Schema: &Schema{Type: []string{"string"}}},
 	}}

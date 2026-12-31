@@ -556,6 +556,7 @@ components:
 `
 
 func TestUnstructuredClient_UpdatableBodyPaths(t *testing.T) {
+	t.Attr("okf-feature", "drift-comparison")
 	doc, err := libopenapi.NewDocument([]byte(updatableBodySpec))
 	if err != nil {
 		t.Fatalf("NewDocument() error = %v", err)

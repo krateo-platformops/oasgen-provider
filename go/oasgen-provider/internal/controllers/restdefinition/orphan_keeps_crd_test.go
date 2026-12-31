@@ -33,6 +33,7 @@ func orphanAnnotated(kv map[string]string) metav1.Object {
 // did nothing and nothing said so. The generated CRD was dropped -- though #125's live-instance guard
 // means a kind with CRs was refused rather than destroyed.
 func TestOrphanDecidesTheCRDUninstall(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	cases := []struct {
 		name            string
 		annotations     map[string]string

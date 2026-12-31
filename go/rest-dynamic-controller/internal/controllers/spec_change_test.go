@@ -195,6 +195,7 @@ var noUpdateKind = scKind{actions: []string{"get", "create", "delete"}, compareS
 
 // SUBJECT A: no update verb, spec edited after create.
 func TestSpecEditOnAKindWithNoUpdateVerbReportsSpecChangeNoUpdateVerb(t *testing.T) {
+	t.Attr("okf-feature", "unfixable-drift")
 	e := newSCEnv(t, noUpdateKind, map[string]interface{}{"name": "n", "retention": "30d"}, nil)
 	e.create()
 	e.observe()
@@ -221,6 +222,7 @@ func TestSpecEditOnAKindWithNoUpdateVerbReportsSpecChangeNoUpdateVerb(t *testing
 
 // SUBJECT B: update declared, but the edited field is outside compareScope AND outside the update body.
 func TestSpecEditOutsideCompareScopeAndUpdateBodyReportsTheCompareScopeRemedy(t *testing.T) {
+	t.Attr("okf-feature", "unfixable-drift")
 	k := scKind{actions: []string{"get", "create", "update", "delete"}, compareScope: compareScopeIdentifiersAndStatus,
 		identifiers: []string{"name"}, updateBody: []string{"name"}}
 	e := newSCEnv(t, k, map[string]interface{}{"name": "n", "retention": "30d"}, nil)

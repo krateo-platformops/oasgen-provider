@@ -88,6 +88,7 @@ func TestJQ_RealProxyCases(t *testing.T) {
 }
 
 func TestJQ_Sandbox_NoEnv(t *testing.T) {
+	t.Attr("okf-feature", "jq-transforms")
 	// WithEnvironLoader(nil) must make the environment appear empty.
 	out, err := run(t, "env | length", nil)
 	require.NoError(t, err)
@@ -105,6 +106,7 @@ func TestJQ_OneInOneOut(t *testing.T) {
 }
 
 func TestJQ_OutputSizeCapped(t *testing.T) {
+	t.Attr("okf-feature", "jq-transforms")
 	// A program emitting a value larger than the output cap is rejected instead of propagating downstream.
 	_, err := run(t, `"x" * 5000000`, nil) // ~5 MiB string > 4 MiB cap
 	require.Error(t, err)
@@ -146,6 +148,7 @@ func TestJQ_DeniedClockBuiltins(t *testing.T) {
 }
 
 func TestJQ_TimeoutAbortsPathologicalProgram(t *testing.T) {
+	t.Attr("okf-feature", "jq-transforms")
 	p, err := Compile("until(false; .)")
 	require.NoError(t, err)
 	// A caller deadline earlier than DefaultTimeout wins, so the infinite loop is aborted promptly.

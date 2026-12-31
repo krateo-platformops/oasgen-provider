@@ -59,6 +59,7 @@ func TestTheDigestSeparatesSetsThatConcatenateIdentically(t *testing.T) {
 }
 
 func TestTheDigestRespondsToEveryInput(t *testing.T) {
+	t.Attr("okf-feature", "secret-values")
 	base := []string{"k1\x00ns1/s1\x00key1\x00rv100\x00present"}
 	d := resolverDigest(testDigestKeyID, base)
 

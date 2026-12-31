@@ -24,6 +24,7 @@ func fastAfter(t *testing.T) {
 }
 
 func TestExtractOperationHandle(t *testing.T) {
+	t.Attr("okf-feature", "async-operations")
 	t.Run("body string handle", func(t *testing.T) {
 		body := map[string]interface{}{"id": "op-123", "status": "queued"}
 		h, err := ExtractOperationHandle(context.Background(), body, nil, getter.OperationRef{In: "body", Path: "id"})
@@ -130,6 +131,7 @@ func TestClassifyStatus(t *testing.T) {
 }
 
 func TestPollUntilTerminal(t *testing.T) {
+	t.Attr("okf-feature", "async-operations")
 	fastAfter(t)
 	cfg := getter.PollConfig{SuccessValues: []string{"succeeded"}, FailureValues: []string{"failed", "cancelled"}, MaxAttempts: 5}
 

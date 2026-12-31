@@ -55,6 +55,7 @@ func labelOf(t *testing.T, e *external, name string) string {
 // The migration this exists for: instances written before the oas-version policy existed carry no label,
 // and under an exact watch selector they would match nothing and be reconciled by nobody.
 func TestBackfillStampsInstancesThatPredateThePolicy(t *testing.T) {
+	t.Attr("okf-feature", "api-versions")
 	e := backfillExternal(t, pr("old-one", nil), pr("old-two", map[string]string{"unrelated": "x"}))
 
 	require.NoError(t, e.backfillVersionLabel(context.Background(), backfillGVK, "v1-0-27"))
@@ -73,6 +74,7 @@ func TestBackfillStampsInstancesThatPredateThePolicy(t *testing.T) {
 // instance onto another version, which is a deliberate act -- core-provider gates the equivalent behind
 // upgradePolicy -- and must never happen as a side effect of a backfill.
 func TestBackfillNeverMovesAnExistingVersion(t *testing.T) {
+	t.Attr("okf-feature", "api-versions")
 	e := backfillExternal(t, pr("already", map[string]string{generation.VersionLabel: "v1-0-26"}))
 
 	require.NoError(t, e.backfillVersionLabel(context.Background(), backfillGVK, "v1-0-27"))

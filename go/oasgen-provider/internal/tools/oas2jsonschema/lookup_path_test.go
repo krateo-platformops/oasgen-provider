@@ -24,6 +24,7 @@ func lookupGenerator(docs *DocumentSet, lookups ...DependentLookup) *OASSchemaGe
 // document, /repos ONLY in the default, so a check that read the wrong document answers wrongly rather than
 // agreeing by accident. A bad path is a WARNING (loud at runtime), not a refusal; see ValidateLookupPaths.
 func TestValidateLookupPaths(t *testing.T) {
+	t.Attr("okf-feature", "dependent-lookups")
 	def := lookupDoc("/repos", "get")
 	override := lookupDoc("/branches", "get")
 	overrideSet := func() *DocumentSet {

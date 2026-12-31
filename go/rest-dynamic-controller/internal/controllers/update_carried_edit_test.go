@@ -196,6 +196,7 @@ func TestAnEditToAFieldTheUpdateCannotCarryProducesNoVendorWrite(t *testing.T) {
 
 // CONTROL. An edit to an in-scope, carried field still writes exactly once, carrying the new value.
 func TestAnEditToAnInScopeCarriedFieldStillWritesExactlyOnce(t *testing.T) {
+	t.Attr("okf-feature", "drift-comparison")
 	e := newCarriedEditEnv(t, compareScopeIdentifiersAndStatus, baseSpec())
 	e.edit("name", "renamed")
 	e.update()

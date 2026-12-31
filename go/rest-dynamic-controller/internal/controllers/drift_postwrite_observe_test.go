@@ -116,6 +116,7 @@ func TestAConfirmationPassLeavesTheDriftBookkeepingUntouched(t *testing.T) {
 // CONTROL 3, load-bearing: the SAME drift on a scheduled (unmarked) Observe still increments, and at 5
 // still latches. If it were broken the test above would still pass and the latch would never fire.
 func TestControlAScheduledObserveStillCountsAndLatchesAtFive(t *testing.T) {
+	t.Attr("okf-feature", "unfixable-drift")
 	h, mg := confirmHandler(t, driftAnn("3"))
 
 	obs, err := h.observeDrift(context.Background(), mg, sizeDrift, logging.NewNopLogger())

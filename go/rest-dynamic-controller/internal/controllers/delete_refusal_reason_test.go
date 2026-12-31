@@ -27,6 +27,7 @@ import (
 // function needs a clientSet, a getter.Info and a live probe; the thing that regressed is whether
 // deleteErr survives into the message, and that is what is checked.
 func TestARefusedDeleteKeepsTheVendorsReason(t *testing.T) {
+	t.Attr("okf-feature", "resource-lifecycle")
 	vendor := &restclient.StatusError{
 		StatusCode: http.StatusConflict,
 		Inner:      fmt.Errorf(`invalid status code: 409: {"error":"Node 9f2c is in active state; deactivate it first"}`),

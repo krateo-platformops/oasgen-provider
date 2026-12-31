@@ -83,6 +83,7 @@ func TestCompareAny(t *testing.T) {
 }
 
 func TestCompareExisting(t *testing.T) {
+	t.Attr("okf-feature", "drift-comparison")
 	tests := []struct {
 		name        string
 		mg          map[string]interface{}

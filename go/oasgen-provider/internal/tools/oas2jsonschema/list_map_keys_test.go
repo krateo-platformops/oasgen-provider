@@ -96,6 +96,7 @@ func listKeysSpecProps(t *testing.T, spec string) map[string]any {
 // compares an array of objects by position -- and a vendor that stores one as a set returns it in an
 // arbitrary order, so the comparison reports drift no update can retire.
 func TestTheListSemanticsExtensionsReachTheGeneratedSpecFromBothVersions(t *testing.T) {
+	t.Attr("okf-feature", "array-and-map-comparison")
 	for _, tc := range []struct{ name, doc string }{
 		{"swagger 2.0", v2ListKeysDoc},
 		{"openapi 3", v3ListKeysDoc},

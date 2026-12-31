@@ -94,6 +94,7 @@ func collectItems(t *testing.T, body interface{}) []interface{} {
 // vendor's. A walk that stopped at page one would return 1 item and pass any test that only checked for
 // "some items".
 func TestCollectPaginatedJoinsEveryPage(t *testing.T) {
+	t.Attr("okf-feature", "pagination")
 	server := failOnPageServer(t, 3, 0, 0) // 3 pages, nothing fails
 	defer server.Close()
 	client := pagedClient(t, server.URL, "irrelevant")
@@ -296,6 +297,7 @@ func numericItemServer(t *testing.T, pages int) *httptest.Server {
 // here: a panicking test aborts the whole package run and reads as infrastructure trouble rather than as
 // this defect.
 func TestCollectPaginatedSurvivesIntegersInsideItems(t *testing.T) {
+	t.Attr("okf-feature", "pagination")
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("a vendor integer inside an item must not panic the controller, got panic: %v", r)

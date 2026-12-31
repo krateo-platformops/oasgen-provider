@@ -66,6 +66,7 @@ func arubaShapedVerbs() []Verb {
 // #108 exists for could not be generated at all, failing with "path not found in OpenAPI spec" for a
 // path that was present exactly where the verb said it was.
 func TestCreateBodyComesFromTheCreateVerbsOwnDocument(t *testing.T) {
+	t.Attr("okf-feature", "openapi-sources")
 	g := &OASSchemaGenerator{
 		generatorConfig: DefaultGeneratorConfig(),
 		docs:            arubaShapedSet(),
@@ -89,6 +90,7 @@ func TestCreateBodyComesFromTheCreateVerbsOwnDocument(t *testing.T) {
 // EVERY verb into one spec schema. Each verb must contribute from the document it named: the default
 // document has no create path, so the override's query parameter is reachable only through For().
 func TestParametersComeFromEachVerbsOwnDocument(t *testing.T) {
+	t.Attr("okf-feature", "openapi-sources")
 	g := &OASSchemaGenerator{
 		generatorConfig: DefaultGeneratorConfig(),
 		docs:            arubaShapedSet(),

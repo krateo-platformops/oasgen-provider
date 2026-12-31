@@ -88,6 +88,7 @@ func validationsSpec(t *testing.T, spec string) (props map[string]any, warnings 
 }
 
 func TestValidationsReachTheSpecFromBothDocumentVersionsAtBothSites(t *testing.T) {
+	t.Attr("okf-feature", "cel-rules")
 	for _, tc := range []struct{ name, doc string }{
 		{"swagger 2.0", v2ValidationsDoc},
 		{"openapi 3", v3ValidationsDoc},
@@ -137,6 +138,7 @@ paths:
 // Malformed entries are refused individually, each reported with its path and index; well-formed
 // neighbours are kept.
 func TestMalformedValidationEntriesAreRefusedPerEntryAndReported(t *testing.T) {
+	t.Attr("okf-feature", "cel-rules")
 	props, warnings := validationsSpec(t, `
 openapi: 3.0.3
 info: {title: things, version: "1.0.0"}

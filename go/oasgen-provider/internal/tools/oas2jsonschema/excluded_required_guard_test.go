@@ -18,6 +18,7 @@ import (
 // behaviour: the old code also left the field alone when the path did not match, and the old code also
 // produced a warning (a different one) in that case.
 func TestExcludingARequiredParameterIsRefusedAndTheFieldSurvives(t *testing.T) {
+	t.Attr("okf-feature", "spec-field-selection")
 	g := &OASSchemaGenerator{
 		generatorConfig: DefaultGeneratorConfig(),
 		resourceConfig:  &ResourceConfig{ExcludedSpecFields: []string{"projectId"}},
@@ -60,6 +61,7 @@ func TestExcludingARequiredParameterIsRefusedAndTheFieldSurvives(t *testing.T) {
 // A NON-required parameter, and an exclusion of a plain body field, must still be pruned. Otherwise the
 // guard has not protected a field from a mistake, it has broken `excludedSpecFields` for everyone.
 func TestExcludingANonRequiredFieldStillWorks(t *testing.T) {
+	t.Attr("okf-feature", "spec-field-selection")
 	cases := []struct {
 		name     string
 		required map[string]bool

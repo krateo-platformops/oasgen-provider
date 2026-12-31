@@ -22,6 +22,7 @@ func matches(t *testing.T, sel string, l map[string]string) bool {
 // Every served version runs its own controller, and every served endpoint returns every object, so the
 // apiVersion cannot separate them — the label does.
 func TestExactlyOneControllerClaimsEachLabelledInstance(t *testing.T) {
+	t.Attr("okf-feature", "api-versions")
 	versions := []string{"v1-0-26", "v1-0-27", "v1-0-28"}
 
 	for _, owner := range versions {

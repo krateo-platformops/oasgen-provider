@@ -277,6 +277,7 @@ var (
 
 // THE UPDATE HALF -- the one the issue was filed about twice.
 func TestAKindDeclaringNoUpdateVerbNeverHasUpdateCalled(t *testing.T) {
+	t.Attr("okf-feature", "resource-lifecycle")
 	p := probeFor(t, drifted, true, "get", "create", "delete") // NO update
 	run := runController(t, p, func(r *dvRun) bool {
 		c := condOf(r.cr(t), condition.TypeReady)

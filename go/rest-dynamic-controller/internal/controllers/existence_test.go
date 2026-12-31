@@ -50,6 +50,7 @@ func TestNotFoundBodyForAction(t *testing.T) {
 }
 
 func TestEvalNotFoundBody(t *testing.T) {
+	t.Attr("okf-feature", "status-code-mapping")
 	ctx := context.Background()
 
 	t.Run("nil program is present (not absent)", func(t *testing.T) {

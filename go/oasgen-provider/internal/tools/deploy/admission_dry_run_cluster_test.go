@@ -25,6 +25,7 @@ import (
 // to be created, on every reconcile. A server dry-run is the only thing that answers the fourth fact,
 // and it runs here because it needs an apiserver -- not because it is slow.
 func TestTheShippedDeploymentIsACCEPTEDByARealApiserver(t *testing.T) {
+	t.Attr("okf-feature", "rest-api-to-crd")
 	f := features.New("admission").
 		Assess("the shipped asset is accepted", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
 			cli, err := client.New(cfg.Client().RESTConfig(), client.Options{})

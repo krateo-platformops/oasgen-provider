@@ -100,6 +100,7 @@ func hasEventWithReason(evts []string, reason string) bool {
 
 // Minting a NEW colliding CRD is refused -- this is the half of the problem that can still be prevented.
 func TestGuardAgainstBuiltInCollision_RefusesANewCollidingCRD(t *testing.T) {
+	t.Attr("okf-feature", "kind-collision")
 	e, rec := newGuardExternal(t, builtInDiscovery())
 	rendered := &render.Result{
 		CRD: renderedCRD("deployments.github.krateo.io", "github.krateo.io", "Deployment", "deployments", "deployment"),
@@ -144,6 +145,7 @@ func TestGuardAgainstBuiltInCollision_FailsOpenWhenDiscoveryIsUnavailable(t *tes
 }
 
 func TestGuardAgainstBuiltInCollision_AllowsANonCollidingName(t *testing.T) {
+	t.Attr("okf-feature", "kind-collision")
 	e, rec := newGuardExternal(t, builtInDiscovery())
 	rendered := &render.Result{
 		CRD: renderedCRD("repositories.github.krateo.io", "github.krateo.io", "Repository", "repositories", "repository"),
@@ -156,6 +158,7 @@ func TestGuardAgainstBuiltInCollision_AllowsANonCollidingName(t *testing.T) {
 // The generated Configuration CRD goes through the same guard. Its plural is unlikely to collide, but
 // "unlikely" is how `deployments.github.krateo.io` got made.
 func TestGuardAgainstBuiltInCollision_ChecksTheConfigurationCRD(t *testing.T) {
+	t.Attr("okf-feature", "kind-collision")
 	e, _ := newGuardExternal(t, builtInDiscovery())
 	rendered := &render.Result{
 		CRD:              renderedCRD("repositories.github.krateo.io", "github.krateo.io", "Repository", "repositories", "repository"),

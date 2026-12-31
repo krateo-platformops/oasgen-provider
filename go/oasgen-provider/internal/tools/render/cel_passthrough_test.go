@@ -161,6 +161,7 @@ func specObj(spec map[string]any) map[string]any {
 // and present in the warnings -- in the SAME document, so the drop is shown to be per rule and not per
 // document.
 func TestAGoodRuleReachesTheCRDAndEnforcesWhileABadSiblingIsDroppedAndNamed(t *testing.T) {
+	t.Attr("okf-feature", "cel-rules")
 	const good = "!self.startsWith('bad-')"
 	const goodMsg = "name must not start with bad-"
 	const keptOnDescription = "size(self) < 64"
@@ -222,6 +223,7 @@ func TestAGoodRuleReachesTheCRDAndEnforcesWhileABadSiblingIsDroppedAndNamed(t *t
 // array the request-size limit allows. The CONTROL arm declares the same rule over a bounded array and
 // must be KEPT, so the drop is attributable to the bound and not to the rule text or to CEL in general.
 func TestARuleOverTheCostBudgetIsDroppedAndTheSameRuleOverABoundedArrayIsKept(t *testing.T) {
+	t.Attr("okf-feature", "cel-rules")
 	const quadratic = "self.all(a, self.all(b, a == b || a != b))"
 
 	arm := func(maxItems int) *render.Result {
@@ -320,6 +322,7 @@ func TestADocumentWithoutRulesProducesNoCELWarning(t *testing.T) {
 // get the same pre-validation. A bad rule there refuses the Configuration CRD, and with it every
 // resource that references it.
 func TestRulesOnConfigurationFieldsArePreValidatedToo(t *testing.T) {
+	t.Attr("okf-feature", "cel-rules")
 	const good = "self.startsWith('eu-')"
 	const bad = "self.nope()"
 	res := renderSampleWith(t,

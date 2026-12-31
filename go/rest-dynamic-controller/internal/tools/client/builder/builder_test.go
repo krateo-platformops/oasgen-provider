@@ -83,6 +83,7 @@ func (m *mockUnstructuredClient) FindBy(ctx context.Context, cli *http.Client, p
 }
 
 func TestAPICallBuilder(t *testing.T) {
+	t.Attr("okf-feature", "resource-lifecycle")
 	info := &getter.Info{
 		Resource: getter.Resource{
 			Identifiers: []string{"id"},
@@ -203,6 +204,7 @@ func TestAPICallBuilder(t *testing.T) {
 }
 
 func TestBuildCallConfig(t *testing.T) {
+	t.Attr("okf-feature", "resource-lifecycle")
 	baseCallInfo := &CallInfo{
 		Path:   "/test/{id}",
 		Method: "GET",
@@ -759,6 +761,7 @@ func TestProcessFields(t *testing.T) {
 }
 
 func TestApplyConfigSpec(t *testing.T) {
+	t.Attr("okf-feature", "configuration-fields")
 	testCases := []struct {
 		name            string
 		configSpec      map[string]interface{}
@@ -930,6 +933,7 @@ func TestApplyConfigSpec(t *testing.T) {
 }
 
 func TestApplyRequestFieldMapping(t *testing.T) {
+	t.Attr("okf-feature", "field-mapping")
 	testCases := []struct {
 		name              string
 		callInfo          *CallInfo
@@ -1171,6 +1175,7 @@ func TestApplyRequestFieldMapping(t *testing.T) {
 }
 
 func TestApplyFieldMapping(t *testing.T) {
+	t.Attr("okf-feature", "field-mapping")
 	testCases := []struct {
 		name              string
 		callInfo          *CallInfo

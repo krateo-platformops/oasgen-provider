@@ -79,6 +79,7 @@ func persistedReadyReason(t *testing.T, dyn *fake.FakeDynamicClient, name string
 }
 
 func TestObserveClassifiesAPermanentRefusalAndPersistsIt(t *testing.T) {
+	t.Attr("okf-feature", "condition-reasons")
 	mg := driftMG(1, nil)
 	h, dyn := observeAuthzHandler(t, mg)
 

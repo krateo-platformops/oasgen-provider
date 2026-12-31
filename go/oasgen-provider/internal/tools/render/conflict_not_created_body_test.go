@@ -26,6 +26,7 @@ func conflictBodyCR(p *definitionv1alpha1.ConflictNotCreatedProgram) *definition
 // The two rules JQProgram carries as CEL, held at generation for conflictNotCreatedBody. Each refusal is
 // asserted by its field AND its message, so a case refused for the other rule's reason does not pass.
 func TestValidateConflictNotCreatedBody(t *testing.T) {
+	t.Attr("okf-feature", "refused-create-retry")
 	const ref = "configmap://ns/jq/conflict.jq"
 	cases := []struct {
 		name      string

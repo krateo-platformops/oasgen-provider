@@ -80,6 +80,7 @@ func no() *bool  { b := false; return &b }
 // OFF IS THE DEFAULT, and only an explicit true switches it on. A typo must not enable a check that can
 // refuse live traffic, and an absent variable -- an older asset against a newer binary -- must read as off.
 func TestConsentIsOffUnlessTheVariableSaysTrue(t *testing.T) {
+	t.Attr("okf-feature", "configuration-consent")
 	for _, tc := range []struct {
 		set  bool
 		val  string
@@ -108,6 +109,7 @@ func TestConsentIsOffUnlessTheVariableSaysTrue(t *testing.T) {
 // THE SUBJECT IS THE NAMESPACE AND THE OBJECT IS ONE CONFIGURATION. A review that asked about the resource
 // kind, or omitted the name, would grant a namespace every Configuration at once.
 func TestTheReviewAsksAboutTheNamespaceAndOneNamedConfiguration(t *testing.T) {
+	t.Attr("okf-feature", "configuration-consent")
 	g, _ := consentFixture(t, yes(), nil)
 	var seen *unstructured.Unstructured
 	g.dynamicClient.(*fake.FakeDynamicClient).PrependReactor("create", "subjectaccessreviews",
@@ -140,6 +142,7 @@ func TestTheReviewAsksAboutTheNamespaceAndOneNamedConfiguration(t *testing.T) {
 
 // IT FAILS CLOSED. A check that opens when it cannot be made would be bypassed by breaking it.
 func TestConsentFailsClosedWhenTheReviewCannotBeMade(t *testing.T) {
+	t.Attr("okf-feature", "configuration-consent")
 	g, _ := consentFixture(t, nil, nil) // nil => the review itself errors
 	err := checkConfigurationConsent(context.Background(), g.dynamicClient, "consumer-ns", cfgGVRForConsent, "shared", "krateo-system")
 	if err == nil {
@@ -169,6 +172,7 @@ func TestARefusalNamesNeitherTheConfigurationNorItsNamespace(t *testing.T) {
 // THE ORDER IS THE PROPERTY. On a refusal the Configuration must not be read at all -- otherwise the Get's
 // own NotFound answers the question the refusal exists to withhold.
 func TestNothingIsReadWhenConsentIsRefused(t *testing.T) {
+	t.Attr("okf-feature", "configuration-consent")
 	t.Setenv(ConsentEnabledEnv, "true")
 	g, calls := consentFixture(t, no(), feedConfig("krateo-system", "shared"))
 
@@ -197,6 +201,7 @@ func TestTheReviewPrecedesTheRead(t *testing.T) {
 // condition rather than the switch. The same holds for an explicitly empty namespace, which the Get treats as
 // a cluster-scoped request rather than as "any namespace".
 func TestAnOwnNamespaceReferenceIsNotReviewed(t *testing.T) {
+	t.Attr("okf-feature", "configuration-consent")
 	t.Setenv(ConsentEnabledEnv, "true")
 	for _, tc := range []struct{ name, refNS string }{
 		{"omitted", ""},
@@ -217,6 +222,7 @@ func TestAnOwnNamespaceReferenceIsNotReviewed(t *testing.T) {
 // THE SWITCH ACTUALLY GATES IT: with the check off, a foreign reference resolves exactly as before. Without
 // this, every test above would pass on a build that always refuses or always asks.
 func TestWithTheCheckOffAForeignReferenceIsNotReviewed(t *testing.T) {
+	t.Attr("okf-feature", "configuration-consent")
 	t.Setenv(ConsentEnabledEnv, "false")
 	g, calls := consentFixture(t, no(), feedConfig("krateo-system", "shared"))
 

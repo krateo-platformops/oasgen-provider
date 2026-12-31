@@ -119,6 +119,7 @@ func mapTypeOf(t *testing.T, props map[string]any, field string) (any, bool) {
 
 // SUBJECT: the declaration reaches the generated spec, from both document versions.
 func TestTheMapTypeExtensionReachesTheGeneratedSpecFromBothVersions(t *testing.T) {
+	t.Attr("okf-feature", "array-and-map-comparison")
 	for _, tc := range []struct{ name, doc string }{
 		{"swagger 2.0", v2MapTypeDoc},
 		{"oas 3", v3MapTypeDoc},

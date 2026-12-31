@@ -10,6 +10,7 @@ import (
 )
 
 func TestPending(t *testing.T) {
+	t.Attr("okf-feature", "condition-reasons")
 	beforeCall := time.Now()
 	result := Pending()
 	afterCall := time.Now()
@@ -44,6 +45,7 @@ func TestReasonPendingConstant(t *testing.T) {
 }
 
 func TestUpdatingIsNotReadyAndSaysUpdating(t *testing.T) {
+	t.Attr("okf-feature", "condition-reasons")
 	c := Updating()
 
 	if c.Type != condition.TypeReady {
@@ -61,6 +63,7 @@ func TestUpdatingIsNotReadyAndSaysUpdating(t *testing.T) {
 }
 
 func TestDriftNotConvergingNamesTheFieldAndIsNotReady(t *testing.T) {
+	t.Attr("okf-feature", "condition-reasons")
 	c := DriftNotConverging("nodePools[0].instance", "values differ; tried 5 times")
 
 	if c.Status != metav1.ConditionFalse {
