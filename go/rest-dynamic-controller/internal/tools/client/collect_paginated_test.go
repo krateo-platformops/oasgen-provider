@@ -252,3 +252,115 @@ func TestCollectPaginatedRefusesAVerbWithoutItemsPath(t *testing.T) {
 		t.Fatal("a collecting walk with no itemsPath must be refused, not inferred")
 	}
 }
+
+// numericItemServer returns pages whose ITEMS carry integers, not only the envelope.
+//
+// That distinction is the whole point of these two tests. Every other fixture in this file writes
+// `{"id": "%d"}` -- a QUOTED %d, so the items hold strings -- and puts its integers in the envelope
+// ("total": 99, "page": %d). The envelope is copied field by field and never deep-copied, so those
+// integers could not reach the panic. The fixtures therefore exercised the real decode path, with real
+// integers, in the one place where an integer is harmless.
+func numericItemServer(t *testing.T, pages int) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Paging driven exactly as failOnPageServer does it: the next-page token travels in the
+		// X-Next-Token HEADER, which is what collectVerb declares, and the page index is read back out of
+		// the request's own token query parameter. The first version of this fixture invented a "next"
+		// field in the BODY and counted pages in a closure, so the walk saw no token, ended after page one
+		// and collected a single item -- the test then failed on its own item count while the defect it
+		// exists for went unexercised.
+		idx := 0
+		if tok := r.URL.Query().Get("token"); tok != "" {
+			fmt.Sscanf(tok, "p%d", &idx)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if idx < pages-1 {
+			w.Header().Set("X-Next-Token", fmt.Sprintf("p%d", idx+1))
+		}
+		w.WriteHeader(http.StatusOK)
+		// The integers are UNQUOTED and inside the ITEM, which is the whole point of this fixture.
+		fmt.Fprintf(w, `{"items": [{"id": %d, "score": 7, "nested": {"deep": 3}}], "total": 99}`, idx)
+	}))
+}
+
+// TestCollectPaginatedSurvivesIntegersInsideItems is the regression test for the panic a consumer measured
+// on 1.25.0: "panic: cannot deep copy int", on the first observe of a paginated get, which took the
+// controller into BackOff for every object of that kind.
+//
+// The cause is not jq and not the transform. handleResponse decodes every body as JSON and then round-trips
+// it through gopkg.in/yaml.v3, and yaml.v3 renders an integral number as a Go `int` where encoding/json
+// gives float64. unstructured.SetNestedSlice deep-copies through runtime.DeepCopyJSONValue, which PANICS on
+// an int rather than returning the error joinedBody used to discard.
+//
+// WITHOUT THE FIX THIS TEST PANICS rather than failing an assertion, so the panic is caught and reported
+// here: a panicking test aborts the whole package run and reads as infrastructure trouble rather than as
+// this defect.
+func TestCollectPaginatedSurvivesIntegersInsideItems(t *testing.T) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("a vendor integer inside an item must not panic the controller, got panic: %v", r)
+		}
+	}()
+
+	server := numericItemServer(t, 3)
+	defer server.Close()
+	client := pagedClient(t, server.URL, "irrelevant")
+
+	resp, err := client.CollectPaginated(context.Background(), server.Client(), "/items",
+		&RequestConfiguration{Method: http.MethodGet}, collectVerb(10))
+	if err != nil {
+		t.Fatalf("a collection that ends must succeed, got %v", err)
+	}
+	items := collectItems(t, resp.ResponseBody)
+	if len(items) != 3 {
+		t.Fatalf("collected %d items, want all 3 pages joined", len(items))
+	}
+}
+
+// TestCollectPaginatedJoinedBodyIsJSONCanonical states the property the fix actually establishes, so that
+// a later change which stops the panic by some other means (dropping the items, swallowing the error,
+// returning the pages unjoined) cannot pass.
+//
+// It asserts the TYPES, at three depths and in both halves of the body: an item's own field, a field nested
+// inside an item, and an envelope field. json.Unmarshal yields float64 for every JSON number, and that is
+// what the rest of the controller and the apiserver both expect.
+func TestCollectPaginatedJoinedBodyIsJSONCanonical(t *testing.T) {
+	server := numericItemServer(t, 2)
+	defer server.Close()
+	client := pagedClient(t, server.URL, "irrelevant")
+
+	resp, err := client.CollectPaginated(context.Background(), server.Client(), "/items",
+		&RequestConfiguration{Method: http.MethodGet}, collectVerb(10))
+	if err != nil {
+		t.Fatalf("a collection that ends must succeed, got %v", err)
+	}
+
+	items := collectItems(t, resp.ResponseBody)
+	// Two pages, so this also states that the canonicalisation survives JOINING rather than holding only
+	// for a single page: a one-page walk would pass every type assertion below and prove much less.
+	if len(items) != 2 {
+		t.Fatalf("collected %d items, want 2 pages joined; the type assertions below need a real join", len(items))
+	}
+	first, ok := items[0].(map[string]interface{})
+	if !ok {
+		t.Fatalf("item 0 is %T, want a map", items[0])
+	}
+	if _, isFloat := first["score"].(float64); !isFloat {
+		t.Errorf("an item's integer is %T, want float64: a non-JSON type panics DeepCopyJSONValue", first["score"])
+	}
+	nested, ok := first["nested"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("item 0's nested field is %T, want a map", first["nested"])
+	}
+	if _, isFloat := nested["deep"].(float64); !isFloat {
+		t.Errorf("an integer nested inside an item is %T, want float64", nested["deep"])
+	}
+
+	envelope, ok := resp.ResponseBody.(map[string]interface{})
+	if !ok {
+		t.Fatalf("joined body is %T, want an envelope map", resp.ResponseBody)
+	}
+	if _, isFloat := envelope["total"].(float64); !isFloat {
+		t.Errorf("an envelope integer is %T, want float64: the joined body must be canonical in both halves", envelope["total"])
+	}
+}
