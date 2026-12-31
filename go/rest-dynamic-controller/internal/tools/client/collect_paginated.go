@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	getter "github.com/krateo-platformops/rest-dynamic-controller/internal/tools/definitiongetter"
+	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/jqengine"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/pagination"
 	"github.com/krateo-platformops/rest-dynamic-controller/internal/tools/pathparsing"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -209,8 +210,18 @@ func (u *UnstructuredClient) CollectPaginated(
 		case pagination.Exhausted:
 			// SUCCESS, including at zero items: an empty collection that ended is an empty array, never a
 			// synthesised 404. That inversion is the whole point of a separate walk.
+			body, jerr := joinedBody(lastEnvelope, segs, collected)
+			if jerr != nil {
+				// The pages were all read; assembling them failed. Reported as unreadable rather than as a
+				// bound outcome, because nothing here is about how many pages there were.
+				return Response{}, &IncompleteWalkError{
+					Reason:    ReasonPaginationPageUnreadable,
+					PagesRead: pagesRead,
+					Inner:     fmt.Errorf("joining %d pages: %w", pagesRead, jerr),
+				}
+			}
 			return Response{
-				ResponseBody: joinedBody(lastEnvelope, segs, collected),
+				ResponseBody: body,
 				Normalized:   false,
 				statusCode:   response.statusCode,
 			}, nil
@@ -243,15 +254,55 @@ func (u *UnstructuredClient) CollectPaginated(
 // the end of the walk, which is when the read concluded. A vendor whose envelope carries a total reports
 // the same total on every page; one whose envelope carries a cursor reports the final one, which is the
 // honest thing to mirror.
-func joinedBody(lastEnvelope map[string]interface{}, segs []string, collected []interface{}) map[string]interface{} {
+func joinedBody(lastEnvelope map[string]interface{}, segs []string, collected []interface{}) (map[string]interface{}, error) {
+	// EVERY value here must be made JSON-canonical before it is written into an unstructured body, and the
+	// reason is not obvious from this file.
+	//
+	// handleResponse decodes every response body as JSON and then round-trips it through gopkg.in/yaml.v3,
+	// and yaml.v3 renders an integral number as a Go `int` where encoding/json gives a float64. So every
+	// item this walk collected carries plain ints for the vendor's integers. unstructured.SetNestedSlice
+	// deep-copies what it is handed through runtime.DeepCopyJSONValue, which does not ERROR on an int --
+	// it PANICS ("cannot deep copy int"), taking down the whole controller for every object of that kind.
+	//
+	// The previous comment here said errors "cannot come from the data" and discarded the error. Both halves
+	// were wrong in the same way: the failure is not an error at all, so discarding the error could not have
+	// revealed it, and the data is exactly where it comes from. A consumer hit this on the first observe of
+	// a paginated get -- the controller panicked and went into BackOff, never becoming ready.
+	//
+	// Nothing else in the controller deep-copied a vendor body into an unstructured map, which is why a
+	// collecting walk is the first caller to meet it. jqengine.Canonical's own doc comment already asked
+	// callers that "write arbitrary values into an unstructured map" to route them through it first; this
+	// one did not.
+	//
+	// The envelope is canonicalised too, not only the items: its own integers reach the same places by the
+	// same route, and a joined body that is canonical in one half and not the other is a trap for the next
+	// reader. The two calls cover disjoint data, so neither pays for the other.
+	items, err := jqengine.Canonical(collected)
+	if err != nil {
+		return nil, fmt.Errorf("normalising the collected items: %w", err)
+	}
+	itemList, ok := items.([]interface{})
+	if !ok {
+		// Canonical round-trips through JSON, which maps a slice to a slice. Defended rather than asserted
+		// because the alternative is handing SetNestedSlice something it panics on.
+		return nil, fmt.Errorf("normalising the collected items produced %T, not an array", items)
+	}
+
 	out := map[string]interface{}{}
 	for k, v := range lastEnvelope {
-		out[k] = v
+		cv, cerr := jqengine.Canonical(v)
+		if cerr != nil {
+			return nil, fmt.Errorf("normalising envelope field %q: %w", k, cerr)
+		}
+		out[k] = cv
 	}
-	// Errors here cannot come from the data: segs is a parsed path and collected is a slice, so the only
-	// failure mode would be a non-map on the way down, which this freshly built map cannot have.
-	_ = unstructured.SetNestedSlice(out, collected, segs...)
-	return out
+
+	if err := unstructured.SetNestedSlice(out, itemList, segs...); err != nil {
+		// Reachable only if a canonicalised envelope value sits on the itemsPath and is not a map, which is
+		// the vendor contradicting the author's declared path rather than anything this walk did.
+		return nil, fmt.Errorf("placing the collected items at the declared itemsPath: %w", err)
+	}
+	return out, nil
 }
 
 // declaredMaxPages reads the author's bound, whichever strategy is declared. 0 means none was set, which
