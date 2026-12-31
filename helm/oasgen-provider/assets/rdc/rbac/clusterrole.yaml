@@ -30,6 +30,17 @@ rules:
 - apiGroups: ["rbac.authorization.k8s.io"]
   resources: ["roles", "rolebindings"]
   verbs: ["create", "get", "update", "patch", "delete"]
+# #1371: asking whether a namespace may `use` a Configuration elsewhere. CREATE is the only verb a
+# SubjectAccessReview has -- it is a question, not an object, and nothing is persisted by it.
+#
+# A REVIEW REVEALS NOTHING THIS CONTROLLER COULD NOT ALREADY DO. It answers "may this subject do that?"
+# and never returns the object, and this ServiceAccount can already read the Configurations of its own
+# apiGroup. The grant IS genuinely new: before this change no rule named authorization.k8s.io, and the
+# `*` verbs further down are scoped to the vendor's own apiGroup rather than to every group -- checked,
+# because "a rule added" and "a right gained" are not the same thing.
+- apiGroups: ["authorization.k8s.io"]
+  resources: ["subjectaccessreviews"]
+  verbs: ["create"]
 - apiGroups: ["events.k8s.io"]
   resources: ["events"]
   verbs: ["create", "patch", "update"]

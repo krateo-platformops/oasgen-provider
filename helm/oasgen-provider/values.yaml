@@ -278,6 +278,41 @@ rdc:
   # Since 0.76.0 the controller logs its own verdict at startup and WARNS on either mismatch: an
   # endpoint with every channel off, or a channel enabled with no endpoint. The second is the worse
   # one -- telemetry is produced and discarded, which a consumer cannot distinguish from no activity.
+  # #1371: require a namespace to be granted `use` before a resource there may name a Configuration in
+  # ANOTHER namespace. Without this, whoever may create one resource can borrow any Configuration the
+  # provider can read, because the controller resolves the credential with its own rights.
+  #
+  # FALSE IS THE DEFAULT AND THE NO-OP, and an existing install is unaffected until it is set. It is a plain
+  # value rather than something derived from whether this is an upgrade: `.Release.IsUpgrade` is false under
+  # `helm template` and under GitOps rendering, so deriving it would switch the check ON for exactly the
+  # installs that are meant to be spared.
+  #
+  # BEFORE TURNING IT ON, write the grant. For each namespace that names a Configuration elsewhere, a Role
+  # in the CONFIGURATION'S namespace granting `use` on that one Configuration, bound to the consuming
+  # namespace's service accounts:
+  #
+  #   kind: Role
+  #   rules:
+  #     - apiGroups: ["<your api group>"]
+  #       resources: ["<kind-lowercase>configurations"]
+  #       resourceNames: ["<configuration name>"]
+  #       verbs: ["use"]
+  #   # ...bound with a RoleBinding whose subject is
+  #   #   kind: Group
+  #   #   name: system:serviceaccounts:<consuming namespace>
+  #
+  # Check one before switching over, from a namespace you administer:
+  #   kubectl auth can-i use <kind-lowercase>configurations/<name> -n <configuration namespace> \
+  #     --as-group=system:serviceaccounts:<consuming namespace> --as=system:serviceaccount:<consuming namespace>:default
+  #
+  # THE GRANT COVERS EVERY SERVICE ACCOUNT OF THE CONSUMING NAMESPACE. Two people who can both create
+  # resources in that namespace are not told apart; the namespace is the unit of consent. That is deliberate:
+  # almost every such resource is created by Krateo's own machinery rather than by a person, so there is no
+  # person to ask on most paths.
+  #
+  # A refusal deliberately does not say whether the Configuration exists.
+  crossNamespaceConfigurationConsent: false
+
   otel:
     nodeLocalEndpoint: false
     nodeLocalPort: 4318

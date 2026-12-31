@@ -983,6 +983,26 @@ func (g *dynamicGetter) processConfigurationRef(un *unstructured.Unstructured, i
 		return err
 	}
 
+	// CONSENT IS CHECKED HERE, BEFORE THE Get AND NOT AFTER IT (issue 1371).
+	//
+	// The position is the whole point. Asking first means a refusal is decided without reading, or even
+	// confirming the existence of, the Configuration -- so it cannot report whether a Configuration the
+	// caller may not use is there. Move this below the Get and the check still refuses the right
+	// references, while the Get's own NotFound starts answering the question the refusal withholds.
+	//
+	// An own-namespace reference is NOT checked: naming a Configuration beside you is the ordinary case
+	// and needs no grant. Only a reference that leaves its namespace does, and only when switched on.
+	// An EXPLICIT EMPTY namespace is not treated as a foreign one. `namespace: ""` leaves the variable empty,
+	// which differs from the resource's own namespace and would otherwise be reviewed -- but an empty
+	// namespace does not mean "every namespace" to the Get below (it issues a cluster-scoped request for a
+	// namespaced resource, which no Configuration answers) while it DOES mean exactly that in a review's
+	// resourceAttributes. Reviewing it would ask a question with a wider meaning than the read it guards.
+	if namespace != "" && namespace != un.GetNamespace() && consentEnabled() {
+		if err := checkConfigurationConsent(context.Background(), g.dynamicClient, un.GetNamespace(), gvr, configRef["name"], namespace); err != nil {
+			return err
+		}
+	}
+
 	config, err := g.dynamicClient.Resource(gvr).
 		Namespace(namespace).
 		Get(context.Background(), configRef["name"], metav1.GetOptions{})
