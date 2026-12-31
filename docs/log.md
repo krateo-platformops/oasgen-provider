@@ -92,9 +92,16 @@ characters works.
 
 - The chart serves its icon from a commit rather than from a branch (PR #1434).
 - OpenTelemetry exporters updated (PRs #1436, #1437, #1438, #1439, #1440, #1442). All four in the provider
-  are at 1.48.0. In the controller, `otlploghttp` is at 0.24.0 and `otlptrace` and `otlptracehttp` at 1.48.0;
-  its `otlpmetrichttp` stays at 1.47.0, which is deliberate — no change raised it and minimal version
-  selection did not either.
+  are at 1.48.0. In the controller, `otlploghttp` is at 0.24.0 and `otlptrace` and `otlptracehttp` at 1.48.0.
+
+> `Known issue (2026-12-31).` **The controller's `otlpmetrichttp` is still at 1.47.0, and three open
+> advisories apply to it at that version** — all three naming 1.48.0 as the first patched version, one of
+> them about credentials disclosed through malformed OTLP exporter headers. No change in this release raised
+> it: nothing bumped it and minimal version selection did not either. It is a transitive requirement and the
+> controller's own code does not import it (measured, with a control on a package that is imported), which
+> bounds the exposure but does not remove it. The bump is the next change on this line and is **not** in
+> 1.26.0. An earlier draft of this entry called the 1.47.0 pin "deliberate", which read as a considered
+> decision rather than an unbumped version with advisories against it.
 - 1.24.1 is listed in `retracted-versions.yaml`, so a pinning consumer's CI refuses it (PR #1430).
 
 ## 2026-12-26 — 1.25.0
