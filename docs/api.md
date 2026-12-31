@@ -534,10 +534,21 @@ outward-facing contract.
 
 ### Cluster side effects
 
-For each CR instance that uses `secretRef` resolvers, RDC self-provisions a
-namespace-scoped Role + RoleBinding named `<plural>-<version>-<fnv32a(ns/name)>-secrets`,
-granting itself `get/list/watch` on exactly the referenced Secret names, and deletes the
-pair when the CR is deleted.
+For each generated Kind whose resources use `secretRef` resolvers, **oasgen-provider**
+writes a namespace-scoped Role + RoleBinding named
+`<plural>-<group>-v1alpha1-secretrefs`, granting the RDC ServiceAccount `get/list/watch`
+on exactly the Secret names that namespace's live instances reference. One Role per Kind
+per namespace, unioned across every live instance and refreshed from a watch on the Kind.
+**RDC provisions nothing itself.** The version segment is the fixed `rbacVersion`
+constant, not the Kind's served version, so a Kind served at `v2022-11-28` still gets
+`...-v1alpha1-secretrefs`.
+
+Up to 0.56.0 RDC did self-provision, as a per-CR-instance Role + RoleBinding named
+`<plural>-<version>-<fnv32a(ns/name)>-secrets`. That was removed (issue 540): two
+independent grants for one read meant adoption could never converge, and a first create
+raced RBAC escalation. RDC still *deletes* such a pair whenever it meets one, so Roles
+written by those releases are cleaned up as resources churn; a Role belonging to a resource
+that is never deleted needs one sweep per cluster.
 
 ### Metrics
 

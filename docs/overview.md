@@ -164,12 +164,14 @@ replace a verb with a snowplow-resolved `RESTAction`, invoked under the controll
 identity: the projected ServiceAccount token is exchanged at authn for a JWT. Delegated
 deletes are verified gone before the finalizer is released.
 
-**secretRef RBAC self-provisioning** — when a CR's `fieldMapping` resolves values from
-Secrets, RDC grants **itself** a per-CR-instance, least-privilege Role (get/list/watch on
-exactly those Secret names) bound to its own ServiceAccount, and tears it down on delete.
-This is why the SA-identity env vars are hard-required at startup. Note this is distinct
-from the *provider*-managed auth-Secret RBAC described above: that one covers credentials
-on the `*Configuration` CR, this one covers `secretRef` values in field mappings.
+**secretRef RBAC** — when a CR's `fieldMapping` resolves values from Secrets, the grant is
+written by the **provider**, not by RDC: one namespace-scoped Role per generated Kind,
+named `<plural>-<group>-v1alpha1-secretrefs`, granting the RDC ServiceAccount
+get/list/watch on exactly the Secret names that namespace's live instances reference.
+RDC self-provisioned a per-CR Role until 0.56.0; that was removed (issue 540) and only the
+teardown of those older Roles remains in RDC. Note this is distinct from the
+*provider*-managed auth-Secret RBAC described above: that one covers credentials on the
+`*Configuration` CR, this one covers `secretRef` values in field mappings.
 
 ## When a plugin (wrapper web service) is needed
 
