@@ -262,16 +262,24 @@ func TestCollectPaginatedRefusesAVerbWithoutItemsPath(t *testing.T) {
 // integers, in the one place where an integer is harmless.
 func numericItemServer(t *testing.T, pages int) *httptest.Server {
 	t.Helper()
-	idx := 0
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if idx < pages-1 {
-			fmt.Fprintf(w, `{"items": [{"id": %d, "score": 7, "nested": {"deep": 3}}], "next": "t%d", "total": 99}`, idx, idx)
-		} else {
-			fmt.Fprintf(w, `{"items": [{"id": %d, "score": 7, "nested": {"deep": 3}}], "total": 99}`, idx)
+		// Paging driven exactly as failOnPageServer does it: the next-page token travels in the
+		// X-Next-Token HEADER, which is what collectVerb declares, and the page index is read back out of
+		// the request's own token query parameter. The first version of this fixture invented a "next"
+		// field in the BODY and counted pages in a closure, so the walk saw no token, ended after page one
+		// and collected a single item -- the test then failed on its own item count while the defect it
+		// exists for went unexercised.
+		idx := 0
+		if tok := r.URL.Query().Get("token"); tok != "" {
+			fmt.Sscanf(tok, "p%d", &idx)
 		}
-		idx++
+		w.Header().Set("Content-Type", "application/json")
+		if idx < pages-1 {
+			w.Header().Set("X-Next-Token", fmt.Sprintf("p%d", idx+1))
+		}
+		w.WriteHeader(http.StatusOK)
+		// The integers are UNQUOTED and inside the ITEM, which is the whole point of this fixture.
+		fmt.Fprintf(w, `{"items": [{"id": %d, "score": 7, "nested": {"deep": 3}}], "total": 99}`, idx)
 	}))
 }
 
@@ -328,8 +336,10 @@ func TestCollectPaginatedJoinedBodyIsJSONCanonical(t *testing.T) {
 	}
 
 	items := collectItems(t, resp.ResponseBody)
-	if len(items) == 0 {
-		t.Fatal("no items collected, so the type assertions below would be vacuous")
+	// Two pages, so this also states that the canonicalisation survives JOINING rather than holding only
+	// for a single page: a one-page walk would pass every type assertion below and prove much less.
+	if len(items) != 2 {
+		t.Fatalf("collected %d items, want 2 pages joined; the type assertions below need a real join", len(items))
 	}
 	first, ok := items[0].(map[string]interface{})
 	if !ok {
