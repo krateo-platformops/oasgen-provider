@@ -760,17 +760,21 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		renderOpts := e.deployOptions(cr, gvk, gvr, configurationGVR, true)
 		renderedDigest, rerr := deploy.Deploy(ctx, e.kube, renderOpts)
 		if rerr != nil {
-			var perr *deploy.PermanentRenderError
-			if errors.As(rerr, &perr) {
-				// Same split as the ready path: only the render half is permanent, and a RestDefinition
-				// whose manifests cannot be built must say so rather than wait on a render that will
-				// never succeed.
-				return e.observePermanentFailure(cr, perr.What, perr.Err)
-			}
-			// A DIAGNOSTIC MUST NOT BREAK THE PATH IT REPORTS ON, the same rule the RBAC probe above
-			// follows: a dry-run Apply can fail because the apiserver is briefly unavailable, and reading
-			// that as "the render differs" would redeploy on any blip -- manufacturing the restart storm
-			// this check is designed not to cause.
+			// A DIAGNOSTIC MUST NOT BREAK THE PATH IT REPORTS ON -- the rule the RBAC probe above states,
+			// and EVERY failure here falls under it, a permanent render failure included.
+			//
+			// An earlier version routed deploy.PermanentRenderError to observePermanentFailure, the way the
+			// ready path does, and TestObserveReportsAnUnreadyControllerAsExisting caught it: that helper
+			// answers ResourceExists FALSE, which is the exact defect the long comment above exists to
+			// prevent -- it tells provider-runtime the external resource is gone, so the runtime re-enters
+			// the create handshake on an already-created resource and wedges on errCreateIncomplete (#122).
+			// On the ready path that answer is right, because there the render is what Observe is
+			// validating. HERE the Deployment demonstrably EXISTS and is starting, so a render this
+			// diagnostic cannot build is a fact about the diagnostic and not about the controller.
+			//
+			// A transient dry-run failure falls here too, which is the other half of the same rule: reading
+			// an apiserver blip as "the render differs" would redeploy on any blip, manufacturing the
+			// restart storm this check is designed not to cause.
 			e.log.Info("Cannot compare the generated controller's render with what is deployed; continuing to wait",
 				"name", obj.Name, "namespace", obj.Namespace, "error", rerr.Error())
 		} else if liveDigest, lerr := deploy.Lookup(ctx, e.kube, renderOpts); lerr != nil {

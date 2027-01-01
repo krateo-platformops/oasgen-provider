@@ -207,7 +207,14 @@ func TestAnUnreadyControllerRunningSomethingElseRequestsWork(t *testing.T) {
 	// CHANGE WHAT IS DEPLOYED, not what is rendered. The render comes from the asset and is what the
 	// provider would write now, so editing the live image reproduces the real case rather than a
 	// synthetic one.
-	key := types.NamespacedName{Namespace: l.cr.Namespace, Name: l.cr.Name + deploy.ControllerResourceSuffix}
+	// TAKE THE NAME FROM WHAT THE SYSTEM PRODUCED, not from one rebuilt here -- the rule the sibling test
+	// below states for deletion, and the first version of this test broke it: the asset template sets its
+	// own name, so a key assembled from cr.Name + the suffix does not resolve and the Get fails with
+	// `deployments.apps "...-controller" not found`.
+	rendered := &appsv1.Deployment{}
+	require.NoError(t, objects.CreateK8sObject(rendered, targetGVRForTest(l.cr), types.NamespacedName{
+		Namespace: l.cr.Namespace, Name: l.cr.Name + deploy.ControllerResourceSuffix}, RDCtemplateDeploymentPath))
+	key := client.ObjectKeyFromObject(rendered)
 	dep := &appsv1.Deployment{}
 	require.NoError(t, l.e.kube.Get(context.Background(), key, dep))
 	require.NotEmpty(t, dep.Spec.Template.Spec.Containers, "SETUP: the fixture has no container to change")
@@ -226,7 +233,10 @@ func TestAnUnreadyControllerRunningSomethingElseRequestsWork(t *testing.T) {
 	upToDate, err := observeDirectly(t, l)
 	require.NoError(t, err)
 	require.False(t, upToDate,
-		"an unready controller running something other than the current render must be updated")
+		"an unready controller running something other than the current render must be updated. If this "+
+			"fails, check the log for \"Cannot compare the generated controller's render\": that means the "+
+			"render or the lookup was unavailable in this fixture and the check never got to compare, "+
+			"which is a different fault from the check answering wrongly")
 }
 
 // TestAnUnreadyControllerWithNoStoredDigestsStillWaits is the SECOND negative control, and it is the
