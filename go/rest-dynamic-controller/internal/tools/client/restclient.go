@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -1781,12 +1782,108 @@ var credentialHeaders = []string{
 // credentialHeaderRe matches "<Header-Name>: <rest of line>", case-insensitively and per line.
 var credentialHeaderRe = regexp.MustCompile(`(?im)^(` + strings.Join(credentialHeaders, "|") + `):[ \t]*.*$`)
 
-func redact(b []byte, values []string) []byte {
-	for _, v := range values {
-		if v == "" {
+// wireForms returns v together with every form v takes once something on the way to the wire has
+// encoded it.
+//
+// redact compares TEXT, so the text it is given must be the text that will be in the dump. A value is
+// not always dumped as it was resolved: whatever encodes it on the way to the wire decides its final
+// bytes, and a comparison against the pre-encoding form cannot match them. A value made only of
+// characters no encoder touches is its own encoded form, so that case needs nothing extra -- the forms
+// below are what the remaining values become.
+//
+// The rule is not new, only newly applied one layer lower. builder.TestTransformedSecretIsStillRedacted
+// already requires the jq-TRANSFORMED value to be registered next to the raw one, on the grounds that
+// "the TRANSFORMED secret is what goes on the wire, so it must be redacted too -- otherwise logging
+// hides the credential and prints its encoding, which is worse than not redacting at all". Encoding is
+// simply the last transform before the wire, and the only one that rule had never been extended to.
+//
+// What stands between a resolved value and a dumped request or response:
+//
+//   - a JSON string encoder, for every body. A value whose own text is JSON --
+//     {"value":"...","salt":"..."} -- is carried as a JSON string INSIDE JSON, so each of its quotes
+//     arrives backslash-escaped. Which encoder depends on the direction, and they disagree; see the
+//     loop below. strconv.Quote is not one of them: it escapes by Go's rules, not JSON's.
+//   - url.PathEscape, for an inPath parameter.
+//   - url.QueryEscape, reached through url.Values.Encode, for an inQuery parameter.
+//
+// A value needing no encoding yields only itself, so the common case adds no comparisons at all.
+//
+// This is not closed-ended in the response direction, and it cannot be: the forms below are the
+// conventions real encoders use, not a proof that no encoder produces another (one that escapes every
+// non-ASCII rune as \uXXXX would need a further form). Enumerating a value's encodings is the right
+// answer for the REQUEST direction, where we own the encoder. For a value a vendor echoes back, the
+// structural answer is not to dump the body at all -- see SuppressResponseBody, which is what a
+// collection read already does for exactly this reason.
+func wireForms(v string) []string {
+	if v == "" {
+		return nil
+	}
+	out := []string{v}
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		for _, have := range out {
+			if have == s {
+				return
+			}
+		}
+		out = append(out, s)
+	}
+	// Both JSON escapings, and each with an escaped solidus.
+	//
+	// The two directions are encoded by different programs. A REQUEST body is written by encoding/json
+	// here, which escapes <, > and & as \u003c, \u003e and \u0026. A RESPONSE body is written by the
+	// VENDOR, and most encoders do not do that: Jackson leaves those three alone, and several emit "/"
+	// as "\/", which is legal JSON and far from exotic -- base64 is full of slashes, so a salt or a hash
+	// very often contains one. redact reads both directions through this one function, so both
+	// conventions must be covered or a value echoed back by the vendor still passes.
+	for _, htmlEscape := range []bool{true, false} {
+		e, ok := jsonStringBody(v, htmlEscape)
+		if !ok {
 			continue
 		}
-		b = bytes.ReplaceAll(b, []byte(v), []byte("***REDACTED***"))
+		add(e)
+		add(strings.ReplaceAll(e, "/", `\/`))
+	}
+	add(url.PathEscape(v))
+	add(url.QueryEscape(v))
+	return out
+}
+
+// jsonStringBody encodes v as a JSON string and returns it WITHOUT the surrounding quotes, because a
+// body carries the escaped text, not the quoted literal.
+//
+// htmlEscape selects between the two conventions described in wireForms. json.Marshal is not used
+// because it cannot be asked to leave <, > and & alone.
+func jsonStringBody(v string, htmlEscape bool) (string, bool) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(htmlEscape)
+	if err := enc.Encode(v); err != nil {
+		return "", false
+	}
+	s := strings.TrimRight(buf.String(), "\n") // Encode appends a newline
+	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
+		return "", false
+	}
+	return s[1 : len(s)-1], true
+}
+
+func redact(b []byte, values []string) []byte {
+	forms := make([]string, 0, len(values))
+	for _, v := range values {
+		forms = append(forms, wireForms(v)...)
+	}
+	// Longest first. An encoded form usually CONTAINS the raw value or shares a prefix with it, so
+	// replacing a shorter form first can cut a longer one apart and leave the remainder behind, while
+	// the marker it left in the log reads as though the replacement had succeeded.
+	sort.SliceStable(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	for _, f := range forms {
+		if f == "" {
+			continue
+		}
+		b = bytes.ReplaceAll(b, []byte(f), []byte("***REDACTED***"))
 	}
 	// Then by header name. Value-based redaction above still matters: it reaches secrets in a BODY,
 	// which no header rule can.
