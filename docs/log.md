@@ -26,6 +26,66 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2027-01-01 — 1.26.2
+
+Redaction looked for a value in the form it was resolved rather than the form it is written in, so a value
+an encoder rewrites was not matched. The release also repairs the gate that checks a published release
+against itself, which failed on every release rather than waiting for one, and adds a per-feature test
+report to each release. Both components ship from one tag at identical versions.
+
+### Redaction now covers the forms a value takes on the wire (PR #1462)
+
+**The comparison was made against the wrong text.** Value-based redaction replaces registered values in a
+dump by comparing text. It compared the value as resolved, while the dump holds the value as encoded on its
+way to the wire, so any value an encoder rewrites was being searched for in a form that does not occur
+there. A value built only from characters no encoder touches is its own encoded form, which is why the
+ordinary case was unaffected and why this was not visible earlier.
+
+**What changed.** Each registered value is expanded into the forms it takes on the wire, and the
+replacement runs longest first so a shorter form cannot cut a longer one apart and leave the remainder
+behind under a marker that reads as a successful replacement. A value no encoder touches expands to itself
+alone, so the common case performs the same single comparison it did before.
+
+**The two directions disagree, and both are covered.** A request body is written here by `encoding/json`,
+which escapes `<`, `>` and `&`. A response body is written by the vendor, and most encoders leave those
+alone while several write `/` as `\/`, which is legal JSON and ordinary in base64. Path parameters are
+escaped by `url.PathEscape` and query parameters by `url.Values.Encode`. Both redaction channels are covered
+by the one change, because the vendor-error path delegates to the same function.
+
+> `Note (2027-01-01)` This is deliberately not closed-ended in the response direction, and cannot be: the
+> set of third-party encoders is open, and an encoder that escaped every non-ASCII rune would produce a form
+> not listed here. Enumerating forms is the right answer where this code owns the encoder. For a value a
+> vendor echoes back, the structural answer is not to dump the body at all, which a collection read already
+> does.
+
+### The published-chart gate failed every release instead of waiting for one (PR #1459, issue 1448)
+
+**Two defects, and fixing only the visible one would have made it worse.** The step is run by GitHub as
+`bash -e`, and its first statement assigned the script's output to a variable before testing the return
+code. A non-zero return therefore killed the step before the code was ever read — which is every release,
+since the charts are not readable in the seconds after the tag is pushed. The tell is that the loop's first
+`echo` never appeared in any log.
+
+**The budget was also below every real release.** Measured across the last eight releases, publishing took
+17, 18, 18, 20, 20, 21, 22 and 30 minutes, against a budget of 20 attempts at 45 seconds — 15 minutes. Had
+only the shell fault been fixed, the gate would have waited the full budget and then failed anyway, more
+slowly. The budget is now 60 attempts, 45 minutes.
+
+> `Note (2027-01-01)` Re-running the job of an already-pushed tag uses the workflow file from that tag's
+> commit, so this repair reaches a release only from the next tag onwards. For a tag cut before its charts
+> finish publishing, re-running the failed job once the charts are readable remains the remedy.
+
+### Each release now carries a per-feature test report (PR #1451, PR #1461)
+
+`docs/features.yaml` lists the features, and the tests that pin each one carry its id. On a release tag the
+report runs those tests and attaches one file of per-feature counts to the release; on a pull request only
+the ids are compared. A tag naming no known feature fails the run, as does one written where it would not be
+counted — in a helper, in a method, outside a test function, or not as a plain string.
+
+The report holds counts and never a test name, because this repository names tests after the defect they
+pin. Measured on the first run: 234 tagged tests over 41 of 41 features, with no test name in the public log
+or in the attached file.
+
 ## 2027-01-01 — 1.26.1
 
 A controller that was unready for a reason this provider had already fixed could never receive the fix,
