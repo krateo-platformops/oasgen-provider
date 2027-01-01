@@ -36,8 +36,18 @@ jobs:
         env:
           VERSION: ${{ github.event.inputs.version || github.ref_name }}
         run: |
+          # Switching -e back OFF is the fix for #1448, and it must come first. GitHub runs a `run:`
+          # block as `bash -e {0}`, so the assignment below is a simple command whose non-zero status
+          # KILLS THE STEP -- before `rc` is ever tested. The retry was therefore unreachable: the 1.26.1
+          # run printed no `attempt 1:` line at all and exited 2 within a second of starting. The `set`
+          # line already left -e out deliberately; leaving it out is not enough, it has to be turned off.
+          set +e
           set -uo pipefail
-          for attempt in $(seq 1 20); do
+          # 60 attempts x 45s = 45 minutes. NOT arbitrary: release-oci took 17, 18, 18, 20, 20, 21, 22 and
+          # 30 minutes for the last eight releases, so the previous budget of 20 attempts (15 minutes) was
+          # below EVERY observed publish time. Correcting only the -e bug would have turned "fails in one
+          # second" into "fails in fifteen minutes" -- still never a pass.
+          for attempt in $(seq 1 60); do
             out="$(python3 -I hack/published-chart-agrees.py "${VERSION}" 2>&1)"; rc=$?
             echo "attempt ${attempt}: rc=${rc}"
             echo "${out}"
@@ -47,6 +57,6 @@ jobs:
             if [ "${rc}" -ne 2 ]; then exit "${rc}"; fi
             sleep 45
           done
-          echo "::error::still could not read ${VERSION} from the registry after 20 attempts. NOT a pass: "
+          echo "::error::still could not read ${VERSION} from the registry after 60 attempts (45 min). NOT a pass: "
           echo "::error::this says nothing about whether the published version agrees with itself."
           exit 1
