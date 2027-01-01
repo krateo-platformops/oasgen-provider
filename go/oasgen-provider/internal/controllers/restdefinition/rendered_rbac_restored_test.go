@@ -191,3 +191,73 @@ func TestAnUnrenderableProbeLeavesTheObservationAsItWas(t *testing.T) {
 		"the probe could not render the set, so it learned nothing -- and an unknown must not be reported as "+
 			"a missing right. Observe must give the same verdict it gave before the probe existed.")
 }
+
+// TestAnUnreadyControllerRunningSomethingElseRequestsWork is issue 1453.
+//
+// The sibling of 1394 above. There the controller could never become ready because an object was DELETED;
+// here it is unready while running something other than what this provider renders now -- the shape of a
+// provider upgrade whose fix is in the new image, reaching a controller that is stuck on the old one. The
+// readiness gate answered "up to date" for that state, so Update never ran, and Update is the only path
+// that re-renders: the fix for the very defect keeping the controller unready could never arrive.
+func TestAnUnreadyControllerRunningSomethingElseRequestsWork(t *testing.T) {
+	l := newSecretRefLoop(t)
+	_, _ = l.reconcile()
+	makeControllerUnready(t, l)
+
+	// CHANGE WHAT IS DEPLOYED, not what is rendered. The render comes from the asset and is what the
+	// provider would write now, so editing the live image reproduces the real case rather than a
+	// synthetic one.
+	key := types.NamespacedName{Namespace: l.cr.Namespace, Name: l.cr.Name + deploy.ControllerResourceSuffix}
+	dep := &appsv1.Deployment{}
+	require.NoError(t, l.e.kube.Get(context.Background(), key, dep))
+	require.NotEmpty(t, dep.Spec.Template.Spec.Containers, "SETUP: the fixture has no container to change")
+	before := dep.Spec.Template.Spec.Containers[0].Image
+	dep.Spec.Template.Spec.Containers[0].Image = before + "-stale"
+	require.NoError(t, l.e.kube.Update(context.Background(), dep))
+
+	// SETUP CONTROL, and it fails differently from the subject: if the client did not store the change,
+	// the digests would agree, the subject would read "up to date" and the test would pass while proving
+	// nothing at all.
+	reread := &appsv1.Deployment{}
+	require.NoError(t, l.e.kube.Get(context.Background(), key, reread))
+	require.NotEqual(t, before, reread.Spec.Template.Spec.Containers[0].Image,
+		"SETUP: the drift was not stored, so this test would assert nothing")
+
+	upToDate, err := observeDirectly(t, l)
+	require.NoError(t, err)
+	require.False(t, upToDate,
+		"an unready controller running something other than the current render must be updated")
+}
+
+// TestAnUnreadyControllerWithNoStoredDigestsStillWaits is the SECOND negative control, and it is the
+// regression the first attempt at 1453 actually shipped.
+//
+// That attempt let the readiness gate fall through to the drift checks after it. Those compare a fresh
+// value against the one stored at the last Create/Update, and an EMPTY stored side reads as "changed" when
+// nothing has changed -- CI caught it as "the OpenAPI document changed" firing with an untouched document,
+// because status.oasHash was empty. Since every Update restarts the generated controller (#536, #588,
+// #595), that turned "the update never arrives" into "restarted on every resync, forever", in the very
+// state where the controller is trying to start. An empty stored digest is reachable in production too: a
+// RestDefinition predating the field, or the path in #541.
+//
+// The check this guards instead compares the render against what is deployed, neither of which is stored,
+// so clearing every hash must change nothing.
+func TestAnUnreadyControllerWithNoStoredDigestsStillWaits(t *testing.T) {
+	l := newSecretRefLoop(t)
+	_, _ = l.reconcile()
+	makeControllerUnready(t, l)
+
+	fresh := &definitionv1alpha1.RestDefinition{}
+	require.NoError(t, l.e.kube.Get(context.Background(), client.ObjectKeyFromObject(l.cr), fresh))
+	// SETUP CONTROL: at least one of them must have been set, or clearing them proves nothing.
+	require.NotEmpty(t, fresh.Status.Digest, "SETUP: the first reconcile stored no digest")
+	fresh.Status.Digest = ""
+	fresh.Status.OASHash = ""
+	fresh.Status.ResourceHash = ""
+	require.NoError(t, l.e.kube.Status().Update(context.Background(), fresh))
+
+	upToDate, err := observeDirectly(t, l)
+	require.NoError(t, err)
+	require.True(t, upToDate,
+		"an empty stored digest must not be read as drift on a controller that is merely starting")
+}

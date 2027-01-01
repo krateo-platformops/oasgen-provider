@@ -732,6 +732,68 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 			}, nil
 		}
 
+		// WHICH KIND OF UNREADY, PART 2 (issue 1453). The probe above answers one question -- "is one of
+		// its objects missing". A controller can also be unready because what is DEPLOYED is not what this
+		// provider would render now: an older image, or a pod template from a previous version. Waiting
+		// cannot fix that either, because Update is the only path that re-renders and this branch answers
+		// up to date -- so a provider upgrade CONTAINING the fix for the very thing keeping the controller
+		// unready never reaches it, for as long as the cluster stands.
+		//
+		// ORDERING IS LOAD-BEARING: this runs after the missing-RBAC return above, because Lookup reports a
+		// missing object as an absent digest, and that case has its own, better message.
+		//
+		// COMPARED AGAINST EACH OTHER, NEVER AGAINST status.Digest, and that is the whole design of this
+		// check. Every drift check after this branch compares a fresh value against the one stored at the
+		// last Create/Update, and a stored side that is EMPTY reads as "changed" when nothing has changed.
+		// On a ready controller one spurious Update costs a restart nobody notices. HERE it would restart a
+		// controller that is trying to start, on every resync, forever -- every Update restarts the
+		// generated controller (#536, #588, #595). The first attempt at this fix let the branch fall
+		// through to those checks and CI caught precisely that: the OAS check fired with nothing changed,
+		// because status.oasHash was empty.
+		//
+		// Rendered-versus-live has no stored side that can be empty, and Update WRITES the render, so the
+		// difference reported here is gone after exactly one pass: it cannot loop by construction. The two
+		// digests are comparable by construction as well -- Deploy and Lookup hash the same fields in the
+		// same order, both strip the restart annotation first, and Deploy's dry-run Apply writes the
+		// apiserver's defaulted object back into the struct it hashes. That is also why the code after this
+		// branch can compare BOTH of them against one stored value.
+		renderOpts := e.deployOptions(cr, gvk, gvr, configurationGVR, true)
+		renderedDigest, rerr := deploy.Deploy(ctx, e.kube, renderOpts)
+		if rerr != nil {
+			var perr *deploy.PermanentRenderError
+			if errors.As(rerr, &perr) {
+				// Same split as the ready path: only the render half is permanent, and a RestDefinition
+				// whose manifests cannot be built must say so rather than wait on a render that will
+				// never succeed.
+				return e.observePermanentFailure(cr, perr.What, perr.Err)
+			}
+			// A DIAGNOSTIC MUST NOT BREAK THE PATH IT REPORTS ON, the same rule the RBAC probe above
+			// follows: a dry-run Apply can fail because the apiserver is briefly unavailable, and reading
+			// that as "the render differs" would redeploy on any blip -- manufacturing the restart storm
+			// this check is designed not to cause.
+			e.log.Info("Cannot compare the generated controller's render with what is deployed; continuing to wait",
+				"name", obj.Name, "namespace", obj.Namespace, "error", rerr.Error())
+		} else if liveDigest, lerr := deploy.Lookup(ctx, e.kube, renderOpts); lerr != nil {
+			e.log.Info("Cannot read what is deployed for the generated controller; continuing to wait",
+				"name", obj.Name, "namespace", obj.Namespace, "error", lerr.Error())
+		} else if renderedDigest != liveDigest {
+			e.log.Debug("Generated controller is unready and what is deployed does not match the current render",
+				"name", obj.Name, "namespace", obj.Namespace, "rendered", renderedDigest, "deployed", liveDigest)
+			cr.SetConditions(rtv1.Unavailable().
+				WithMessage(fmt.Sprintf(
+					"Dynamic Controller '%s' is not ready and what is deployed does not match what this "+
+						"provider renders now; it is being updated to match. If it was unready because of "+
+						"a defect fixed in this version, that fix arrives with this update.",
+					obj.Name)))
+			// ResourceExists is DELIBERATELY unchanged, for the reason the long comment above records:
+			// reporting false re-entered the create handshake and wedged the reconcile on
+			// errCreateIncomplete. Only the verdict changes, so the runtime calls Update -> Deploy.
+			return reconciler.ExternalObservation{
+				ResourceExists:   resourceExistsForController(deployOk, deployReady),
+				ResourceUpToDate: false,
+			}, nil
+		}
+
 		return reconciler.ExternalObservation{
 			ResourceExists:   resourceExistsForController(deployOk, deployReady),
 			ResourceUpToDate: true,
