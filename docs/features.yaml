@@ -228,6 +228,7 @@ features:
     description: The provider writes Roles that let the controller read the Secrets that resources and configurations name, and removes them when no longer used.
     group: Credentials and access
     levels: [unit]
+    doc: api.md#authentication
     notCovered: The tests cover only part of this feature.
   - id: configuration-consent
     name: Require consent to use a Configuration elsewhere
