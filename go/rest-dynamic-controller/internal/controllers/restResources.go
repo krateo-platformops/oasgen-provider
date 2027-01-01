@@ -1174,7 +1174,9 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (c
 }
 
 // priorRefusalCondition returns the Ready condition already on mg when it records a create (or other verb)
-// that was REFUSED and will not be retried: Ready=False with reason CreateFailed (host-policy refusal, issue
+// that was REFUSED and cannot succeed until something outside the CR changes -- the verb IS reissued on
+// every resync, which is what lets a later grant recover without intervention (and removing that retry
+// reintroduced issue 818's undeletable CR): Ready=False with reason CreateFailed (host-policy refusal, issue
 // 1107) or AuthorizationDenied (a 403, written by createAuthorizationDeniedResult / stopOnAuthorizationDenied).
 // nil otherwise. Both are reachable on a neither-verb kind: Create runs for any kind with a create verb, and
 // the runtime persists the CreateResult conditions before the next Observe.
@@ -1762,9 +1764,9 @@ func (h *handler) stopOnEndpointRefusal(ctx context.Context, mg *unstructured.Un
 		return false, nil
 	}
 	h.eventRecorder.Event(mg, event.Warning(reasonUpdated, event.Action(verb), fmt.Errorf(
-		"the %s request for %s was refused before it was sent; it will not be retried until the endpoint "+
-			"policy or the document permits it", verb, mg.GetName())))
-	log.Info("Endpoint refused by the host policy; no longer issuing this verb",
+		"the %s request for %s was refused before it was sent; it is tried again on every resync and will "+
+			"keep being refused until the endpoint policy or the document permits it", verb, mg.GetName())))
+	log.Info("Endpoint refused by the host policy; trying this verb again on the next resync",
 		"kind", mg.GetKind(), "verb", verb, "error", err.Error())
 	// PERSISTED, not merely set. A condition left in memory is absent from the object the next reconcile
 	// reads, so the resource would go back to reading as Creating on the following pass -- the defect this
@@ -2040,9 +2042,11 @@ func (h *handler) observeCollectingWalkIncomplete(ctx context.Context, mg *unstr
 // required scope, and a condition is readable by anyone with `get` on the CR.
 func (h *handler) recordAuthorizationDenied(mg *unstructured.Unstructured, verb string, err error, log logging.Logger) {
 	h.eventRecorder.Event(mg, event.Warning(reasonUpdated, event.Action(verb), fmt.Errorf(
-		"the API refused the %s request for %s; the credential is not permitted to perform it, so it will not be retried",
+		"the API refused the %s request for %s; the credential is not permitted to perform it. The request "+
+			"is tried again on every resync, so granting the permission is enough to recover -- nothing "+
+			"has to be changed or deleted on this resource",
 		verb, mg.GetName())))
-	log.Info("Authorization denied; no longer issuing this verb",
+	log.Info("Authorization denied; trying this verb again on the next resync",
 		"kind", mg.GetKind(), "verb", verb, "error", err.Error())
 }
 
