@@ -26,6 +26,64 @@ kind of claim it is. The distinction is load-bearing: only the first means the t
 An unlabelled blockquote is a **quotation** — of a previous section, a code comment, or a peer — not an
 annotation about the release.
 
+## 2027-01-01 — 1.26.1
+
+A controller that was unready for a reason this provider had already fixed could never receive the fix,
+because the reconcile that would have delivered it reported the deployment as up to date. That is the one
+behaviour change here; the rest is wording that told people the opposite of what the controller does, and a
+runtime dependency. Both components ship from one tag at identical versions.
+
+### An unready generated controller never received a render it was missing (PR #1455, issue 1453)
+
+**The wait was the bug.** While a generated controller's Deployment is not ready, Observe answers
+`ResourceExists: true, ResourceUpToDate: true` and waits — which is right when the controller is merely
+starting. It is wrong when the controller is unready *because* it runs an older render: the reconcile that
+would replace that render is the one being skipped, so a controller stuck on an image whose defect this
+provider has already fixed stays stuck on it indefinitely. Nothing times out, because from the provider's
+side nothing is wrong.
+
+**What changed.** Inside the not-ready branch, the provider now renders the controller's objects with a
+server dry run and compares that digest against the digest of what is actually deployed. If they differ it
+reports `ResourceUpToDate: false` and says so in `Unavailable`, which makes the next pass deliver the
+update. If they agree it keeps waiting exactly as before, so an ordinary slow start is unaffected.
+
+**A diagnostic must not break the path it reports on.** Every failure of the new comparison — the render,
+the lookup of what is live, and a permanent render failure among them — is logged and then falls through to
+the same wait. An earlier draft routed the permanent case to the provider's permanent-failure answer, which
+reports the resource as absent; that is the wedge issue 122 exists to prevent, and the existing test for an
+unready controller caught it before it left the branch.
+
+> `Note (2027-01-01)` This closes the render half of issue 1453 only. An OAS document edited while the
+> controller is unready is a second path, through the stored hashes rather than the render, and it is
+> tracked separately under issue 541. Issue 1453 stays open for it.
+
+### The controller told people a refused request would never be retried (PR #1456)
+
+**It is retried on every resync, and the texts said the opposite.** Five texts — two events, two log lines
+and a doc comment — told a reader that a verb refused by authorization or by the endpoint policy would not be
+issued again. A consumer reading them reasonably concluded that granting the missing permission would not be
+enough and something on the resource had to be changed or deleted. Nothing does: the verb is reissued on
+every resync, which is precisely what lets a later grant recover on its own.
+
+The texts now say that, and the authorization event says explicitly that granting the permission is enough
+and nothing has to be changed or deleted. One claim of this shape survives deliberately, on the create that a
+method-rewriting redirect has already requested: that one genuinely is not reissued.
+
+> `Note (2027-01-01)` The retry itself was never removed and is not changed here. Removing it is what
+> reintroduced the undeletable resource of issue 818, which is why the doc comment now records the reason
+> rather than only the behaviour.
+
+### The secretRef Roles are written by the provider, not the controller (PR #1449)
+
+A documentation correction: the Roles that grant a generated controller access to a referenced Secret are
+created by this provider, and the page said the controller created them for itself. Readers sizing the
+controller's own permissions were being pointed at the wrong component.
+
+### unstructured-runtime 1.51.7 (PR #1457)
+
+Brings `otlpmetrichttp` 1.48.0 transitively and drops `cenkalti/backoff/v5`. No behaviour of this provider
+depends on the change; the bump was built and vetted on a disposable machine before merging.
+
 ## 2026-12-31 — 1.26.0
 
 One crash fix outweighs everything else here: a whole number inside a collected item took down the whole
