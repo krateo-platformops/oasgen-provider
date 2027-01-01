@@ -79,10 +79,20 @@ A documentation correction: the Roles that grant a generated controller access t
 created by this provider, and the page said the controller created them for itself. Readers sizing the
 controller's own permissions were being pointed at the wrong component.
 
-### unstructured-runtime 1.51.7 (PR #1457)
+### unstructured-runtime 1.51.7, which closes the controller's three open advisories (PR #1457)
 
-Brings `otlpmetrichttp` 1.48.0 transitively and drops `cenkalti/backoff/v5`. No behaviour of this provider
-depends on the change; the bump was built and vetted on a disposable machine before merging.
+**This is the bump 1.26.0's known issue said was coming.** The controller's `otlpmetrichttp` was at 1.47.0,
+with three open advisories against it at that version -- one about credentials disclosed through malformed
+OTLP exporter headers -- and all three name 1.48.0 as the first patched version. It reaches 1.48.0 here,
+transitively from the direct bump of unstructured-runtime, which is what the change was shaped to do.
+
+The boundary is exact and worth stating for anyone choosing a pin: `otlpmetrichttp` is **1.47.0 in every
+release up to and including 1.26.0, and 1.48.0 only from 1.26.1** (read from `go.mod` at each of the seven
+tags). The exposure was bounded before -- the controller's own code does not import the package -- but
+bounded is not removed, so a platform still on 1.26.0 or earlier, on any line, is still on 1.47.0.
+
+Also drops `cenkalti/backoff/v5`; `backoff/v7` is unaffected. No behaviour of this provider changes, and the
+bump was built and vetted on a disposable machine before merging.
 
 ## 2026-12-31 — 1.26.0
 
@@ -160,6 +170,10 @@ characters works.
 > bounds the exposure but does not remove it. The bump is the next change on this line and is **not** in
 > 1.26.0. An earlier draft of this entry called the 1.47.0 pin "deliberate", which read as a considered
 > decision rather than an unbumped version with advisories against it.
+>
+> `Note (2027-01-01)` **Resolved in 1.26.1**, which carries the bump this entry said was next. 1.26.0 and
+> every earlier release on every line remain at 1.47.0: a published version is immutable, so the only way
+> off 1.47.0 is forward to 1.26.1.
 - 1.24.1 is listed in `retracted-versions.yaml`, so a pinning consumer's CI refuses it (PR #1430).
 
 ## 2026-12-26 — 1.25.0
