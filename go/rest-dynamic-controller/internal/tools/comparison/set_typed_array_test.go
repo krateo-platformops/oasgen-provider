@@ -43,6 +43,7 @@ func reversed(in []interface{}) []interface{} {
 }
 
 func TestSetTypedArraysAreComparedAsMultisets(t *testing.T) {
+	t.Attr("okf-feature", "array-and-map-comparison")
 	cases := []struct {
 		name     string
 		setPaths []string

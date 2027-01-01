@@ -39,6 +39,7 @@ func realRefusal(t *testing.T) error {
 }
 
 func TestARefusedCreateIsRecordedAsCreateFailedAndPersisted(t *testing.T) {
+	t.Attr("okf-feature", "condition-reasons")
 	mg := driftMG(1, nil)
 	h, dyn := observeAuthzHandler(t, mg)
 

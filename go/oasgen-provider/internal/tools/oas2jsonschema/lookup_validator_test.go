@@ -14,6 +14,7 @@ import (
 // run. Validating that a lookup's PATH exists belongs with the per-lookup document plumbing, which the
 // controller half needs anyway.
 func TestValidateDependentLookups(t *testing.T) {
+	t.Attr("okf-feature", "dependent-lookups")
 	lookupResolver := func(name string) Verb {
 		return Verb{
 			Action: "create", Method: "POST", Path: "/x",

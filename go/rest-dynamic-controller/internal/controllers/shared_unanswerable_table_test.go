@@ -29,6 +29,7 @@ const sharedUnanswerableTable = "../../../../testdata/unanswerable-existence-cas
 // TestTheRuntimePredicateMatchesTheSharedTable asserts this module's predicate against every row,
 // so a change here that oasgen-provider does not follow turns the OTHER module's suite red.
 func TestTheRuntimePredicateMatchesTheSharedTable(t *testing.T) {
+	t.Attr("okf-feature", "existence-answerable")
 	b, err := os.ReadFile(sharedUnanswerableTable)
 	require.NoError(t, err,
 		"the shared unanswerable-existence table is missing. It is the only thing keeping this "+

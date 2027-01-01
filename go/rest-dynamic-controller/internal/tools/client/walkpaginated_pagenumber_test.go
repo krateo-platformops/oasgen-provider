@@ -94,6 +94,7 @@ func pageNumberVerb(maxPages int) *getter.VerbsDescription {
 // page one, so a walk that stopped there would report absence on a resource that exists -- and absence
 // is what the reconciler acts on by CREATING.
 func TestWalkPaginatedPageNumberFindsOnALaterPage(t *testing.T) {
+	t.Attr("okf-feature", "pagination")
 	server := pageNumberServer(t, [][]string{{"one", "two"}, {"three"}})
 	defer server.Close()
 
@@ -141,6 +142,7 @@ func TestWalkPaginatedPageNumberExhaustedIsASynthesisedNotFound(t *testing.T) {
 // produce a 404, because the reconciler creates on 404 -- so collapsing the two duplicates a resource
 // the walk never finished searching for.
 func TestWalkPaginatedPageNumberBoundIsNotAbsence(t *testing.T) {
+	t.Attr("okf-feature", "pagination")
 	// Every page announces a next one, so only the bound can stop the walk.
 	full := [][]string{{"a", "b"}, {"c", "d"}, {"e", "f"}, {"g", "h"}}
 	server := pageNumberServer(t, full)

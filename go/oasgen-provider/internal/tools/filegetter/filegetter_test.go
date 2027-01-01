@@ -17,6 +17,7 @@ import (
 )
 
 func TestGetFile(t *testing.T) {
+	t.Attr("okf-feature", "openapi-sources")
 	// Create a temporary directory for test files
 	tempDir, err := os.MkdirTemp("", "getfile_test")
 	if err != nil {

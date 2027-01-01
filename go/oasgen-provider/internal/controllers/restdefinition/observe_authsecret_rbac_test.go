@@ -78,6 +78,7 @@ func targetGVRForTest(cr *definitionv1alpha1.RestDefinition) schema.GroupVersion
 // reachable only from Create and Update, never reprovisioned the Role. The controller sat without read
 // access to its credential until something unrelated changed the spec, the OAS or the references.
 func TestObserveReportsDriftWhenTheAuthSecretRoleIsMissing(t *testing.T) {
+	t.Attr("okf-feature", "secret-rbac")
 	var msgs, lines []string
 	cr := restDefinitionForAuthRBACTest(t)
 	e := externalForHashTest(t, cr, &msgs, &lines)

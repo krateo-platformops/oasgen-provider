@@ -114,6 +114,7 @@ func TestNeededLookupNames(t *testing.T) {
 // success -- any alias but the first. There is deliberately no option to restore that behaviour, so the
 // assertion here is that two matches FAIL rather than resolving to either one.
 func TestMatchLookupItemAmbiguityIsAnError(t *testing.T) {
+	t.Attr("okf-feature", "dependent-lookups")
 	flows := []interface{}{
 		map[string]interface{}{"alias": "browser", "id": "id-1"},
 		map[string]interface{}{"alias": "browser-mfa", "id": "id-2"},
@@ -161,6 +162,7 @@ func TestMatchLookupItemAmbiguityIsAnError(t *testing.T) {
 // chained value addressable: GitHub declares ONE {ref} parameter whose value is "heads/<branch>", so the
 // default branch name alone cannot address the URL.
 func TestBindLookupParametersChaining(t *testing.T) {
+	t.Attr("okf-feature", "dependent-lookups")
 	l := getter.DependentLookup{
 		Name: "baseSha", Method: "GET", Path: "/repos/{owner}/{repo}/git/ref/{ref}", Select: ".object.sha",
 		Parameters: []getter.LookupParameter{

@@ -10,6 +10,7 @@ import (
 )
 
 func TestGenerateConfigurationSchema(t *testing.T) {
+	t.Attr("okf-feature", "configuration-fields")
 	// Common mock document with various parameters
 	mockDoc := &mockOASDocument{
 		Paths: map[string]*mockPathItem{
@@ -222,6 +223,7 @@ func getNestedValue(data map[string]interface{}, path ...string) (interface{}, b
 // `authentication` block, so there was no way to supply a credential and every request went out
 // unauthenticated, with no warning.
 func TestAPIKeySecurityScheme(t *testing.T) {
+	t.Attr("okf-feature", "authentication")
 	apiKey := func(name, header string) SecuritySchemeInfo {
 		return SecuritySchemeInfo{Name: name, Type: SchemeTypeAPIKey, In: "header", ParamName: header}
 	}

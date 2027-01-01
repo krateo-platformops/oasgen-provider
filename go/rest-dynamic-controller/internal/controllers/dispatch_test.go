@@ -35,6 +35,7 @@ func TestDispatchVerbAbsentAndNilSafe(t *testing.T) {
 }
 
 func TestCorrelationTokenReadsANestedSpecPath(t *testing.T) {
+	t.Attr("okf-feature", "dispatch")
 	got, ok := correlationToken(cr(map[string]interface{}{
 		"inputs": map[string]interface{}{"correlationId": "run-7"},
 	}), "inputs.correlationId")
@@ -89,6 +90,7 @@ func TestEchoedTokenAcceptsBothPathSpellings(t *testing.T) {
 }
 
 func TestFindCorrelatedItemFindsTheInvocation(t *testing.T) {
+	t.Attr("okf-feature", "dispatch")
 	items := []interface{}{
 		map[string]interface{}{"id": 1, "inputs": map[string]interface{}{"correlationId": "other"}},
 		map[string]interface{}{"id": 2, "inputs": map[string]interface{}{"correlationId": "run-7"}},
@@ -125,6 +127,7 @@ func TestFindCorrelatedItemOnAnEmptyCollection(t *testing.T) {
 // an ambiguous collection quietly resolved either way becomes a duplicate-run loop. It must be a hard
 // error naming the token, the count and the way out.
 func TestFindCorrelatedItemRefusesAnAmbiguousMatch(t *testing.T) {
+	t.Attr("okf-feature", "dispatch")
 	items := []interface{}{
 		map[string]interface{}{"id": 1, "inputs": map[string]interface{}{"correlationId": "run-7"}},
 		map[string]interface{}{"id": 2, "inputs": map[string]interface{}{"correlationId": "run-7"}},
@@ -163,6 +166,7 @@ func annotated(ann map[string]string) *unstructured.Unstructured {
 // and not-exists is what the reconciler acts on by calling Create — so a true answer here is the only
 // thing standing between a mistyped echoedAt and a duplicate run on every single reconcile.
 func TestAlreadyDispatchedIsPerTokenNotPerResource(t *testing.T) {
+	t.Attr("okf-feature", "dispatch")
 	for name, tc := range map[string]struct {
 		ann   map[string]string
 		token string

@@ -195,6 +195,7 @@ paths:
 // strings finds the pull request whose list item holds branch objects. That can only pass if the wiring
 // is real.
 func TestFindByEndToEndNormalizesBeforeMatching(t *testing.T) {
+	t.Attr("okf-feature", "jq-transforms")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

@@ -58,6 +58,7 @@ func offsetSent(t *testing.T, p Paginator) string {
 //
 // The declared limit is 100 and the server returns 50. The next window must start at 50, not at 100.
 func TestTheWindowAdvancesByItemsReceivedAndNotByTheDeclaredLimit(t *testing.T) {
+	t.Attr("okf-feature", "pagination")
 	p := NewOffsetLimitPaginator(olEmptyPageConfig(10))
 	p.Init()
 	assert.Equal(t, "0", offsetSent(t, p), "the first window starts at startOffset")

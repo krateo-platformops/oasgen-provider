@@ -60,6 +60,7 @@ func TestSetServedStorage(t *testing.T) {
 }
 
 func TestAppendVersion_NewVersionInjectsVacuumAndFlipsFlags(t *testing.T) {
+	t.Attr("okf-feature", "api-versions")
 	base := crdWith("g", "K",
 		apiextensionsv1.CustomResourceDefinitionVersion{Name: "v1-0-0", Served: true, Storage: true},
 	)

@@ -16,6 +16,7 @@ func infoWithVerbs(defaultPath string, verbs ...getter.VerbsDescription) *getter
 // The motivating case from #220: Aruba CloudServer reads from compute-provider 1.0 and creates against
 // 1.1, declared as a per-verb oasPath on the create verb only.
 func TestOASPathForSelectsThePerVerbDocument(t *testing.T) {
+	t.Attr("okf-feature", "openapi-sources")
 	cs := newClientSet(nil, infoWithVerbs("configmap://ks/compute/compute.json",
 		getter.VerbsDescription{Action: "findby", Method: "GET", Path: "/cloudServers"},
 		getter.VerbsDescription{Action: "get", Method: "GET", Path: "/cloudServers/{id}"},

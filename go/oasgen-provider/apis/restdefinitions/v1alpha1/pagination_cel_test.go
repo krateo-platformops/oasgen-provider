@@ -107,6 +107,7 @@ func evalRules(t *testing.T, rules []celRule, doc map[string]any) string {
 // reconciler create a duplicate of the resource it failed to find (#119). Refusing at admission is the
 // only place that costs nobody an external resource.
 func TestPaginationCELAdmission(t *testing.T) {
+	t.Attr("okf-feature", "definition-admission")
 	rules := rulesOf(t, paginationSchema(t))
 
 	pageNumber := map[string]any{
@@ -242,6 +243,7 @@ func TestPageNumberBodySignalCELAdmission(t *testing.T) {
 // considered -- and since a truncated search that reported absence would create a duplicate, the number
 // would be doing real damage while looking like a convenience.
 func TestMaxPagesIsRequiredWithNoDefault(t *testing.T) {
+	t.Attr("okf-feature", "definition-admission")
 	pag := paginationSchema(t)
 	pn := pag["properties"].(map[string]any)["pageNumber"].(map[string]any)
 

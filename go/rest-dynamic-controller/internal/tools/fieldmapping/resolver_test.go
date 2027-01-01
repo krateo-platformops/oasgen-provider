@@ -51,6 +51,7 @@ func mgWithCredsRef(ns, secretName, secretKey string) *unstructured.Unstructured
 }
 
 func TestResolveRequestResolvers_SecretRef(t *testing.T) {
+	t.Attr("okf-feature", "secret-values")
 	dyn := newFakeClientWithSecret(t, "ns1", "db-creds", "password", "hunter2")
 	mg := mgWithCredsRef("ns1", "db-creds", "password")
 
@@ -82,6 +83,7 @@ func TestResolveRequestResolvers_SecretRef(t *testing.T) {
 // / keyFromCustomResource must be able to address a secretRef nested inside an array — e.g. Keycloak's
 // spec.credentials[0].valueSecretRef — the exact shape the issue's reproduction used.
 func TestResolveRequestResolvers_SecretRefArrayPath(t *testing.T) {
+	t.Attr("okf-feature", "secret-values")
 	dyn := newFakeClientWithSecret(t, "ns1", "alice-secret", "password", "hunter2")
 	mg := &unstructured.Unstructured{
 		Object: map[string]interface{}{
@@ -124,6 +126,7 @@ func TestResolveRequestResolvers_SecretRefArrayPath(t *testing.T) {
 }
 
 func TestResolveRequestResolvers_MissingSecretIsError(t *testing.T) {
+	t.Attr("okf-feature", "secret-values")
 	scheme := runtime.NewScheme()
 	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{secretGVR: "SecretList"})
 	mg := mgWithCredsRef("ns1", "does-not-exist", "password")
@@ -266,6 +269,7 @@ func TestResolveRequestResolvers_DistinctSecretsNotDeduped(t *testing.T) {
 }
 
 func TestResolveSecretRefValueNotLeakedInErrors(t *testing.T) {
+	t.Attr("okf-feature", "secret-values")
 	scheme := runtime.NewScheme()
 	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{secretGVR: "SecretList"})
 	mg := mgWithCredsRef("ns1", "does-not-exist", "password")

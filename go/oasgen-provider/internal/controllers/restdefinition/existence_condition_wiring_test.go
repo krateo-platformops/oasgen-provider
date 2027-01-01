@@ -28,6 +28,7 @@ import (
 // appear somewhere in the message. A contains-check for "pushId" and "status.pushId" passes under the
 // swap, since each string is still present.
 func TestTheConditionTheCRReceivesCarriesTheRightValuesInTheRightPLACES(t *testing.T) {
+	t.Attr("okf-feature", "existence-answerable")
 	cr := &definitionv1alpha1.RestDefinition{
 		Spec: definitionv1alpha1.RestDefinitionSpec{
 			Resource: definitionv1alpha1.Resource{

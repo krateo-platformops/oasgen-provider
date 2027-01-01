@@ -33,6 +33,7 @@ import (
 //
 // That is the case for a test over a careful reading. A reflected field set has no diff to review.
 func TestGeneratedAuthFieldSets(t *testing.T) {
+	t.Attr("okf-feature", "authentication")
 	for _, tc := range []struct {
 		name string
 		typ  reflect.Type
@@ -78,6 +79,7 @@ func TestGeneratedAuthFieldSets(t *testing.T) {
 // CR, because a document can declare a header name that the endpoint does not actually enforce. A test that
 // only counted fields would not notice `header` turning into an internal.
 func TestAPIKeyHeaderIsADefaultableField(t *testing.T) {
+	t.Attr("okf-feature", "authentication")
 	sch, err := reflectSchema(reflect.TypeOf(APIKeyAuth{}))
 	if err != nil {
 		t.Fatal(err)

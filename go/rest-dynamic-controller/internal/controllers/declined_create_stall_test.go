@@ -111,6 +111,7 @@ func markers(order ...string) map[string]string {
 // observe must report absence so the runtime's own re-dispatch (worker.go's `!observation.ResourceExists`
 // arm) can retry the create once the referent appears.
 func TestADeclinedCreateIsNotReportedAsConverged(t *testing.T) {
+	t.Attr("okf-feature", "create-safety")
 	exists, upToDate, _ := observe404(t, markers(
 		meta.AnnotationKeyExternalCreatePending,
 		meta.AnnotationKeyExternalCreateNotRequested,
@@ -143,6 +144,7 @@ func TestAnAcceptedAsyncCreateStillReportsExists(t *testing.T) {
 // the runtime's own incomplete-create recovery observes. Whether the create landed is unknown, so absence
 // must not be asserted.
 func TestAnInterruptedCreateStillReportsExists(t *testing.T) {
+	t.Attr("okf-feature", "create-safety")
 	exists, upToDate, _ := observe404(t, markers(
 		meta.AnnotationKeyExternalCreateSucceeded,
 		meta.AnnotationKeyExternalCreateFailed,

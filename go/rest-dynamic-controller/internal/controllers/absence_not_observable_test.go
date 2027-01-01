@@ -67,6 +67,7 @@ func novaAfterReset() quotaGetClient {
 // finalizer is released. calls == 0 is the discriminating half: the get is not consulted at all, so a 200
 // that can only ever mean "present" cannot hold the finalizer.
 func TestAbsenceNotObservableReleasesOnASuccessfulDelete(t *testing.T) {
+	t.Attr("okf-feature", "absence-declarations")
 	h := &handler{}
 	cli := novaAfterReset()
 	info := quotaInfo(true)
@@ -95,6 +96,7 @@ func TestWithoutAbsenceNotObservableTheSameVendorStillHangs(t *testing.T) {
 // failure mode of this feature would be swallowing a real delete failure, so it is pinned for a 500 and for a
 // refusal alike.
 func TestAbsenceNotObservableNeverHidesAFailedDelete(t *testing.T) {
+	t.Attr("okf-feature", "absence-declarations")
 	for _, deleteErr := range []error{
 		&restclient.StatusError{StatusCode: http.StatusInternalServerError},
 		&restclient.StatusError{StatusCode: http.StatusForbidden},

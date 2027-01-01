@@ -32,6 +32,7 @@ func TestBuildExtras_StaticIdentifiersAndSpec(t *testing.T) {
 }
 
 func TestBuildExtras_WholeSpecForwarded(t *testing.T) {
+	t.Attr("okf-feature", "restaction-delegation")
 	mg := &unstructured.Unstructured{Object: map[string]interface{}{
 		"metadata": map[string]interface{}{"name": "r1", "namespace": "demo"},
 		"spec":     map[string]interface{}{"size": "large", "region": "eu"},
@@ -60,6 +61,7 @@ func TestBuildExtras_NilStaticNoIdentifiers(t *testing.T) {
 }
 
 func TestWriteObservedStatus(t *testing.T) {
+	t.Attr("okf-feature", "restaction-delegation")
 	mg := &unstructured.Unstructured{Object: map[string]interface{}{
 		"status": map[string]interface{}{
 			"conditions": []interface{}{map[string]interface{}{"type": "Ready"}},

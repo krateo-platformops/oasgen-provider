@@ -207,6 +207,7 @@ func deletingCR() *unstructured.Unstructured {
 // succeeds, the external resource is orphaned once the delete completes — one per reconcile for the
 // duration of the delete, measured at three on a live cluster.
 func TestCreateRefusesWhileDeleting(t *testing.T) {
+	t.Attr("okf-feature", "resource-lifecycle")
 	h, evs := handlerForCreateGuard()
 
 	err := h.Create(context.Background(), deletingCR())
@@ -228,6 +229,7 @@ func TestCreateRefusesWhileDeleting(t *testing.T) {
 // It asserts the guard is not what stops this call: with no deletionTimestamp, Create must get PAST the
 // guard and fail on the unwired swaggerInfoGetter instead. That specific error is the proof it proceeded.
 func TestCreateProceedsWhenNotDeleting(t *testing.T) {
+	t.Attr("okf-feature", "resource-lifecycle")
 	h, evs := handlerForCreateGuard()
 
 	err := h.Create(context.Background(), auditTestCR()) // no deletionTimestamp

@@ -64,6 +64,7 @@ func TestIsInResourceIdentifierComparison(t *testing.T) {
 
 // Both policies reach isInResource, so the setting must reach it through isItemMatch for AND and OR alike.
 func TestIsItemMatchHonoursIdentifierComparisonForBothPolicies(t *testing.T) {
+	t.Attr("okf-feature", "findby-search")
 	for _, policy := range []string{"AND", "OR", ""} {
 		cr := crWith(map[string]interface{}{"name": "MyRepo", "org": "Acme"}, nil)
 		item := map[string]interface{}{"name": "myrepo", "org": "ACME"}

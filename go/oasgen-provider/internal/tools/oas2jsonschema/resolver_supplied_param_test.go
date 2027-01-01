@@ -64,6 +64,7 @@ func resolverParamGenerator(t *testing.T, mapping []FieldMappingEntry) *OASSchem
 // and also the outcome of a fixture that never declared the parameter, a parse failure, or a schema this
 // test is not reading. The same document with the resolver removed must still carry the property.
 func TestAnUnconditionalResolverSuppliedParameterLeavesTheSpec(t *testing.T) {
+	t.Attr("okf-feature", "secret-values")
 	withResolver, _, err := resolverParamGenerator(t, []FieldMappingEntry{
 		{InPath: "userId", ResolverType: "dependentLookup", ResolverLookupName: "userByUsername"},
 	}).BuildSpecSchema()
@@ -181,6 +182,7 @@ func TestASecretRefIsRefusedOnlyWhereTheValueWouldReachTheURL(t *testing.T) {
 // controller and oasgen-render both call -- a check wired into a function nobody invokes is the dead-sink
 // defect this repo has already recorded twice.
 func TestGenerateRefusesASecretRefBoundToTheURL(t *testing.T) {
+	t.Attr("okf-feature", "secret-values")
 	_, err := resolverParamGenerator(t, []FieldMappingEntry{
 		{InPath: "userId", ResolverType: "secretRef"},
 	}).Generate()

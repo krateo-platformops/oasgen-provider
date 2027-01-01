@@ -87,6 +87,7 @@ func propNames(props map[string]any) []string {
 
 // The motivating case: name what you want, not the 149 things you do not.
 func TestIncludedSpecFields_NarrowsToTheAllowlist(t *testing.T) {
+	t.Attr("okf-feature", "spec-field-selection")
 	g := includeGenerator(includeCase{included: []string{"realm", "enabled", "displayName"}})
 	raw, _, err := g.BuildSpecSchema()
 	require.NoError(t, err)
@@ -109,6 +110,7 @@ func TestIncludedSpecFields_UnsetChangesNothing(t *testing.T) {
 
 // Dot-notation keeps the parent and only the listed children.
 func TestIncludedSpecFields_NestedPathKeepsOnlyListedChildren(t *testing.T) {
+	t.Attr("okf-feature", "spec-field-selection")
 	g := includeGenerator(includeCase{included: []string{"realm", "metadata.owner"}})
 	raw, _, err := g.BuildSpecSchema()
 	require.NoError(t, err)
@@ -145,6 +147,7 @@ func TestIncludedSpecFields_ParentOutranksChild(t *testing.T) {
 // A typo in an allowlist silently leaves a field OUT, which is invisible in the result -- so it is
 // refused, where the blocklist equivalent only warns.
 func TestIncludedSpecFields_UnknownFieldIsFatal(t *testing.T) {
+	t.Attr("okf-feature", "spec-field-selection")
 	g := includeGenerator(includeCase{included: []string{"realm", "dispalyName"}})
 	_, _, err := g.BuildSpecSchema()
 	require.Error(t, err)
@@ -193,6 +196,7 @@ func TestIncludedSpecFields_AlwaysKeepsConfigurationRef(t *testing.T) {
 // Without its required path parameter the kind cannot build its own URL -- the breakage #197 fixed,
 // which an allowlist could otherwise reintroduce by configuration.
 func TestIncludedSpecFields_AlwaysKeepsRequiredParameters(t *testing.T) {
+	t.Attr("okf-feature", "spec-field-selection")
 	g := includeGenerator(includeCase{
 		included: []string{"enabled"},
 		params: []ParameterInfo{

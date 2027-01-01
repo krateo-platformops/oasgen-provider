@@ -38,6 +38,7 @@ func additionalStatusFieldsRule(t *testing.T) string {
 // PullRequest's additionalStatusFields, and on an existing install the apply was refused outright. The only
 // way through was deleting the RestDefinition and its CRs — 24 publish records on the cluster that hit it.
 func TestAdditionalStatusFieldsIsAppendOnly(t *testing.T) {
+	t.Attr("okf-feature", "definition-admission")
 	rule := additionalStatusFieldsRule(t)
 
 	env, err := cel.NewEnv(

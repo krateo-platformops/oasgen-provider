@@ -78,6 +78,7 @@ func TestDriftSignatureFallsBackToTheReasonWhenNoFieldIsAttributable(t *testing.
 }
 
 func TestDriftRepeatsCountsOnlyTheSameSignature(t *testing.T) {
+	t.Attr("okf-feature", "unfixable-drift")
 	mg := driftMG(1, map[string]string{
 		annotationDriftSignature: "gen=1;field=size",
 		annotationDriftRepeats:   "3",

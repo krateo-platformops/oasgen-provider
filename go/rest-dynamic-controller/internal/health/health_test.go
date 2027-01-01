@@ -46,6 +46,7 @@ func serveOn(t *testing.T, ctx context.Context, ready ReadyFunc) net.Listener {
 // TestTheProbeSeesTheCheckResult is the point of the package: what a kubelet reads must follow the
 // controller's own answer, not a cached or default one.
 func TestTheProbeSeesTheCheckResult(t *testing.T) {
+	t.Attr("okf-feature", "controller-readiness")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -154,6 +155,7 @@ func TestCancellingTheContextStopsServing(t *testing.T) {
 // can be pointed at by mistake -- and wiring liveness to this check would restart every replica that is
 // correctly waiting for the lease.
 func TestOnlyReadyzIsServed(t *testing.T) {
+	t.Attr("okf-feature", "controller-readiness")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ln := serveOn(t, ctx, func(*http.Request) error { return nil })

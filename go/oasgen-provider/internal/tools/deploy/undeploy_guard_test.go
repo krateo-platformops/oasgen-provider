@@ -50,6 +50,7 @@ func newRepo(name string) *unstructured.Unstructured {
 // SkipDeploy, never for SkipCRD, and reflected a PREVIOUS reconcile's observation rather than the
 // cluster's state at the moment of deletion.
 func TestUndeploy_RefusesToDropCRDWithLiveInstances(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	logf := func(msg string, kv ...any) {}
 
 	t.Run("live instances: refuses, and says why", func(t *testing.T) {
@@ -386,6 +387,7 @@ func TestLiveInstanceCount_AnUnlistableKindAsksWhetherItsCRDExists(t *testing.T)
 // The second arm is the control that MUST delete. Without it this test also passes against an Undeploy
 // that uninstalls nothing under any circumstances -- the same green for the opposite reason.
 func TestUndeploy_DoesNotUninstallWhenTheKindIsUnlistable(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	logf := func(msg string, kv ...any) {}
 
 	build := func(t *testing.T, withCRD bool, deletes *[]string) client.WithWatch {

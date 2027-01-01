@@ -14,6 +14,7 @@ import (
 )
 
 func TestResolve(t *testing.T) {
+	t.Attr("okf-feature", "restaction-delegation")
 	t.Run("builds the /call request and returns the .status api map", func(t *testing.T) {
 		var gotQuery url.Values
 		var gotAuth string
@@ -99,6 +100,7 @@ func TestResolve(t *testing.T) {
 // response header was discarded, so a RESTAction whose stage FAILED was indistinguishable from one that
 // succeeded -- snowplow answers 200 either way.
 func TestResolveSurfacesFailedStages(t *testing.T) {
+	t.Attr("okf-feature", "restaction-delegation")
 	cases := []struct {
 		name   string
 		header string

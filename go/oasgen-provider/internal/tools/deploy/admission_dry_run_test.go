@@ -195,6 +195,7 @@ func renderShippedRDCDeployment(t *testing.T, ns string) *appsv1.Deployment {
 //
 // This one needs no cluster, so it runs in the unit suite on every PR -- the admission arm cannot.
 func TestTheRenderedDeploymentCarriesARealReadinessProbe(t *testing.T) {
+	t.Attr("okf-feature", "controller-readiness")
 	dep := renderShippedRDCDeployment(t, "demo-system")
 	c := dep.Spec.Template.Spec.Containers[0]
 

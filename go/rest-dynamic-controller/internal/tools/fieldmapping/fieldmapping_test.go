@@ -15,6 +15,7 @@ func getVerb(items ...getter.FieldMappingItem) []getter.VerbsDescription {
 }
 
 func TestNormalizeResponseBody_RelocateNested(t *testing.T) {
+	t.Attr("okf-feature", "field-mapping")
 	body := map[string]interface{}{
 		"run": map[string]interface{}{
 			"info": map[string]interface{}{"run_id": "abc", "experiment_id": float64(7)},
@@ -36,6 +37,7 @@ func TestNormalizeResponseBody_RelocateNested(t *testing.T) {
 }
 
 func TestNormalizeResponseBody_Alias(t *testing.T) {
+	t.Attr("okf-feature", "field-mapping")
 	body := map[string]interface{}{"role_name": "pull", "other": "unmapped"}
 	verbs := getVerb(getter.FieldMappingItem{
 		InResponse:       "role_name",

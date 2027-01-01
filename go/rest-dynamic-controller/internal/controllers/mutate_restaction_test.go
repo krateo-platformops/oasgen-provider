@@ -152,6 +152,7 @@ const tombstonePredicate = `if (.status | type) == "string" then (.status | asci
 // struct, so the predicate errored and the resource came back unverifiable — meaning deletion was never
 // actually verified for exactly the resources notFoundBody exists to serve.
 func TestExternalResourceStillExistsHonoursTombstoneBody(t *testing.T) {
+	t.Attr("okf-feature", "status-code-mapping")
 	h := &handler{}
 	cli := &mockGetClient{body: map[string]interface{}{
 		"status":       "Deleted",

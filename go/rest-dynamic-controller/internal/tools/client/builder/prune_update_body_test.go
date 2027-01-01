@@ -137,6 +137,7 @@ func updateBody(t *testing.T, spec map[string]interface{}, mappings ...getter.Fi
 }
 
 func TestPrune_NestedFieldAbsentFromUpdateSchemaIsNotSent(t *testing.T) {
+	t.Attr("okf-feature", "update-body-pruning")
 	body, _ := updateBody(t, map[string]interface{}{
 		"provider": map[string]interface{}{"network_type": "vxlan", "segmentation_id": int64(1234)},
 	})

@@ -97,6 +97,7 @@ func seedDrifted(t *testing.T, mg *unstructured.Unstructured, message string) {
 }
 
 func TestADelegatedUpdateReportsUpdatingAndNotAvailable(t *testing.T) {
+	t.Attr("okf-feature", "restaction-delegation")
 	mg := driftMG(1, nil)
 	mg.Object["spec"] = map[string]interface{}{"name": "n"}
 	seedDrifted(t, mg, "spec.name differs")

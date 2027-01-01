@@ -38,6 +38,7 @@ func fmPrimaryTypeOf(t *testing.T, s *Schema, name string) string {
 // TestComposeStatusSchema_InResponseMapping is the core M1 oasgen-side test: status fields relocated by a
 // response fieldMapping must resolve their type through the mapping's source path, not fall back to string.
 func TestComposeStatusSchema_InResponseMapping(t *testing.T) {
+	t.Attr("okf-feature", "status-fields")
 	rc := &ResourceConfig{
 		Identifiers:            []string{"run_id"},
 		AdditionalStatusFields: []string{"experiment_id", "permission", "opaque", "direct_field"},

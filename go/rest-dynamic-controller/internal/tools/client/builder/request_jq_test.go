@@ -182,6 +182,7 @@ func TestRequestJQOnBodyFieldAcceptsNonScalars(t *testing.T) {
 // the leak is not pre-existing, it is one the fix opened, and encoding a credential the API wants wrapped
 // is precisely what someone reaches for a transform to do.
 func TestTransformedSecretIsStillRedacted(t *testing.T) {
+	t.Attr("okf-feature", "log-redaction")
 	const raw = "s3cr3t-value"
 
 	ci := &CallInfo{FieldMapping: []getter.FieldMappingItem{{

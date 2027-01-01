@@ -27,6 +27,7 @@ import (
 // So this asserts the FIELD, not merely "no error": `CreateResult{}` also returns no error in some
 // shapes, and `Requested: false` is exactly what fails to close the marker.
 func TestACreateThatReachedTheVendorIsReportedAsRequested(t *testing.T) {
+	t.Attr("okf-feature", "create-safety")
 	h, _ := handlerForCreateGuard()
 	mg := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "example.krateo.io/v1alpha1",

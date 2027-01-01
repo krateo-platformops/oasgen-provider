@@ -101,6 +101,7 @@ func readyAfterCreateOutcome(t *testing.T, observeErr error) metav1.Condition {
 // The reasons are the runtime's exported constants, so a rename upstream is a compile error. The
 // message needles are asserted too, because two consumer fleets classify on them.
 func TestEachCreateOutcomeStateReportsItsOwnReason(t *testing.T) {
+	t.Attr("okf-feature", "create-safety")
 	// The error our code really returns for a kind whose existence check can never answer.
 	stranded := getter.Resource{
 		Kind: "GitPush",

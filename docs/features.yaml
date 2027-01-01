@@ -1,0 +1,273 @@
+component: oasgen-provider
+features:
+  - id: rest-api-to-crd
+    name: Turn a REST API into a Kubernetes API
+    description: A RestDefinition maps the endpoints of an OpenAPI document to a resource, and oasgen-provider generates its CRD and deploys a controller for it.
+    group: Define an API from an OpenAPI document
+    doc: overview.md#the-pipeline
+    levels: [unit, kind]
+  - id: openapi-versions
+    name: Use OpenAPI 3.0, 3.1 or Swagger 2.0 documents
+    description: A RestDefinition can point at an OpenAPI 3.x document or a Swagger 2.0 document, without converting it first.
+    group: Define an API from an OpenAPI document
+    doc: overview.md#overview
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: openapi-sources
+    name: Keep the documents in ConfigMaps or at URLs
+    description: spec.oasPath reads the OpenAPI document from a ConfigMap or an HTTP URL, a change to the content of a ConfigMap document is detected, and a verb can name a document of its own.
+    group: Define an API from an OpenAPI document
+    doc: api.md#top-level
+    levels: [unit]
+  - id: server-url
+    name: Point a resource at your own server
+    description: spec.serverURL replaces the base URL the document declares, for a self-hosted instance of the service.
+    group: Define an API from an OpenAPI document
+    since: "0.52.0"
+    doc: restdefinition-crd-reference.md#restdefinitionspec
+    levels: [unit]
+  - id: preview
+    name: Preview the CRDs without applying them
+    description: The oasgen-render service returns the CRDs the controller would generate for a RestDefinition, with the errors and warnings, without reading a cluster.
+    group: Define an API from an OpenAPI document
+    since: "0.25.0"
+    doc: api.md#preview-oasgen-render
+    levels: [unit]
+  - id: kind-collision
+    name: Refuse a kind that would shadow a built-in one
+    description: A generated CRD whose names collide with a resource built into Kubernetes is refused instead of applied.
+    group: Define an API from an OpenAPI document
+    levels: [unit]
+  - id: api-versions
+    name: Move to a new API version without webhooks
+    description: When the version of the document changes, the CRD gains the new version, and existing resources are labelled with the version that serves them.
+    group: Define an API from an OpenAPI document
+    doc: api.md#generated-resources
+    levels: [unit, kind]
+  - id: definition-delete
+    name: Delete a RestDefinition safely
+    description: Deleting a RestDefinition removes its controller, and keeps the generated CRD while resources of its kind exist or when the deletion policy is orphan.
+    group: Define an API from an OpenAPI document
+    levels: [unit, kind]
+    notCovered: The tests cover only part of this feature.
+  - id: upgrade-regeneration
+    name: Regenerate CRDs after a provider upgrade
+    description: After an upgrade the provider generates the CRDs again with the new build, unless this is switched off.
+    group: Define an API from an OpenAPI document
+    since: "0.53.0"
+    doc: configuration.md#provider-chart-values-top-level
+    levels: [unit]
+  - id: spec-field-selection
+    name: Choose which fields the resource has
+    description: includedSpecFields or excludedSpecFields narrow the fields of the generated resource, and required parameters are kept.
+    group: Shape the generated API
+    doc: api.md#specresource
+    levels: [unit]
+  - id: configuration-fields
+    name: Set shared parameters once
+    description: configurationFields moves API parameters into a Configuration resource, which the resources of the kind refer to.
+    group: Shape the generated API
+    doc: api.md#generated-resources
+    levels: [unit]
+  - id: status-fields
+    name: See server values in status
+    description: identifiers and additionalStatusFields are copied from the API response to the status of the resource, typed from the document.
+    group: Shape the generated API
+    doc: api.md#status-typing-and-string-fallback
+    levels: [unit]
+  - id: cel-rules
+    name: Validate resources at admission with CEL
+    description: x-kubernetes-validations rules in the OpenAPI document are carried into the CRD, and a rule the apiserver would refuse is dropped with a warning.
+    group: Shape the generated API
+    since: "1.8.4"
+    doc: configuration.md#admission-rules-from-your-oas-document--x-kubernetes-validations
+    levels: [unit]
+  - id: definition-admission
+    name: Catch mistakes in a RestDefinition at admission
+    description: The RestDefinition CRD carries CEL rules that refuse invalid declarations, such as a pagination block with two strategies.
+    group: Shape the generated API
+    doc: api.md#composition-rules-cel-at-admission
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: schema-warnings
+    name: See what is wrong in a declaration
+    description: status.schemaWarnings lists the problems the last generation found, such as a named field the document does not have, without failing the RestDefinition.
+    group: Shape the generated API
+    since: "0.54.0"
+    doc: configuration.md#checking-a-restdefinitions-declarations--statusschemawarnings
+    levels: [unit]
+  - id: resource-lifecycle
+    name: Create, update and delete external resources
+    description: The generated controller creates, reads, updates and deletes the object in the external API to match the custom resource.
+    group: Run the generated resources
+    doc: overview.md#verbs-and-actions
+    levels: [unit, kind]
+  - id: findby-search
+    name: Find a resource by its identifiers
+    description: A findby verb searches a collection, bare or wrapped in an envelope, for the item whose identifiers match.
+    group: Run the generated resources
+    doc: api.md#actions
+    levels: [unit]
+  - id: pagination
+    name: Search collections with several pages
+    description: Page number, offset and limit, and continuation token pagination are followed, and a search that cannot be finished is not read as absence.
+    group: Run the generated resources
+    doc: api.md#actions
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: drift-comparison
+    name: Choose what counts as drift
+    description: "compareScope selects the fields compared between the resource and the API response: all of them, identifiers and status fields, or those the update can send."
+    group: Run the generated resources
+    doc: api.md#specresource
+    levels: [unit]
+  - id: array-and-map-comparison
+    name: Compare reordered lists and exact maps
+    description: Declarations in the OpenAPI document make a list compare without regard to order, or report a map key the resource does not name.
+    group: Run the generated resources
+    doc: configuration.md#comparing-an-array-the-vendor-returns-reordered--x-kubernetes-list-type
+    levels: [unit]
+  - id: unfixable-drift
+    name: See differences that an update cannot fix
+    description: A difference that stays after repeated updates, or a changed field that the API cannot be updated with, is reported on the resource instead of passing as up to date.
+    group: Run the generated resources
+    doc: rdc-ready-reasons.md#rest-dynamic-controller-condition-reasons
+    levels: [unit]
+  - id: create-safety
+    name: Avoid repeating an uncertain create
+    description: When it is not known whether a create reached the API, the resource reports that state instead of reporting itself converged.
+    group: Run the generated resources
+    doc: configuration.md#bounding-an-unanswered-create--rest_controller_create_outcome_unresolved_after
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: refused-create-retry
+    name: Retry a create that a 409 refused
+    description: A create verb can name the 409 answers that mean nothing was created, so that the create is tried again.
+    group: Run the generated resources
+    since: "1.6.0"
+    doc: api.md#per-verb-tuning-verbsdescription-items
+    levels: [unit]
+  - id: dispatch
+    name: Trigger one-off actions
+    description: A dispatch verb calls an action endpoint such as a workflow run, and finds that run again by a token, so that it is not fired twice.
+    group: Fit a real REST API
+    since: "0.32.0"
+    doc: api.md#dispatch-and-correlation
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: async-operations
+    name: Wait for long-running operations
+    description: A verb can poll the operation an API returns until it succeeds or fails, within one reconcile or across several.
+    group: Fit a real REST API
+    since: "0.10.0"
+    doc: api.md#per-verb-tuning-verbsdescription-items
+    levels: [unit]
+  - id: restaction-delegation
+    name: Delegate a verb to a RESTAction
+    description: observeApiRef, createApiRef, updateApiRef and deleteApiRef hand a verb to a snowplow RESTAction, for operations that need several calls.
+    group: Fit a real REST API
+    since: "0.10.0"
+    doc: api.md#delegated-verbs-apiref
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: field-mapping
+    name: Map fields whose names differ
+    description: fieldMapping relates a field of the resource to a different path, parameter or value in the request or response.
+    group: Fit a real REST API
+    doc: api.md#per-verb-tuning-verbsdescription-items
+    levels: [unit]
+  - id: jq-transforms
+    name: Reshape requests and responses with jq
+    description: requestTransform and responseTransform rewrite a body with a jq program, written inline or read from a ConfigMap or URL.
+    group: Fit a real REST API
+    doc: api.md#when-the-request-and-response-shapes-differ
+    levels: [unit]
+  - id: dependent-lookups
+    name: Look up an id before calling
+    description: A request value can be read from another endpoint of the API first, such as an id found by name.
+    group: Fit a real REST API
+    doc: restdefinition-crd-reference.md#restdefinitionspecresourceverbsdescriptionindexfieldmappingindexresolverdependentlookup
+    levels: [unit]
+  - id: status-code-mapping
+    name: Say what a status code or body means
+    description: successCodes, tolerateCodes, notFoundCodes and notFoundBody tell the controller how to read the answers of an API.
+    group: Fit a real REST API
+    doc: api.md#per-verb-tuning-verbsdescription-items
+    levels: [unit]
+  - id: absence-declarations
+    name: Declare how an API shows absence
+    description: A RestDefinition can say that an empty search result proves absence, or that a successful delete cannot be confirmed by reading.
+    group: Fit a real REST API
+    since: "1.2.0"
+    doc: restdefinition-crd-reference.md#restdefinitionspecresourceabsenceisauthoritative
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: update-body-pruning
+    name: Send only what the update accepts
+    description: Nested fields that the update request body does not list are left out, the resource names them, and pruneUpdateBody switches this off.
+    group: Fit a real REST API
+    since: "1.8.6"
+    doc: rdc-ready-reasons.md#rest-dynamic-controller-condition-reasons
+    levels: [unit]
+  - id: authentication
+    name: Authenticate with a token, a password or an API key
+    description: Bearer, basic and API-key-in-header schemes of the document become fields of a Configuration resource that refer to Kubernetes Secrets.
+    group: Credentials and access
+    doc: api.md#authentication
+    levels: [unit]
+  - id: secret-values
+    name: Fill request fields from Secrets
+    description: A field mapping can take a value from a Secret, so that the value is not written in the resource.
+    group: Credentials and access
+    since: "0.12.0"
+    doc: api.md#per-verb-tuning-verbsdescription-items
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: secret-rbac
+    name: Grant access to the named Secrets only
+    description: The provider writes Roles that let the controller read the Secrets that resources and configurations name, and removes them when no longer used.
+    group: Credentials and access
+    levels: [unit]
+    doc: api.md#authentication
+    notCovered: The tests cover only part of this feature.
+  - id: configuration-consent
+    name: Require consent to use a Configuration elsewhere
+    description: "Off by default (rdc.crossNamespaceConfigurationConsent: false). When on, a resource may use a Configuration of another namespace only if RBAC grants its namespace that use."
+    group: Credentials and access
+    since: "1.26.0"
+    doc: log.md#a-configuration-is-asked-whether-a-namespace-may-use-it-before-it-is-read-pr-1435-issue-1371
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: endpoint-policy
+    name: Limit where credentials are sent
+    description: Requests go only to the hosts the OpenAPI document names, plus those in rdc.endpointAllowlist, unless any host is allowed.
+    group: Credentials and access
+    since: "0.50.0"
+    doc: configuration.md#where-a-credentialed-request-may-go--rdcendpointallowlist
+    levels: [unit]
+  - id: log-redaction
+    name: Keep credentials out of HTTP logs
+    description: Credential headers and values read from Secrets are redacted in the HTTP dumps and API error text that the controller logs.
+    group: Credentials and access
+    doc: configuration.md#debugging-a-single-resource
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: condition-reasons
+    name: Read why a resource is not Ready
+    description: The conditions of a generated resource carry documented reasons, such as a pending operation, a refused create or a denied credential.
+    group: Status and operations
+    doc: rdc-ready-reasons.md#rest-dynamic-controller-condition-reasons
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: existence-answerable
+    name: Know whether a lost create can be recovered
+    description: The ExistenceAnswerable condition of a RestDefinition says whether the controller can check that an object exists before it has its id.
+    group: Status and operations
+    doc: restdefinition-conditions.md#what-this-controller-declares
+    levels: [unit]
+  - id: controller-readiness
+    name: Probe the generated controllers
+    description: Each generated controller serves /readyz, and its Deployment uses it as the readiness probe.
+    group: Status and operations
+    doc: configuration.md#the-readiness-listener--rdchealthprobeport-and-rdcreadinessprobe
+    levels: [unit]

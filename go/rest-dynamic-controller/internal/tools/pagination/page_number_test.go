@@ -59,6 +59,7 @@ func linkSignal() *getter.PageNumberResponse {
 // a 404. A row flipping to Exhausted does not mean "a test got stricter"; it means this code would
 // duplicate an external resource it never finished searching for.
 func TestPageNumberNeverConcludesAbsenceFromAMissingSignal(t *testing.T) {
+	t.Attr("okf-feature", "pagination")
 	cases := []struct {
 		name string
 		cfg  *getter.PageNumberConfig

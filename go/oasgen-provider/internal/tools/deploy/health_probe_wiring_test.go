@@ -44,6 +44,7 @@ func chartValues(t *testing.T) map[string]any {
 //	rdc.healthProbePort                  -> REST_CONTROLLER_HEALTH_PROBE_PORT, what the binary binds
 //	rdc.readinessProbe.httpGet.port      -> what the kubelet probes
 func TestTheReadinessProbePortMatchesTheListenerPort(t *testing.T) {
+	t.Attr("okf-feature", "controller-readiness")
 	v := chartValues(t)
 	rdc, ok := v["rdc"].(map[string]any)
 	require.True(t, ok, "rdc is not a mapping")
@@ -100,6 +101,7 @@ func TestNoLivenessProbeIsWiredToTheReadinessCheck(t *testing.T) {
 // A probe configured in values.yaml and a port never delivered to the binary look identical in a values
 // diff, and produce every pod NotReady.
 func TestTheConfigMapCarriesTheHealthPortToTheBinary(t *testing.T) {
+	t.Attr("okf-feature", "controller-readiness")
 	p := filepath.Join("..", "..", "..", "..", "..", "helm", "oasgen-provider", "assets", "rdc", "configmap.yaml")
 	b, err := os.ReadFile(p)
 	require.NoError(t, err, "could not read the rdc ConfigMap asset at %s", p)

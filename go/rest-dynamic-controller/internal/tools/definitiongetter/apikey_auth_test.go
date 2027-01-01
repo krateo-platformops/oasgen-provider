@@ -48,6 +48,7 @@ func apiKeyAuthMethods(extra map[string]interface{}) map[string]interface{} {
 // the credential verbatim in a header the document names. Before this, apiKey produced no auth block at all
 // and every request went out unauthenticated.
 func TestParseAuthentication_APIKey(t *testing.T) {
+	t.Attr("okf-feature", "authentication")
 	dyn := seedSecret(t, "demo", "creds", "token", "s3cr3t")
 
 	t.Run("credential is sent verbatim in the declared header", func(t *testing.T) {

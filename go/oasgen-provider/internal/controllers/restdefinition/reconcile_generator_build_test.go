@@ -166,6 +166,7 @@ func settleAt(t *testing.T, build string, regenerate bool) *secretRefLoop {
 // already present. Before the fix, Create skipped generation and stamped the new build -- leaving a
 // stale schema that no later reconcile would repair, because the stamp had made the drift check false.
 func TestCreateRegeneratesWhenTheGeneratorMovedUnderAnExistingCRD(t *testing.T) {
+	t.Attr("okf-feature", "upgrade-regeneration")
 	l := settleAt(t, "0.56.0-aaaaaaa", true)
 	marker := l.markTheGeneratedCRD()
 
@@ -216,6 +217,7 @@ func TestCreateDoesNotStampABuildItDidNotRenderWith(t *testing.T) {
 // measuring nothing about the generator check. Here the build has NOT moved, so the tamper must survive
 // -- which also pins that the fix did not turn every Create into a re-render of every CRD it finds.
 func TestCreateOnAnUnchangedGeneratorRendersNothing(t *testing.T) {
+	t.Attr("okf-feature", "upgrade-regeneration")
 	l := settleAt(t, "0.56.0-aaaaaaa", true)
 	marker := l.markTheGeneratedCRD()
 

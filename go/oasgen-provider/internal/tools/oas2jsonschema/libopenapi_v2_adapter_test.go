@@ -75,6 +75,7 @@ func parseV2Doc(t *testing.T, spec string) OASDocument {
 
 // Before #196 this failed with "supplied spec is a different version (oas2)".
 func TestV2_DocumentIsAccepted(t *testing.T) {
+	t.Attr("okf-feature", "openapi-versions")
 	doc := parseV2Doc(t, argoShapedV2)
 	assert.Equal(t, "2.11.0", doc.Version(), "the CRD version comes from info.version in 2.0 just as in 3.x")
 }
@@ -82,6 +83,7 @@ func TestV2_DocumentIsAccepted(t *testing.T) {
 // `type: basic` must become the v3 vocabulary the configuration builder matches on, or a 2.0 document
 // declaring basic auth generates NO authentication field and every request goes out unauthenticated.
 func TestV2_SecurityDefinitionsTranslateToTheV3Vocabulary(t *testing.T) {
+	t.Attr("okf-feature", "openapi-versions")
 	doc := parseV2Doc(t, argoShapedV2)
 	schemes := doc.SecuritySchemes()
 	require.Len(t, schemes, 2)
@@ -220,6 +222,7 @@ paths:
 
 // End to end: a 2.0 document must generate a spec schema, which is the whole point of accepting one.
 func TestV2_GeneratesASpecSchema(t *testing.T) {
+	t.Attr("okf-feature", "openapi-versions")
 	doc := parseV2Doc(t, argoShapedV2)
 
 	g := NewOASSchemaGenerator(doc, DefaultGeneratorConfig(), &ResourceConfig{
@@ -243,6 +246,7 @@ func TestV2_GeneratesASpecSchema(t *testing.T) {
 
 // 3.x must be untouched by the sniff: the overwhelming majority of documents take that path.
 func TestV2_SniffStillRoutesV3Documents(t *testing.T) {
+	t.Attr("okf-feature", "openapi-versions")
 	doc := parseV2Doc(t, keycloakShapedSpec)
 	assert.Equal(t, "26.0.0", doc.Version())
 	_, ok := doc.FindPath("/admin/realms/{realm}/users")

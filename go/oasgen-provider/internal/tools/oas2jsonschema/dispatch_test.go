@@ -162,6 +162,7 @@ func TestCorrelationItemSchemaIsInertWithoutADispatchVerb(t *testing.T) {
 // a validation warning on every correctly-declared dispatch kind, for a base action it is defined not
 // to have.
 func TestDispatchIsAValidBaseActionOnItsOwn(t *testing.T) {
+	t.Attr("okf-feature", "dispatch")
 	base, err := determineBaseAction(dispatchShapedVerbs())
 
 	require.NoError(t, err)
@@ -177,6 +178,7 @@ func TestValidateSchemasIsQuietForADispatchOnlyResource(t *testing.T) {
 // The last way to reach the failure the whole verb exists to prevent: a mistyped echo path never
 // matches, so the invocation reads as absent forever and Create fires on every reconcile.
 func TestValidateCorrelationEchoRefusesAnUndeclaredRoot(t *testing.T) {
+	t.Attr("okf-feature", "dispatch")
 	g := dispatchGenerator()
 	g.resourceConfig.Verbs[0].Correlation.EchoedAt = ".conclsion" // typo for .conclusion
 

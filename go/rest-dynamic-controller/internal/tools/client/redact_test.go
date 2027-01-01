@@ -19,6 +19,7 @@ import (
 // A header whose job is to carry a credential does not need to be recognised by value to be known
 // dangerous, so these are redacted by NAME.
 func TestRedactHidesCredentialHeadersNobodyRegistered(t *testing.T) {
+	t.Attr("okf-feature", "log-redaction")
 	const token = "ghp_averysecrettokenvalue"
 	dump := "GET /repos/o/r HTTP/1.1\r\n" +
 		"Host: api.github.com\r\n" +
@@ -37,6 +38,7 @@ func TestRedactHidesCredentialHeadersNobodyRegistered(t *testing.T) {
 }
 
 func TestRedactCoversTheOtherCredentialHeaders(t *testing.T) {
+	t.Attr("okf-feature", "log-redaction")
 	for _, h := range []string{"Proxy-Authorization", "Cookie", "X-Api-Key", "X-Auth-Token", "Private-Token"} {
 		t.Run(h, func(t *testing.T) {
 			dump := "GET / HTTP/1.1\r\n" + h + ": supersecret\r\n\r\n"

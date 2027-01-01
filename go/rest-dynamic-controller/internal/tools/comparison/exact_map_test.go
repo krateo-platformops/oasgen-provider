@@ -26,6 +26,7 @@ func exact(paths ...string) *Comparer {
 
 // SUBJECT: a key the remote holds and the CR does not name is drift, and the verdict names it.
 func TestExactMapReportsAnUnmanagedRemoteKey(t *testing.T) {
+	t.Attr("okf-feature", "array-and-map-comparison")
 	mg := map[string]interface{}{"metadata": map[string]interface{}{"owner": "team-a"}}
 	rm := map[string]interface{}{"metadata": map[string]interface{}{"owner": "team-a", "stray": "x"}}
 

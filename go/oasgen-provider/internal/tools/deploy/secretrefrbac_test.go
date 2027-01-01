@@ -48,6 +48,7 @@ func keycloakUser(ns string, creds []any) *unstructured.Unstructured {
 // that note was written from one consumer's plain-dotted paths, and this consumer's are predicate paths.
 // A collector built to the note would have granted this kind no Role at all.
 func TestTheKeycloakUserAcceptanceCase(t *testing.T) {
+	t.Attr("okf-feature", "secret-values")
 	verbs := secretRefVerbs(
 		"spec.credentials[?type=password].valueSecretRef.name",
 		"spec.credentials[?type=otp].secretDataSecretRef.name",

@@ -67,6 +67,7 @@ func liveBackfillCRD() *apiextensionsv1.CustomResourceDefinition {
 // The second cluster cannot be used as a test bed (it is production, and the version gap would confound
 // any failure), so this is the closest honest substitute: real apiserver, real objects, real selector.
 func TestBackfillStampsRealInstancesOnACluster(t *testing.T) {
+	t.Attr("okf-feature", "api-versions")
 	const ns = "default"
 	const unlabelledCount = 7
 

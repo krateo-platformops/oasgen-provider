@@ -38,6 +38,7 @@ func evalConflict(prog *getter.JQProgram, code int, body string) bool {
 // SAME faultcode and envelope, but answers that mean the request did something or the resource exists. A
 // predicate that could only confirm would be worth less than none; each of these must stay unclassified.
 func TestConflictNotCreatedBodyClassifiesOnlyWhatThePredicateAccepts(t *testing.T) {
+	t.Attr("okf-feature", "refused-create-retry")
 	require.True(t, evalConflict(lockedPredicate(), http.StatusConflict, ironicFault(nodeLocked)),
 		"control: the documented 'locked, please retry' answer is classified")
 
@@ -90,6 +91,7 @@ func TestConflictNotCreatedBodyUnreadableBodiesNeverMatch(t *testing.T) {
 // A BROKEN PREDICATE IS NO MATCH, never a classification: an error at compile or run time, a non-boolean
 // result, and an unresolved module reference all leave the 409 to the existence check.
 func TestConflictNotCreatedBodyBrokenPredicatesNeverMatch(t *testing.T) {
+	t.Attr("okf-feature", "refused-create-retry")
 	body := ironicFault(nodeLocked)
 	for name, prog := range map[string]*getter.JQProgram{
 		"does not compile":  {Inline: `.error_message | (`},

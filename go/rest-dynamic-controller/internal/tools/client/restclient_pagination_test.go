@@ -52,6 +52,7 @@ paths:
 )
 
 func TestFindBy_Pagination_HeaderToken(t *testing.T) {
+	t.Attr("okf-feature", "pagination")
 	// Mock server that simulates pagination via headers
 	page1Response := `{"items": [{"id": "1", "name": "one"}]}`
 	page2Response := `{"items": [{"id": "2", "name": "two"}]}`

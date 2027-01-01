@@ -203,6 +203,7 @@ func TestDependentLookupResourceCELAdmission(t *testing.T) {
 // TestDependentLookupNamesMustBeUnique covers the rule on the list itself: a resolver names a lookup, so
 // two lookups sharing a name leave which one runs decided by list order.
 func TestDependentLookupNamesMustBeUnique(t *testing.T) {
+	t.Attr("okf-feature", "definition-admission")
 	rules := rulesOf(t, schemaAt(t, "properties", "dependentLookups"))
 
 	t.Run("distinct names", func(t *testing.T) {
@@ -216,6 +217,7 @@ func TestDependentLookupNamesMustBeUnique(t *testing.T) {
 // TestDependentLookupSelectXorMatch pins that a lookup declares exactly one way of extracting its value.
 // Neither leaves nothing to substitute; both leaves which one wins to the implementation.
 func TestDependentLookupSelectXorMatch(t *testing.T) {
+	t.Attr("okf-feature", "definition-admission")
 	rules := rulesOf(t, schemaAt(t, "properties", "dependentLookups", "items"))
 
 	match := map[string]any{

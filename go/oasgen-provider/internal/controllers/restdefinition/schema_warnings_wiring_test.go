@@ -81,6 +81,7 @@ func docSetFor(t *testing.T) (*oas2jsonschema.DocumentSet, *definitionv1alpha1.R
 
 // The regression test for #462: a render that produces warnings must leave them on status.
 func TestGenerateAndApplyCRDsRecordsSchemaWarningsOnStatus(t *testing.T) {
+	t.Attr("okf-feature", "schema-warnings")
 	e := externalForWarningTest(t)
 	docs, cr := docSetFor(t)
 	require.Empty(t, cr.Status.SchemaWarnings, "the fixture must start clean or this proves nothing")
@@ -104,6 +105,7 @@ func TestGenerateAndApplyCRDsRecordsSchemaWarningsOnStatus(t *testing.T) {
 // stale warning on its status and a render that produces none: if the assignment were conditional on
 // `len(warnings) > 0`, the stale entry would survive and the surface would never be trustworthy.
 func TestGenerateAndApplyCRDsClearsStaleSchemaWarnings(t *testing.T) {
+	t.Attr("okf-feature", "schema-warnings")
 	e := externalForWarningTest(t)
 	docs, cr := docSetFor(t)
 	cr.Spec.Resource.ExcludedSpecFields = nil // the declaration is now correct

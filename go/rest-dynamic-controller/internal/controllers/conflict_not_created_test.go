@@ -32,6 +32,7 @@ func notReleasedOnly() []getter.ConflictNotCreatedMatcher {
 // it and must NOT classify the other two, because classifying "it exists" as "nothing created" retries
 // the create and duplicates (the risk #676 measured with six 409s).
 func TestConflictNotCreatedClassifiesOnlyTheNamedSibling(t *testing.T) {
+	t.Attr("okf-feature", "refused-create-retry")
 	body := func(typeKey string) string {
 		return `{"typeKey": "` + typeKey + `", "message": "The feed name 'x' is currently reserved because a feed with that name was either recently renamed or is in the recycle bin."}`
 	}
@@ -76,6 +77,7 @@ func TestConflictNotCreatedIsExactEquality(t *testing.T) {
 // THE 409 GATE LIVES IN CODE. The very body that matches on a 409 must not classify under any other status,
 // above all a 5xx, where the vendor may have committed and lost the acknowledgement.
 func TestConflictNotCreatedIsConsultedOnlyOnA409(t *testing.T) {
+	t.Attr("okf-feature", "refused-create-retry")
 	body := `{"typeKey": "FeedNotReleasedException"}`
 	require.True(t, conflictBodyShowsNotCreated(notReleasedOnly(), 409, conflictErr(409, body), logging.NewNopLogger()),
 		"control: the same body classifies on a 409")

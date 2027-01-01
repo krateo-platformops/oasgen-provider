@@ -527,6 +527,7 @@ func TestDynamicGetter_Get(t *testing.T) {
 }
 
 func TestGetSecret(t *testing.T) {
+	t.Attr("okf-feature", "authentication")
 	tests := []struct {
 		name           string
 		secret         *unstructured.Unstructured

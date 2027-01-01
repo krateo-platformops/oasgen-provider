@@ -18,6 +18,7 @@ import (
 // A host the document does not name and the operator did not allow must be REFUSED, and the error must
 // name the host rather than surfacing as a transport failure an operator would read as the vendor's fault.
 func TestCallRefusesAHostTheDocumentDoesNotName(t *testing.T) {
+	t.Attr("okf-feature", "endpoint-policy")
 	var attackerHits int32
 	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&attackerHits, 1)
@@ -53,6 +54,7 @@ func TestCallRefusesAHostTheDocumentDoesNotName(t *testing.T) {
 //
 // Found by the production-Transport guard test rather than by review, and this pins it.
 func TestTheGuardStillAppliesWithDebugEnabled(t *testing.T) {
+	t.Attr("okf-feature", "endpoint-policy")
 	var attackerHits int32
 	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&attackerHits, 1)

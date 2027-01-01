@@ -278,6 +278,7 @@ func emptySecretRefDigest(t *testing.T) string {
 // Remove the sync from Create and Update and this fails before any Role is asserted: Create never stores
 // the digest, so Observe compares "" with the empty set's digest on every pass and the loop never settles.
 func TestSecretRefRBACIsProvisionedAndRevokedThroughTheReconcileLoop(t *testing.T) {
+	t.Attr("okf-feature", "secret-rbac")
 	l := newSecretRefLoop(t)
 	roleName := deploy.SecretRefRoleName(targetGVRForTest(l.cr))
 	empty := emptySecretRefDigest(t)

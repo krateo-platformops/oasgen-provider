@@ -16,6 +16,7 @@ import (
 )
 
 func TestFetch_HTTP(t *testing.T) {
+	t.Attr("okf-feature", "jq-transforms")
 	var hits int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
@@ -47,6 +48,7 @@ func TestFetch_HTTPNon200(t *testing.T) {
 }
 
 func TestFetch_ConfigMap(t *testing.T) {
+	t.Attr("okf-feature", "jq-transforms")
 	cm := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "v1",
 		"kind":       "ConfigMap",

@@ -109,6 +109,7 @@ func notFoundErr() error {
 }
 
 func TestAFailedInstanceListNeverRemovesTheFinalizer(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	ctx := context.Background()
 
 	cases := []struct {
