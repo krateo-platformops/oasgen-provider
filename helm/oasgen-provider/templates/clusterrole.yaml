@@ -60,12 +60,25 @@ rules:
   - clusterrolebindings
   verbs:
   - '*'
+# The ServiceAccount of each generated controller. The verbs are NAMED rather than '*', and this is the
+# whole of what this component does to a ServiceAccount: Apply is a Get-then-Create-or-Update
+# (internal/tools/kube/client.go), lookupRBACResources does a Get, uninstallRBACResources a Delete.
+#
+# `patch` is deliberately absent: it is used on Deployments and on RestDefinitions, never on a
+# ServiceAccount. `list` and `watch` are absent for a different reason -- the client on this path is the
+# direct one built by client.New(cfg, client.Options{}) in the restdefinition controller, so a Get is an
+# API call and not a cache read, and no informer needs to list or watch. If that client is ever replaced
+# by a cached one, or if the '*'/'*' get,list,watch rule below is narrowed, both verbs have to come back
+# here; today that rule grants them and this one does not have to.
 - apiGroups:
   - ""
   resources:
   - serviceaccounts
   verbs:
-  - '*'
+  - create
+  - get
+  - update
+  - delete
 - apiGroups:
   - ""
   resources:
@@ -111,7 +124,7 @@ rules:
 # `create` CANNOT be narrowed by resourceNames -- RBAC does not authorize create by name, because the
 # name is in the request body, not the path. So this is create on secrets in any namespace, and the
 # narrowing that IS available is the verb set above. The blast radius is bounded by the fact that this
-# role already carries '*' on roles, rolebindings, clusterroles, clusterrolebindings and serviceaccounts,
+# role already carries '*' on roles, rolebindings, clusterroles and clusterrolebindings,
 # so it can already mint arbitrary access; it is not bounded by anything about secrets.
 #
 # Unconditional on purpose: the key is ensured for every generated controller, including ones whose
